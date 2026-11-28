@@ -10,6 +10,7 @@
   import { openSample } from '../../app/demo.svelte'
   import { onAccent } from '../../app/theme.svelte'
   import { drawPaint, onPaintSurface } from './paint.svelte'
+  import { openProject, project, saveProject } from '../../app/project.svelte'
   import { drawMeasure, onMeasureSurface } from './measure.svelte'
   import {
     activate,
@@ -101,6 +102,11 @@
     }
     if (!(e.ctrlKey || e.metaKey)) return
     const k = e.key.toLowerCase()
+    if (k === 's' && e.shiftKey) {
+      e.preventDefault()
+      if (ws.models.length) void saveProject()
+      return
+    }
     if (k === 'z' && !e.shiftKey) undo()
     else if (k === 'y' || (k === 'z' && e.shiftKey)) redo()
     else return
@@ -156,6 +162,8 @@
         ws.sidebarOpen = !ws.sidebarOpen
         remember()
       }}><Icon name="sidebar" /></button>
+    <button class="ghost proj" title="Open a saved project (all its plates)" onclick={openProject}><Icon name="folder" size={14} />Open project</button>
+    <button class="ghost proj" disabled={!model || !!project.busy} title="Save every open plate with its paint, modifiers and settings (Ctrl+Shift+S)" onclick={saveProject}><Icon name="save" size={14} />Save project</button>
     <button class="primary" disabled={!model || ws.saving} onclick={saveAs}><Icon name="save" size={15} />Save as</button>
   </header>
 

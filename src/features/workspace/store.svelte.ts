@@ -18,7 +18,7 @@ import { runCsg, runCsgInfo } from '../../engine/geometry/runCsg'
 import type { ChopOptions } from '../../engine/geometry/chop'
 import { smoothMesh } from '../../engine/geometry/smooth'
 import type { BooleanOp } from '../../engine/geometry/csg'
-import { worldPositions } from '../../engine/exporters/threemf'
+import { worldPositions, write3mf } from '../../engine/exporters/threemf'
 import type { PaintLayer, SliceObject, SliceRange } from '../../types/slicing'
 
 function storedBed(): BedSize {
@@ -1933,4 +1933,83 @@ export function plateForSlicing(): { objects: SliceObject[]; orphans: string[] }
     objects[best]!.modifiers!.push({ name: info(h).name, kind: info(h).role!, tris: worldPositions(h), settings: info(h).settings ?? {} })
   }
   return { objects, orphans }
+}
+
+
+// ---- Projects: plates saved with everything Boaty knows about their parts -----------------------
+
+/** What a project keeps about each part besides its mesh. */
+export interface PartMeta {
+  name: string
+  color?: string
+  role?: PartRole
+  settings?: Record<string, string>
+  ranges?: SliceRange[]
+  filament?: number
+  /** Paint layers as base64 bytes, one per triangle. */
+  paint?: Partial<Record<PaintLayer, string>>
+}
+
+const toB64 = (a: Uint8Array) => {
+  let s = ''
+  for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000))
+  return btoa(s)
+}
+const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
+
+/** One open plate as a 3MF (modifier parts included) plus each part's settings and paint. */
+export function plateProject(id: string): { name: string; model: Uint8Array; parts: PartMeta[] } | null {
+  const doc = docs.get(id)
+  const meta = ws.models.find((m) => m.id === id)
+  if (!doc || !meta) return null
+  doc.wrapper.updateMatrixWorld(true)
+  const parts = partsOf(doc)
+  const model = write3mf(parts.map((p) => ({ name: info(p).name, positions: worldPositions(p), color: info(p).color })), meta.name)
+  const metas: PartMeta[] = parts.map((p) => {
+    const pi = info(p)
+    const paint: PartMeta['paint'] = {}
+    for (const [k, a] of Object.entries(pi.paint ?? {})) if (a instanceof Uint8Array && a.some((v) => v > 0)) paint[k as PaintLayer] = toB64(a)
+    return { name: pi.name, color: pi.color, role: pi.role, settings: pi.settings, ranges: pi.ranges, filament: pi.filament, paint }
+  })
+  return { name: meta.name, model, parts: metas }
+}
+
+export const openModelIds = () => ws.models.map((m) => m.id)
+
+/** Opens a plate from a project and puts back each part's role, settings and paint. */
+export async function openProjectPlate(name: string, model: Uint8Array, metas: PartMeta[]) {
+  const before = new Set(ws.models.map((m) => m.id))
+  await openModelFile({ name: /\.3mf$/i.test(name) ? name : `${name}.3mf`, format: '3mf', size: model.byteLength, data: model })
+  const id = ws.models.find((m) => !before.has(m.id))?.id
+  const doc = id ? docs.get(id) : undefined
+  if (!doc) return false
+  const parts = partsOf(doc)
+  parts.forEach((p, i) => {
+    const m = metas[i]
+    if (!m) return
+    const pi = info(p)
+    pi.name = typeof m.name === 'string' ? m.name.slice(0, 200) : pi.name
+    if (m.settings && typeof m.settings === 'object') pi.settings = Object.fromEntries(Object.entries(m.settings).filter(([k, v]) => /^[a-z][a-z0-9_]{1,80}$/.test(k) && k !== 'post_process' && typeof v === 'string'))
+    if (Array.isArray(m.ranges)) pi.ranges = m.ranges.filter((r) => r && Number.isFinite(r.from) && Number.isFinite(r.to) && r.to > r.from && r.settings && typeof r.settings === 'object')
+    if (Number.isInteger(m.filament) && m.filament! >= 1 && m.filament! <= 16) pi.filament = m.filament
+    const tris = worldPositions(p).length / 9
+    for (const [k, b64] of Object.entries(m.paint ?? {})) {
+      if (!['supports', 'seam', 'color'].includes(k) || typeof b64 !== 'string') continue
+      try {
+        const a = fromB64(b64)
+        if (a.length === tris) (pi.paint ??= {})[k as PaintLayer] = a
+      } catch {
+        /* skip damaged paint */
+      }
+    }
+    if (m.role && m.role in ROLE_LABEL) {
+      pi.role = m.role
+      roleLook(p)
+    }
+  })
+  const model0 = ws.models.find((x) => x.id === id)
+  if (model0) model0.modified = false
+  afterPlateChange(doc)
+  if (model0) model0.modified = false
+  return true
 }

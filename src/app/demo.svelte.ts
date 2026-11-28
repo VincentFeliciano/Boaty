@@ -11,9 +11,10 @@ import { bar, refreshPrinters, setBarHidden, togglePrinter } from '../features/p
 import { addShape, setTool, setSizeUnit, scaleBy, moveBy, rotateBy, undo, redo, setUniform, setDimension, writeTextOnPart, setPartColor, alignParts, splitToFit, combineParts, cutPart, hollowPart, rebuildPart, simplifyPart, smoothPart, undoEdit, arrangePlate, autoOrient, settleModel, setIsolate, splitIntoParts, checkNow, getViewer, duplicatePart, exportActive, focusMark, openModelFile, repairActive, selectPart, setXForm, ws } from '../features/workspace/store.svelte'
 import { choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel } from '../features/slicing/resin.svelte'
 import { chooseGcodeFolder, chooseMachine, folderLabel, importFrom, installEngine, loadCatalog, openPrinterEditor, restartPlayback, saveGcode, seekPlayback, setPlaySpeed, setPreset, setPreviewLayer, sl, slice, togglePlayback } from '../features/slicing/store.svelte'
-import { BED, addModifier, plateForSlicing } from '../features/workspace/store.svelte'
+import { BED, addModifier, closeModel, plateForSlicing } from '../features/workspace/store.svelte'
 import { paintOverhangs } from '../features/workspace/paint.svelte'
-import { addLayerAction } from '../features/slicing/store.svelte'
+import { addLayerAction, layerActionsOf } from '../features/slicing/store.svelte'
+import { buildProject, openProjectBytes } from './project.svelte'
 
 /** Builds a small printable sample (a torus knot, ~70 mm) as a real binary STL and opens it. */
 export async function openSample() {
@@ -770,6 +771,16 @@ Shape {
       const g = new TextDecoder().decode(await window.api.engine.readGcode(sl.result.jobId))
       console.log(`paint gcode: M600=${(g.match(/^M600/gm) ?? []).length} pause=${/Boaty: pause/.test(g)} support=${/;TYPE:Support/.test(g)} solid=${(g.match(/;TYPE:Internal solid infill/g) ?? []).length}`)
       setTool('paint')
+      // Project round trip: save every plate, close it, open the project again.
+      const before = plateForSlicing()!.objects[0]!
+      const { data, plates } = buildProject()
+      const oldId = ws.activeId!
+      closeModel(oldId)
+      await openProjectBytes('demo.boaty', data)
+      await new Promise((r) => setTimeout(r, 300))
+      const after = plateForSlicing()!
+      const sup = (o: typeof before) => o.paint?.supports?.reduce((n, v) => n + (v ? 1 : 0), 0) ?? 0
+      console.log(`project: bytes=${data.byteLength} plates=${plates} reopened=${ws.models.length} objects=${after.objects.length} modifiers=${after.objects[0]?.modifiers?.length} paint ${sup(before)}->${sup(after.objects[0]!)} actions=${layerActionsOf(ws.activeId).length}`)
     }
     await until(() => sl.preview.ready)
     setPreviewLayer(Math.round(sl.preview.layers * 0.6))

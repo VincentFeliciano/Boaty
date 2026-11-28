@@ -7,6 +7,8 @@
   import { fitsMachine, OVERRIDE_LIMITS, overrideProblem } from '../../../electron/slicing/presets'
   import PrinterManager from './PrinterManager.svelte'
   import PartSettings from './PartSettings.svelte'
+  import { sliceAllPlates, slicingAll } from '../../app/project.svelte'
+  import { ws } from '../workspace/store.svelte'
   import PricesEditor from '../../components/PricesEditor.svelte'
   import { fmtMoney, prices, printCost } from '../../app/costs.svelte'
   import { cancelUsb, pauseUsb, usb, usbActive } from './usb.svelte'
@@ -745,6 +747,16 @@
         <button class="primary wide" disabled={!machine || !sl.settings.process || !sl.settings.filament} onclick={slice}>
           <Icon name="layers" size={15} />{result ? 'Slice again' : 'Slice'}
         </button>
+        {#if ws.models.length > 1}
+          <button class="ghost wide all-plates" disabled={slicingAll.running || !machine} title="Slice each open tab (plate) in turn and save every G-code" onclick={sliceAllPlates}>
+            {#if slicingAll.running}<span class="spinner"></span>Slicing plate {slicingAll.done + 1} of {slicingAll.total}…{:else}<Icon name="layers" size={13} />Slice every plate ({ws.models.length}){/if}
+          </button>
+        {/if}
+        {#if slicingAll.results.length && !slicingAll.running}
+          <ul class="all-res">
+            {#each slicingAll.results as r}<li class:err={!r.ok}><b>{r.name}</b> {r.detail}</li>{/each}
+          </ul>
+        {/if}
       {/if}
       <p class="note">
         Engine: OrcaSlicer {engine.source === 'birdy' ? engine.version : ''} ({engine.source === 'birdy' ? 'installed by Boaty' : engine.source === 'installed' ? 'your OrcaSlicer' : 'development copy'}), AGPL-3.0
@@ -754,6 +766,20 @@
 {/if}
 
 <style>
+  .all-plates {
+    margin-top: 6px;
+    height: 30px;
+    font-size: 12px;
+  }
+  .all-res {
+    margin: 6px 0 0;
+    padding-left: 16px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .all-res .err {
+    color: var(--danger);
+  }
   .own {
     display: flex;
     flex-wrap: wrap;

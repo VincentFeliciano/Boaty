@@ -92,6 +92,10 @@ const api: Api = {
     reveal: (id) => ipcRenderer.invoke('history:reveal', id),
     onChange: (cb) => on('history:changed', cb),
   },
+  project: {
+    save: (req) => ipcRenderer.invoke('project:save', req),
+    open: () => ipcRenderer.invoke('project:open'),
+  },
   resin: {
     save: (req) => ipcRenderer.invoke('resin:save', req),
     reveal: (path) => ipcRenderer.send('resin:reveal', path),

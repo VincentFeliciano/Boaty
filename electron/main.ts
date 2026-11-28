@@ -13,6 +13,7 @@ import { chooseSlicer, listSlicers, openInSlicer, setDefaultSlicer } from './sli
 import { DownloadManager } from './download-manager'
 import { openModelDialog, readDroppedModel, reopenSaved, saveModel, workspaceDirs } from './file-system'
 import { revealResinFile, saveResinFile } from './resin-save'
+import { openProject, saveProject } from './project-files'
 import { PrintHistory } from './history'
 import { assertTrusted, isId, isRect, isShortString, setTrustedUi } from './security'
 import { SlicingEngine } from './slicing/engine'
@@ -221,6 +222,8 @@ function registerIpc(exportsDir: string) {
   handle('files:save-model', async (req) => (win ? saveModel(win, req as SaveRequest, exportsDir) : { ok: false }))
   handle('resin:save', async (req) => (win ? saveResinFile(win, req, exportsDir) : { ok: false }))
   on('resin:reveal', (path) => revealResinFile(path))
+  handle('project:save', async (req) => (win ? saveProject(win, req, exportsDir) : { ok: false }))
+  handle('project:open', async () => (win ? openProject(win, exportsDir) : null))
   handle('history:list', async () => history?.list() ?? [])
   handle('history:add', async (e) => history?.add(e))
   handle('history:update', async (id, patch) => history?.update(id, patch))

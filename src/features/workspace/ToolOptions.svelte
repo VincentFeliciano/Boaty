@@ -155,7 +155,7 @@
         {#if overhangNote}<span class="note">{overhangNote}</span>{/if}
       {/if}
       {#if paint.layer === 'color'}
-        <span class="note">Colour paint needs a printer with several filaments (a multi-material unit or tool changer). For one-nozzle printers, add colour changes at a layer in the slice panel.</span>
+        <span class="note">On printers with several filaments each area prints in its own. On a one-nozzle printer the printer stops for a filament swap (M600) every time the colour changes, so keep colour areas to a few layers, like lettering on top. For colour by height, use At a layer in the slice panel.</span>
       {:else}
         <span class="note">Drag on the model to paint. Painted supports work even with supports turned off: then only painted areas get them.</span>
       {/if}

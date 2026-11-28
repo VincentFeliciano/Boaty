@@ -364,6 +364,12 @@ export interface Api {
     reveal(id: string): Promise<boolean>
     onChange(cb: (entries: HistoryEntry[]) => void): Unsubscribe
   }
+  project: {
+    /** Save dialog for a Boaty project file. */
+    save(req: { suggestedName: string; data: Uint8Array }): Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>
+    /** Open dialog for a Boaty project; null when cancelled. */
+    open(): Promise<{ name: string; data: Uint8Array } | null>
+  }
   resin: {
     /** Save dialog for a sliced resin file, sent in pieces. */
     save(req: { suggestedName: string; parts: Uint8Array[] }): Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>
