@@ -4,7 +4,7 @@
   import Sidebar from '../model-editor/Sidebar.svelte'
   import PreviewControls from '../slicing/PreviewControls.svelte'
   import ToolOptions from './ToolOptions.svelte'
-  import { initSlicing } from '../slicing/store.svelte'
+  import { initSlicing, openGcodeFile, sl } from '../slicing/store.svelte'
   import { Viewer, type Tool, type ViewPreset } from '../../engine/three/viewer'
   import { fmtInt, fmtNum } from '../../app/format'
   import { openSample } from '../../app/demo.svelte'
@@ -275,7 +275,7 @@
         </div>
       {/if}
 
-      {#if !ws.models.length && !ws.loading}
+      {#if !ws.models.length && !ws.loading && !sl.preview.ready}
         <div class="empty">
           <div class="empty-icon"><Icon name="cube" size={34} stroke={1.4} /></div>
           <h2>Drop a model here</h2>
@@ -283,6 +283,7 @@
           <div class="actions">
             <button class="primary" onclick={openFromDialog}><Icon name="open" size={15} />Open model</button>
             <button class="ghost" onclick={openSample}>Load sample</button>
+            <button class="ghost" title="Preview a G-code file from any slicer" onclick={openGcodeFile}>Open G-code</button>
           </div>
         </div>
       {/if}

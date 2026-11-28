@@ -495,6 +495,42 @@ export class SlicingEngine {
     return new Uint8Array(await readFile(this.jobGcode(jobId)))
   }
 
+  /**
+   * Opens a G-code file from disk (any slicer's) as if it had just been sliced: a copy goes into
+   * a new job folder (the original is never touched) so it can be previewed, saved and sent.
+   */
+  async openGcodeFile(win: BrowserWindow): Promise<SliceResult & { canceled?: boolean }> {
+    const forced = process.argv.includes('--demo') ? process.env.BIRDY_DEMO_GCODE : undefined
+    const res = forced
+      ? { canceled: false, filePaths: [forced] }
+      : await dialog.showOpenDialog(win, {
+          title: 'Open G-code',
+          defaultPath: this.gcodeFolder() ?? undefined,
+          properties: ['openFile'],
+          filters: [{ name: 'G-code', extensions: ['gcode', 'gco', 'g'] }],
+        })
+    const src = res.canceled ? undefined : res.filePaths[0]
+    if (!src) return { ok: false, canceled: true }
+    try {
+      const st = await stat(src)
+      if (!st.isFile()) return { ok: false, error: 'That isn’t a file.' }
+      if (st.size > MAX_GCODE_OPEN_BYTES) return { ok: false, error: `That file is ${(st.size / 1024 ** 3).toFixed(1)} GB: too big to preview (the limit is 1 GB).` }
+      const head = await readHeadTail(src)
+      if (!/^\s*(G[0-3]|M10[49]|G2[89]|M8[23])\b/m.test(head)) return { ok: false, error: 'That file doesn’t look like G-code.' }
+      const jobId = randomUUID()
+      const dir = join(jobsDir(), jobId)
+      await mkdir(dir, { recursive: true })
+      await pruneJobs(jobId)
+      const base = src.split(/[\\/]/).pop() ?? 'print.gcode'
+      const finalName = `${sanitizeFileName(base).replace(/\.(gcode|gco|g)$/i, '') || 'print'}.gcode`
+      const finalPath = join(dir, finalName)
+      await copyWithRetry(src, finalPath)
+      return { ok: true, jobId, gcodeName: finalName, gcodeSize: st.size, summary: summarizeGcode(head) }
+    } catch (err) {
+      return { ok: false, error: `Couldn’t open it: ${(err as Error).message}` }
+    }
+  }
+
   /** The folder G-code is saved to (picked by the user; often a USB stick), or null. */
   gcodeFolder(): string | null {
     try {
@@ -733,6 +769,8 @@ function explainEngineError(out: string): string {
   const last = out.trim().split(/\r?\n/).filter(Boolean).pop()
   return last ? `Slicing failed: ${last.replace(/^.*?::operator\(\):\s*/, '')}` : 'Slicing failed.'
 }
+
+const MAX_GCODE_OPEN_BYTES = 1024 ** 3
 
 /** First and last part of a G-code file: summary comments live in the header and the config block. */
 async function readHeadTail(path: string): Promise<string> {

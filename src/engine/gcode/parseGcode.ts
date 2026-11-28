@@ -15,6 +15,18 @@ export interface GcodePreview {
   /** Travel moves: x0 y0 z0 x1 y1 z1, all layers (cumulative count per layer in travelEnds). */
   travels: Float32Array
   travelEnds: Uint32Array
+  /** Per travel: how many extrusion segments came before it, so playback can walk both in order. */
+  travelBefore: Uint32Array
+  /** Per segment: feedrate (mm/s). */
+  speedOf: Float32Array
+  /** Per segment: volumetric flow (mm³/s), from the filament diameter in the file (1.75 mm if none). */
+  flowOf: Float32Array
+  /** Per segment: part-cooling fan (0–100 %). */
+  fanOf: Uint8Array
+  /** Per segment: nozzle target temperature (°C). */
+  tempOf: Float32Array
+  /** Per layer: estimated time (s) from move lengths and feedrates (no acceleration). */
+  layerTime: Float32Array
   min: [number, number, number]
   max: [number, number, number]
 }
@@ -36,6 +48,22 @@ class Floats {
     this.buf[o + 4] = e
     this.buf[o + 5] = f
     this.n += 6
+  }
+  done() {
+    return this.buf.slice(0, this.n)
+  }
+}
+
+class Singles {
+  buf = new Float32Array(1 << 14)
+  n = 0
+  push(v: number) {
+    if (this.n >= this.buf.length) {
+      const next = new Float32Array(this.buf.length * 2)
+      next.set(this.buf)
+      this.buf = next
+    }
+    this.buf[this.n++] = v
   }
   done() {
     return this.buf.slice(0, this.n)
@@ -98,6 +126,17 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
   const seg = new Floats()
   const trav = new Floats()
   const feat = new Bytes()
+  const speeds = new Singles()
+  const eRates = new Singles()
+  const fans = new Bytes()
+  const temps = new Singles()
+  const travelBefore: number[] = []
+  const layerTime: number[] = []
+  let timeAcc = 0
+  let feed = 30 // mm/s until the file sets one
+  let fan = 0
+  let temp = 0
+  let filamentDia = 1.75
   const layerEnds: number[] = []
   const travelEnds: number[] = []
   const layerZ: number[] = []
@@ -137,6 +176,8 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
     if (layerZ.length && seg.n / 6 > (layerEnds[layerEnds.length - 1] ?? 0)) {
       layerEnds.push(seg.n / 6)
       travelEnds.push(trav.n / 6)
+      layerTime.push(timeAcc)
+      timeAcc = 0
     } else if (layerZ.length) {
       // Empty layer: drop it.
       layerZ.pop()
@@ -152,12 +193,26 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
     layerPending = false
   }
 
+  const travel = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
+    trav.push6(x0, y0, z0, x1, y1, z1)
+    travelBefore.push(seg.n / 6)
+    timeAcc += Math.hypot(x1 - x0, y1 - y0, z1 - z0) / feed
+  }
+
   const fallbackMin: [number, number, number] = [Infinity, Infinity, Infinity]
   const fallbackMax: [number, number, number] = [-Infinity, -Infinity, -Infinity]
-  const extrude = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
+  /** `de` is the filament pushed over this piece (mm). */
+  const extrude = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, de: number) => {
     beginLayerIfNeeded(z1)
     seg.push6(x0, y0, z0, x1, y1, z1)
     feat.push(feature)
+    const len = Math.hypot(x1 - x0, y1 - y0, z1 - z0)
+    const t = len / feed
+    timeAcc += t
+    speeds.push(feed)
+    eRates.push(t > 1e-9 ? de / t : 0)
+    fans.push(fan)
+    temps.push(temp)
     // Bounds cover the print itself; start/end sequences (purge lines) only count if nothing else does.
     const name = features[feature]
     if (name === 'Custom' || name === 'Other') {
@@ -192,6 +247,10 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
         sawMarker = true
         layerPending = true
       } else if (c.startsWith('FEATURE:')) setFeature(c.slice(8))
+      else if (c.startsWith('filament_diameter =')) {
+        const d = parseFloat(c.slice(19))
+        if (d > 0.5 && d < 5) filamentDia = d
+      }
       else if (c.startsWith('TYPE:')) setFeature(c.slice(5))
       continue
     }
@@ -207,12 +266,15 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
       const Y = word(code, 'Y')
       const Z = word(code, 'Z')
       const E = word(code, 'E')
+      const F = word(code, 'F')
+      if (F !== undefined && F > 0) feed = F / 60
       const nx = X === undefined ? x : absXYZ ? X : x + X
       const ny = Y === undefined ? y : absXYZ ? Y : y + Y
       const nz = Z === undefined ? z : absXYZ ? Z : z + Z
       let extruding = false
+      let de = 0
       if (E !== undefined) {
-        const de = absE ? E - e : E
+        de = absE ? E - e : E
         e = absE ? E : e + E
         extruding = de > 1e-6
       }
@@ -239,15 +301,16 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
           const qx = i === steps ? nx : cx + r * Math.cos(a)
           const qy = i === steps ? ny : cy + r * Math.sin(a)
           const qz = z + (nz - z) * t
-          if (extruding) extrude(px, py, pz, qx, qy, qz)
-          else trav.push6(px, py, pz, qx, qy, qz)
+          if (extruding) extrude(px, py, pz, qx, qy, qz, de / steps)
+          else travel(px, py, pz, qx, qy, qz)
           px = qx
           py = qy
           pz = qz
         }
       } else if (moved || nz !== z) {
-        if (extruding && moved) extrude(x, y, z, nx, ny, nz)
-        else if (moved) trav.push6(x, y, z, nx, ny, nz)
+        if (extruding && moved) extrude(x, y, z, nx, ny, nz, de)
+        else if (moved) travel(x, y, z, nx, ny, nz)
+        else timeAcc += Math.abs(nz - z) / feed
       }
       x = nx
       y = ny
@@ -265,12 +328,31 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
       if (X !== undefined) x = X
       if (Y !== undefined) y = Y
       if (Z !== undefined) z = Z
+    } else if (cmd === 'M106') {
+      const S = word(code, 'S')
+      // Bambu/Orca use P for the fan index; only the part-cooling fan (P0 or none) counts.
+      const P = word(code, 'P')
+      if (P === undefined || P === 0) fan = Math.round(Math.max(0, Math.min(255, S ?? 255)) / 2.55)
+    } else if (cmd === 'M107') {
+      const P = word(code, 'P')
+      if (P === undefined || P === 0) fan = 0
+    } else if (cmd === 'M104' || cmd === 'M109') {
+      const S = word(code, 'S')
+      const T = word(code, 'T')
+      if (S !== undefined && (T === undefined || T === 0)) temp = S
+    } else if (cmd === 'G4') {
+      const P = word(code, 'P')
+      const S = word(code, 'S')
+      timeAcc += S !== undefined ? S : P !== undefined ? P / 1000 : 0
     } else if (cmd === 'G28') {
       // Homing: position becomes the endstop, which the file does not state. Keep the last one.
     }
   }
   closeLayer()
   if (layerZ.length > layerEnds.length) layerZ.length = layerEnds.length
+  const area = Math.PI * (filamentDia / 2) ** 2
+  const flowOf = eRates.done()
+  for (let i = 0; i < flowOf.length; i++) flowOf[i] = flowOf[i]! * area
 
   return {
     positions: seg.done(),
@@ -280,6 +362,12 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
     features,
     travels: trav.done(),
     travelEnds: Uint32Array.from(travelEnds),
+    travelBefore: Uint32Array.from(travelBefore),
+    speedOf: speeds.done(),
+    flowOf,
+    fanOf: fans.done(),
+    tempOf: temps.done(),
+    layerTime: Float32Array.from(layerTime),
     min: min[0] !== Infinity ? min : fallbackMin[0] !== Infinity ? fallbackMin : [0, 0, 0],
     max: max[0] !== -Infinity ? max : fallbackMax[0] !== -Infinity ? fallbackMax : [0, 0, 0],
   }

@@ -116,6 +116,7 @@ const api: Api = {
     slice: (req) => ipcRenderer.invoke('engine:slice', req),
     cancelSlice: () => ipcRenderer.send('engine:cancel-slice'),
     readGcode: (jobId) => ipcRenderer.invoke('engine:read-gcode', jobId),
+    openGcode: () => ipcRenderer.invoke('engine:open-gcode'),
     saveGcode: (jobId, mode) => ipcRenderer.invoke('engine:save-gcode', jobId, mode),
     gcodeFolder: () => ipcRenderer.invoke('engine:gcode-folder'),
     pickGcodeFolder: () => ipcRenderer.invoke('engine:pick-gcode-folder'),

@@ -16,6 +16,7 @@ import { paintOverhangs } from '../features/workspace/paint.svelte'
 import { addLayerAction, layerActionsOf } from '../features/slicing/store.svelte'
 import { buildProject, openProjectBytes } from './project.svelte'
 import { openCalibration } from '../features/slicing/calibrate.svelte'
+import { COLOR_MODES, openGcodeFile, setColorMode, setOverride } from '../features/slicing/store.svelte'
 
 /** Builds a small printable sample (a torus knot, ~70 mm) as a real binary STL and opens it. */
 export async function openSample() {
@@ -841,6 +842,36 @@ Shape {
       await new Promise((r) => setTimeout(r, 300))
       console.log(`seek: layer=${sl.preview.layer} done=${(sl.preview.done * 100).toFixed(1)}%`)
       ws.layout = 'workspace'
+      await new Promise((r) => setTimeout(r, 400))
+    }
+    if (demoTool === 'preview') {
+      ws.layout = 'workspace'
+      for (const m of COLOR_MODES) {
+        setColorMode(m.id)
+        const sc = sl.preview.scale
+        console.log(`colour ${m.id}: ${sc ? `${sc.min.toFixed(2)}..${sc.max.toFixed(2)} ${sc.unit}` : 'features'} legend=${document.querySelector('.legend .scale') ? 'gradient' : 'features'}`)
+      }
+      setColorMode('speed')
+      // Playback walks travel moves too: play at top speed until it ends.
+      restartPlayback()
+      setPlaySpeed(5)
+      togglePlayback()
+      const t0 = performance.now()
+      await until(() => !sl.preview.playing, 120_000)
+      console.log(`play through: done=${(sl.preview.done * 100).toFixed(1)}% layer=${sl.preview.layer}/${sl.preview.layers} in ${Math.round(performance.now() - t0)} ms`)
+      // Slice again with other settings, then compare.
+      setOverride('infill', 40)
+      await slice()
+      await until(() => sl.preview.ready)
+      console.log(`compare: previous=${sl.previous?.name} ${sl.previous?.summary.printTime} -> ${sl.result?.summary?.printTime} rows=${document.querySelectorAll('.cmp tr').length} changes=${[...document.querySelectorAll('.cmp li')].map((li) => li.textContent).join(' | ')}`)
+      setOverride('infill', undefined)
+      ;(document.querySelector('.cmp') as HTMLDetailsElement | null)?.setAttribute('open', '')
+      // Open a G-code file from disk (BIRDY_DEMO_GCODE).
+      await openGcodeFile()
+      await until(() => sl.preview.ready || !!sl.error, 60_000)
+      console.log(`open gcode: external=${sl.external} name=${sl.result?.gcodeName} layers=${sl.preview.layers} time=${sl.result?.summary?.printTime} error=${sl.error} colour=${sl.preview.colorMode}`)
+      setColorMode('feature')
+      setPreviewLayer(Math.round(sl.preview.layers * 0.7))
       await new Promise((r) => setTimeout(r, 400))
     }
     if (demoTool === 'move' || demoTool === 'scale' || demoTool === 'rotate') {

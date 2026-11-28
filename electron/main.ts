@@ -301,6 +301,7 @@ function registerIpc(exportsDir: string) {
   handle('engine:slice', async (req) => eng().slice(req as SliceRequest))
   on('engine:cancel-slice', () => engine?.cancelSlice())
   handle('engine:read-gcode', async (jobId) => eng().readGcode(String(jobId)))
+  handle('engine:open-gcode', async () => (win ? eng().openGcodeFile(win) : { ok: false }))
   handle('engine:save-gcode', async (jobId, mode) => (win ? eng().saveGcode(win, String(jobId), mode === 'folder' ? 'folder' : 'dialog') : { ok: false }))
   handle('engine:gcode-folder', async () => eng().gcodeFolder())
   handle('engine:pick-gcode-folder', async () => (win ? eng().pickGcodeFolder(win) : null))

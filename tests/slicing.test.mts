@@ -426,6 +426,35 @@ test('gcode: Cura markers and feature names', () => {
   assert.equal(normalizeFeature('Custom'), 'Custom')
 })
 
+test('gcode: speed, flow, fan, temperature, layer time and travel order per move', () => {
+  const g = [
+    'M83',
+    'M104 S210',
+    ';LAYER_CHANGE',
+    'G1 Z0.2 F600',
+    'G1 X10 Y0 E1 F1200', // 20 mm/s, 10 mm: 0.5 s
+    'M106 S127.5',
+    'G1 X20 Y0 F6000', // travel 10 mm at 100 mm/s: 0.1 s
+    'G1 X30 Y0 E2 F3000', // 50 mm/s, 0.2 s, 2 mm filament: 10 mm/s of filament
+    ';LAYER_CHANGE',
+    'G1 Z0.4',
+    'M104 S200',
+    'M107',
+    'G1 X0 Y0 E3 F600', // 10 mm/s, 30 mm: 3 s
+    '; filament_diameter = 1.75',
+  ].join('\n')
+  const p = parseGcode(g)
+  assert.deepEqual([...p.speedOf], [20, 50, 10])
+  assert.deepEqual([...p.fanOf], [0, 50, 0])
+  assert.deepEqual([...p.tempOf], [210, 210, 200])
+  const area = Math.PI * 0.875 ** 2
+  assert.ok(Math.abs(p.flowOf[1]! - 10 * area) < 1e-3, `flow ${p.flowOf[1]}`)
+  assert.equal(p.layerTime.length, 2)
+  assert.ok(Math.abs(p.layerTime[0]! - 0.82) < 0.01, `layer 1 time ${p.layerTime[0]}`)
+  assert.ok(Math.abs(p.layerTime[1]! - 3.02) < 0.05, `layer 2 time ${p.layerTime[1]}`)
+  assert.deepEqual([...p.travelBefore], [1], 'the travel came after the first extrusion')
+})
+
 // Real OrcaSlicer output, when a local slice from development is present.
 const real = ['.tmp/t2/out/plate_1.gcode', '.tmp/t1/out/plate_1.gcode'].filter((f) => existsSync(f))
 for (const f of real) {

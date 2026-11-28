@@ -13,7 +13,9 @@ import type {
   SliceOverrides,
   SliceResult,
   SliceSettings,
+  SliceSummary,
 } from '../../types/slicing'
+import type { GcodePreview } from '../../engine/gcode/parseGcode'
 import { fitsMachine, saneOverrides } from '../../../electron/slicing/presets'
 import { parseGcodeInWorker } from '../../engine/gcode/runParse'
 import { printCost } from '../../app/costs.svelte'
@@ -70,6 +72,12 @@ export const sl = $state({
   allSettings: false,
   /** Colour changes, pauses and other actions at chosen heights, per model. */
   layerActions: {} as Record<string, LayerAction[]>,
+  /** The result is a G-code file opened from disk, not a slice of the plate. */
+  external: false,
+  /** The settings the current result was sliced with (for comparing with the next slice). */
+  resultSettings: null as SliceSettings | null,
+  /** The slice before the current one, kept so the two can be compared. */
+  previous: null as null | { name: string; summary: SliceSummary; settings: SliceSettings | null },
   /** Things to know about the last slice (modifier parts that touched no model, actions that didn't land). */
   sliceNotes: [] as string[],
   /** Set while the system is waiting for the user to pick a USB serial port. */
@@ -83,6 +91,10 @@ export const sl = $state({
     layerZ: [] as number[],
     features: [] as FeatureStat[],
     travel: false,
+    /** What the toolpaths are coloured by. */
+    colorMode: (['feature', 'speed', 'flow', 'layerTime', 'fan', 'temp'].includes(localStorage.getItem('boaty.colorMode') ?? '') ? localStorage.getItem('boaty.colorMode') : 'feature') as ColorMode,
+    /** The value range the gradient spans, for the legend (null in feature mode). */
+    scale: null as null | { min: number; max: number; unit: string },
     /** Playback of the path, move by move. */
     playing: false,
     /** Share of the path printed so far in playback, 0–1 (1 = all shown). */
@@ -108,6 +120,100 @@ const FEATURE_COLORS: Record<string, string> = {
   'Prime tower': '#7fd1b9',
 }
 export const featureColor = (name: string) => FEATURE_COLORS[name] ?? '#6b7280'
+
+export type ColorMode = 'feature' | 'speed' | 'flow' | 'layerTime' | 'fan' | 'temp'
+export const COLOR_MODES: { id: ColorMode; label: string; unit: string; hint: string }[] = [
+  { id: 'feature', label: 'Line type', unit: '', hint: 'Walls, infill, supports and the rest' },
+  { id: 'speed', label: 'Speed', unit: 'mm/s', hint: 'How fast the nozzle moves while printing' },
+  { id: 'flow', label: 'Flow', unit: 'mm³/s', hint: 'Plastic pushed per second. Near your hotend’s limit, prints under-extrude' },
+  { id: 'layerTime', label: 'Layer time', unit: 's', hint: 'Time per layer. Very short layers can’t cool and may sag' },
+  { id: 'fan', label: 'Fan', unit: '%', hint: 'Part-cooling fan speed' },
+  { id: 'temp', label: 'Temperature', unit: '°C', hint: 'Nozzle temperature' },
+]
+
+/** The parsed toolpaths on show, for recolouring. */
+let shown: GcodePreview | null = null
+
+/** Blue → cyan → green → yellow → red. */
+const RAMP = [
+  [0.17, 0.24, 1],
+  [0, 0.83, 1],
+  [0.24, 0.88, 0.56],
+  [1, 0.88, 0.4],
+  [1, 0.3, 0.37],
+]
+export const RAMP_CSS = `linear-gradient(90deg, ${RAMP.map((c) => `rgb(${c.map((v) => Math.round(v * 255)).join(',')})`).join(', ')})`
+
+function ramp(t: number, out: Float32Array, o: number) {
+  const x = Math.max(0, Math.min(1, t)) * (RAMP.length - 1)
+  const i = Math.min(RAMP.length - 2, Math.floor(x))
+  const f = x - i
+  const a = RAMP[i]!
+  const b = RAMP[i + 1]!
+  out[o] = a[0]! + (b[0]! - a[0]!) * f
+  out[o + 1] = a[1]! + (b[1]! - a[1]!) * f
+  out[o + 2] = a[2]! + (b[2]! - a[2]!) * f
+}
+
+/** Per-segment values for a colour mode. */
+export function modeValues(p: GcodePreview, mode: Exclude<ColorMode, 'feature'>): ArrayLike<number> {
+  if (mode === 'speed') return p.speedOf
+  if (mode === 'flow') return p.flowOf
+  if (mode === 'fan') return p.fanOf
+  if (mode === 'temp') return p.tempOf
+  const v = new Float32Array(p.featureOf.length)
+  let start = 0
+  for (let l = 0; l < p.layerEnds.length; l++) {
+    const end = p.layerEnds[l]!
+    v.fill(p.layerTime[l] ?? 0, start, end)
+    start = end
+  }
+  return v
+}
+
+/** The range to colour across: the 1st–99th percentile, so one odd move doesn't flatten the rest. */
+export function valueRange(v: ArrayLike<number>, mode: ColorMode): { min: number; max: number } {
+  if (mode === 'fan') return { min: 0, max: 100 }
+  const n = v.length
+  if (!n) return { min: 0, max: 1 }
+  const step = Math.max(1, Math.floor(n / 20000))
+  const sample: number[] = []
+  for (let i = 0; i < n; i += step) sample.push(v[i]!)
+  sample.sort((a, b) => a - b)
+  let min = sample[Math.floor(sample.length * 0.01)]!
+  let max = sample[Math.min(sample.length - 1, Math.floor(sample.length * 0.99))]!
+  if (max - min < 1e-6) {
+    min = Math.max(0, min - 1)
+    max = max + 1
+  }
+  return { min, max }
+}
+
+/** Colours the toolpaths by line type, speed, flow, layer time, fan or temperature. */
+export function setColorMode(mode: ColorMode) {
+  sl.preview.colorMode = mode
+  localStorage.setItem('boaty.colorMode', mode)
+  applyColorMode()
+}
+
+function applyColorMode() {
+  const v = getViewer()
+  const p = shown
+  const mode = sl.preview.colorMode
+  if (!v || !p) return
+  if (mode === 'feature') {
+    sl.preview.scale = null
+    v.setPreviewColors(null)
+    return
+  }
+  const vals = modeValues(p, mode)
+  const { min, max } = valueRange(vals, mode)
+  const out = new Float32Array(p.featureOf.length * 3)
+  const span = max - min
+  for (let i = 0; i < p.featureOf.length; i++) ramp((vals[i]! - min) / span, out, i * 3)
+  v.setPreviewColors(out)
+  sl.preview.scale = { min, max, unit: COLOR_MODES.find((m) => m.id === mode)!.unit }
+}
 
 function persist() {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify($state.snapshot(sl.settings)))
@@ -308,7 +414,9 @@ export async function importFrom(source: ImportSource) {
 export function clearSlice() {
   sl.result = null
   sl.resultFor = null
+  sl.external = false
   sl.stale = false
+  shown = null
   sl.sendResult = null
   Object.assign(sl.preview, { loading: false, ready: false, on: false, layers: 0, layer: 0, layerZ: [], features: [], playing: false, done: 1 })
   getViewer()?.setPreview(null, featureColor)
@@ -344,6 +452,8 @@ export async function slice() {
     sl.error = 'Choose a printer, a process and a filament first.'
     return
   }
+  const before = sl.result?.ok && sl.result.summary ? { name: sl.result.gcodeName ?? 'previous slice', summary: sl.result.summary, settings: sl.resultSettings } : null
+  if (before) sl.previous = before
   clearSlice()
   sl.error = null
   sl.slicing = true
@@ -358,6 +468,7 @@ export async function slice() {
     }
     sl.result = res
     sl.resultFor = meta.id
+    sl.resultSettings = $state.snapshot(sl.settings) as SliceSettings
     const bed = res.summary?.bed
     if (bed) {
       const xs = bed.map((p) => p[0])
@@ -390,6 +501,7 @@ async function showPreview() {
       ? [(Math.min(...bed.map((q) => q[0])) + Math.max(...bed.map((q) => q[0]))) / 2, (Math.min(...bed.map((q) => q[1])) + Math.max(...bed.map((q) => q[1]))) / 2]
       : undefined
     viewer.setPreview(p, featureColor, center)
+    shown = p
     viewer.onPreviewProgress = (layer, done, playing) => {
       sl.preview.layer = layer
       sl.preview.done = done
@@ -411,6 +523,7 @@ async function showPreview() {
       playing: false,
       done: 1,
     })
+    applyColorMode()
     await tick()
     requestAnimationFrame(() => viewer.view('iso'))
   } catch (err) {
@@ -418,6 +531,29 @@ async function showPreview() {
   } finally {
     sl.preview.loading = false
   }
+}
+
+/** Opens a G-code file from disk (from any slicer) to preview it, save it or send it to a printer. */
+export async function openGcodeFile() {
+  sl.error = null
+  const res = await window.api.engine.openGcode()
+  if (res.canceled) return
+  if (!res.ok) {
+    sl.error = res.error ?? 'Couldn’t open that G-code.'
+    ws.sidebarOpen = true
+    ws.sidebarTab = 'slice'
+    return
+  }
+  if (sl.result?.ok && sl.result.summary) sl.previous = { name: sl.result.gcodeName ?? 'previous slice', summary: sl.result.summary, settings: sl.resultSettings }
+  clearSlice()
+  sl.result = res
+  sl.resultFor = null
+  sl.resultSettings = null
+  sl.external = true
+  ws.layout = ws.layout === 'browse' ? 'split' : ws.layout
+  ws.sidebarOpen = true
+  ws.sidebarTab = 'slice'
+  await showPreview()
 }
 
 export function setPreviewOn(on: boolean) {

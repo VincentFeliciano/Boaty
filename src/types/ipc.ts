@@ -392,6 +392,8 @@ export interface Api {
     slice(req: SliceRequest): Promise<SliceResult>
     cancelSlice(): void
     readGcode(jobId: string): Promise<Uint8Array>
+    /** Opens a G-code file from disk for preview (a copy; the original is never changed). */
+    openGcode(): Promise<SliceResult & { canceled?: boolean }>
     /** 'folder' saves straight into the chosen G-code folder; 'dialog' (default) asks where. */
     saveGcode(jobId: string, mode?: 'folder' | 'dialog'): Promise<SliceSaveResult>
     /** The folder G-code is saved to, or null when none was chosen. */

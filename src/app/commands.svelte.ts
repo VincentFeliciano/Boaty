@@ -2,6 +2,7 @@
 import { ACCENTS, applyAccent, cycleAccent, theme } from './theme.svelte'
 import { checkNow as checkForUpdates } from './updates.svelte'
 import { openProject, saveProject, sliceAllPlates } from './project.svelte'
+import { openGcodeFile } from '../features/slicing/store.svelte'
 import { focusAddress } from '../stores/browser.svelte'
 import { setModelsOpen, models } from '../features/models/store.svelte'
 import { bar, networkPrinters, refreshPrinters, setBarHidden } from '../features/printers/status.svelte'
@@ -86,6 +87,7 @@ export function commands(): Command[] {
     { id: 'save', title: 'Save model as…', group: 'File', words: 'export stl obj', when: hasModel, run: saveAs },
     { id: 'save-project', title: 'Save project (every plate)…', group: 'File', keys: 'Ctrl+Shift+S', words: 'plates boaty paint modifiers settings', when: hasModel, run: saveProject },
     { id: 'open-project', title: 'Open project…', group: 'File', words: 'boaty plates', run: openProject },
+    { id: 'open-gcode', title: 'Open a G-code file…', group: 'Slice', words: 'gcode preview toolpaths gco view', run: openGcodeFile },
     { id: 'slice-all', title: 'Slice every plate', group: 'Slice', words: 'all plates batch gcode', when: () => ws.models.length > 1, run: sliceAllPlates },
     { id: 'tab', title: 'New browser tab', group: 'Browser', keys: 'Ctrl+T', run: () => window.api.tabs.create() },
     { id: 'address', title: 'Go to the address bar', group: 'Browser', keys: 'Ctrl+L', words: 'url search website', run: () => {

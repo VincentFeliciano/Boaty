@@ -1,7 +1,10 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte'
   import {
+    COLOR_MODES,
     PLAY_SPEEDS,
+    RAMP_CSS,
+    setColorMode,
     restartPlayback,
     seekPlayback,
     setPlaySpeed,
@@ -14,6 +17,8 @@
 
   const p = $derived(sl.preview)
   const z = $derived(p.layerZ[p.layer - 1])
+  const mode = $derived(COLOR_MODES.find((m) => m.id === p.colorMode) ?? COLOR_MODES[0]!)
+  const fmt = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2))
 
   /** Space plays and pauses while the toolpaths are shown, unless you're typing somewhere. */
   function onWindowKey(e: KeyboardEvent) {
@@ -78,9 +83,20 @@
     </select>
   </div>
   <div class="legend">
-    {#each p.features as f}
-      <span class="item"><i style:background={f.color} style:box-shadow={`0 0 6px ${f.color}`}></i>{f.name}</span>
-    {/each}
+    <select class="mode" title={mode.hint} aria-label="Colour the toolpaths by" value={p.colorMode} onchange={(e) => setColorMode(e.currentTarget.value as typeof p.colorMode)}>
+      {#each COLOR_MODES as m}<option value={m.id}>{m.label}</option>{/each}
+    </select>
+    {#if p.scale}
+      <span class="scale mono" title={mode.hint}>
+        <span>{fmt(p.scale.min)}</span>
+        <i class="bar" style:background={RAMP_CSS}></i>
+        <span>{fmt(p.scale.max)} {p.scale.unit}</span>
+      </span>
+    {:else}
+      {#each p.features as f}
+        <span class="item"><i style:background={f.color} style:box-shadow={`0 0 6px ${f.color}`}></i>{f.name}</span>
+      {/each}
+    {/if}
     <label class="travel">
       <input type="checkbox" checked={p.travel} onchange={(e) => setPreviewTravel(e.currentTarget.checked)} />
       Travel moves
@@ -240,6 +256,28 @@
     width: 10px;
     height: 3px;
     border-radius: 2px;
+  }
+  .mode {
+    height: 24px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-size: 11px;
+    padding: 0 4px;
+  }
+  .scale {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10px;
+    color: var(--text);
+  }
+  .scale .bar {
+    width: 140px;
+    height: 6px;
+    border-radius: 3px;
   }
   .travel {
     display: inline-flex;

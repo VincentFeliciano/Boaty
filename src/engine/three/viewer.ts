@@ -143,6 +143,12 @@ export class Viewer {
   /** Playback: how far along the extrusion path the nozzle is, as segment index plus fraction. */
   private pvSeg = 0
   private pvFrac = 0
+  /** Playback through travel moves: next travel index, and how far along it the nozzle is. */
+  private pvTr = 0
+  private pvTFrac = 0
+  private pvColor: THREE.BufferAttribute | null = null
+  /** Per-vertex feature colours, kept so another colour mode can be switched back. */
+  private pvFeatureColors: Float32Array | null = null
   private pvPlaying = false
   /** Nozzle speed along the path while playing, mm/s. */
   private pvSpeed = 60
@@ -1010,7 +1016,9 @@ export class Viewer {
       }
     }
     const pos = new THREE.BufferAttribute(p.positions, 3)
+    this.pvFeatureColors = colors.slice()
     const col = new THREE.BufferAttribute(colors, 3)
+    this.pvColor = col
     const geo = () => {
       const g = new THREE.BufferGeometry()
       g.setAttribute('position', pos)
@@ -1036,6 +1044,50 @@ export class Viewer {
     this.setPreviewVisible(true)
   }
 
+  /**
+   * Recolours the toolpaths: `perSegment` holds r g b (0–1) for each extrusion segment.
+   * null goes back to the feature colours.
+   */
+  setPreviewColors(perSegment: Float32Array | null) {
+    const col = this.pvColor
+    if (!col || !this.pvFeatureColors) return
+    const out = col.array as Float32Array
+    if (!perSegment) out.set(this.pvFeatureColors)
+    else {
+      const n = Math.min(perSegment.length / 3, out.length / 6)
+      for (let s = 0; s < n; s++) {
+        const r = perSegment[s * 3]!
+        const g = perSegment[s * 3 + 1]!
+        const b = perSegment[s * 3 + 2]!
+        const o = s * 6
+        out[o] = out[o + 3] = r
+        out[o + 1] = out[o + 4] = g
+        out[o + 2] = out[o + 5] = b
+      }
+    }
+    col.needsUpdate = true
+  }
+
+  /** First travel whose `travelBefore` is >= seg (or > seg when `after`). */
+  private travelAt(seg: number, after: boolean) {
+    const tb = this.pvData?.travelBefore
+    if (!tb) return 0
+    let lo = 0
+    let hi = tb.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (after ? tb[mid]! <= seg : tb[mid]! < seg) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
+  /** True while the nozzle is on a travel move (between extrusions). */
+  private get onTravel() {
+    const tb = this.pvData?.travelBefore
+    return !!tb && this.pvFrac === 0 && this.pvTr < tb.length && tb[this.pvTr]! <= this.pvSeg
+  }
+
   /** Shows layers 1..n (n counts from 1). Stops playback; play then carries on from the end of layer n. */
   setPreviewLayer(n: number) {
     const p = this.pvData
@@ -1050,6 +1102,8 @@ export class Viewer {
     this.pvTravel.geometry.setDrawRange(0, (p.travelEnds[this.pvLayer - 1] ?? 0) * 2)
     this.pvSeg = end
     this.pvFrac = 0
+    this.pvTr = this.travelAt(end, false)
+    this.pvTFrac = 0
     if (this.ghost) this.ghost.visible = false
   }
 
@@ -1066,6 +1120,8 @@ export class Viewer {
     if (this.pvSeg >= this.pvSegments) {
       this.pvSeg = 0
       this.pvFrac = 0
+      this.pvTr = 0
+      this.pvTFrac = 0
     }
     this.pvPlaying = true
     this.pvLast = performance.now()
@@ -1089,6 +1145,8 @@ export class Viewer {
     const at = Math.max(0, Math.min(1, f)) * total
     this.pvSeg = Math.min(total, Math.floor(at))
     this.pvFrac = this.pvSeg < total ? at - this.pvSeg : 0
+    this.pvTr = this.travelAt(this.pvSeg, this.pvFrac > 0)
+    this.pvTFrac = 0
     this.pvLast = performance.now()
     this.showPlayback()
     this.report(true)
@@ -1100,6 +1158,8 @@ export class Viewer {
     this.pvPlaying = false
     this.pvSeg = 0
     this.pvFrac = 0
+    this.pvTr = 0
+    this.pvTFrac = 0
     this.showPlayback()
     this.report(true)
   }
@@ -1111,10 +1171,29 @@ export class Viewer {
     const dt = Math.min(0.1, (now - this.pvLast) / 1000)
     this.pvLast = now
     const pos = this.pvData.positions
+    const tv = this.pvData.travels
+    const nT = this.pvData.travelBefore.length
     const total = this.pvSegments
     let left = this.pvSpeed * dt
     let guard = 400_000
-    while (left > 0 && this.pvSeg < total && guard-- > 0) {
+    // Travel moves play too, three times faster than printing (as on most printers).
+    const TRAVEL = 3
+    while (left > 0 && guard-- > 0) {
+      if (this.onTravel) {
+        const o = this.pvTr * 6
+        const len = Math.max(1e-3, Math.hypot(tv[o + 3]! - tv[o]!, tv[o + 4]! - tv[o + 1]!, tv[o + 5]! - tv[o + 2]!))
+        const rest = (len * (1 - this.pvTFrac)) / TRAVEL
+        if (left >= rest) {
+          left -= rest
+          this.pvTr++
+          this.pvTFrac = 0
+        } else {
+          this.pvTFrac += (left * TRAVEL) / len
+          left = 0
+        }
+        continue
+      }
+      if (this.pvSeg >= total) break
       const o = this.pvSeg * 6
       const len = Math.max(1e-3, Math.hypot(pos[o + 3]! - pos[o]!, pos[o + 4]! - pos[o + 1]!, pos[o + 5]! - pos[o + 2]!))
       const rest = len * (1 - this.pvFrac)
@@ -1127,7 +1206,7 @@ export class Viewer {
         left = 0
       }
     }
-    if (this.pvSeg >= total) this.pvPlaying = false
+    if (this.pvSeg >= total && this.pvTr >= nT) this.pvPlaying = false
     this.showPlayback()
     this.report(!this.pvPlaying)
   }
@@ -1150,14 +1229,15 @@ export class Viewer {
     const start = lo > 0 ? p.layerEnds[lo - 1]! : 0
     this.pvLayers.geometry.setDrawRange(0, seg * 2)
     this.pvTop.geometry.setDrawRange(start * 2, Math.max(0, seg - start) * 2)
-    this.pvTravel.geometry.setDrawRange(0, (lo > 0 ? p.travelEnds[lo - 1]! : 0) * 2)
-    if (seg >= total) {
+    const travelling = this.onTravel
+    this.pvTravel.geometry.setDrawRange(0, Math.min(p.travelBefore.length, this.pvTr + (travelling ? 1 : 0)) * 2)
+    if (seg >= total && !travelling) {
       this.ghost.visible = false
       return
     }
-    const o = seg * 6
-    const f = this.pvFrac
-    const a = p.positions
+    const o = (travelling ? this.pvTr : seg) * 6
+    const f = travelling ? this.pvTFrac : this.pvFrac
+    const a = travelling ? p.travels : p.positions
     this.ghost.position.set(a[o]! + (a[o + 3]! - a[o]!) * f, a[o + 1]! + (a[o + 4]! - a[o + 1]!) * f, a[o + 2]! + (a[o + 5]! - a[o + 2]!) * f)
     this.ghost.visible = true
   }

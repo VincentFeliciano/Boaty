@@ -8,6 +8,7 @@
   import PrinterManager from './PrinterManager.svelte'
   import PartSettings from './PartSettings.svelte'
   import Calibration from './Calibration.svelte'
+  import SliceCompare from './SliceCompare.svelte'
   import { sliceAllPlates, slicingAll } from '../../app/project.svelte'
   import { ws } from '../workspace/store.svelte'
   import PricesEditor from '../../components/PricesEditor.svelte'
@@ -25,6 +26,7 @@
     installEngine,
     loadCatalog,
     machineRef,
+    openGcodeFile,
     openPrinterEditor,
     saveGcode,
     sendToPrinter,
@@ -628,7 +630,7 @@
       {#if result && summary}
         <section>
           <h3 class="hud-label row-head">
-            Sliced
+            {sl.external ? 'Opened G-code' : 'Sliced'}
             {#if sl.stale}<span class="pill warn" title="The model changed after slicing">Out of date</span>{/if}
           </h3>
           <div class="stats">
@@ -640,6 +642,7 @@
               <span class="k">Cost</span><span class="v mono">{fmtMoney(printCost('fdm', summary.filamentG, summary.printSeconds)?.total)}</span>
             </div>
           </div>
+          <SliceCompare />
           {#if (summary.printSeconds ?? 0) > DAY}
             <div class="long-print" role="alert">
               <p class="warn-line">
@@ -754,6 +757,9 @@
             {#if slicingAll.running}<span class="spinner"></span>Slicing plate {slicingAll.done + 1} of {slicingAll.total}…{:else}<Icon name="layers" size={13} />Slice every plate ({ws.models.length}){/if}
           </button>
         {/if}
+        <button class="ghost wide all-plates" title="Preview a G-code file from any slicer, then save it or send it to a printer" onclick={openGcodeFile}>
+          <Icon name="open" size={13} />Open a G-code file…
+        </button>
         {#if slicingAll.results.length && !slicingAll.running}
           <ul class="all-res">
             {#each slicingAll.results as r}<li class:err={!r.ok}><b>{r.name}</b> {r.detail}</li>{/each}
