@@ -7,6 +7,7 @@
   import { fitsMachine, OVERRIDE_LIMITS, overrideProblem } from '../../../electron/slicing/presets'
   import PrinterManager from './PrinterManager.svelte'
   import PartSettings from './PartSettings.svelte'
+  import Calibration from './Calibration.svelte'
   import { sliceAllPlates, slicingAll } from '../../app/project.svelte'
   import { ws } from '../workspace/store.svelte'
   import PricesEditor from '../../components/PricesEditor.svelte'
@@ -618,6 +619,7 @@
 
       {#if catalog && machine}
         <PartSettings baseLayer={Number(o.layerHeight) || 0.2} />
+        <Calibration />
       {/if}
       {#if sl.sliceNotes.length}
         <section>{#each sl.sliceNotes as n}<p class="hint small">{n}</p>{/each}</section>

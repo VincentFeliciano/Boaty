@@ -15,6 +15,7 @@ import { BED, addModifier, closeModel, plateForSlicing } from '../features/works
 import { paintOverhangs } from '../features/workspace/paint.svelte'
 import { addLayerAction, layerActionsOf } from '../features/slicing/store.svelte'
 import { buildProject, openProjectBytes } from './project.svelte'
+import { openCalibration } from '../features/slicing/calibrate.svelte'
 
 /** Builds a small printable sample (a torus knot, ~70 mm) as a real binary STL and opens it. */
 export async function openSample() {
@@ -754,6 +755,21 @@ Shape {
       await until(() => BED.x !== 0, 60_000)
       console.log(`fil: ${sl.settings.machine} / ${sl.settings.process} / ${sl.settings.filament} bed=${BED.x}x${BED.y}x${BED.z}`)
     } else chooseMachine(sliceDemo)
+    if ((window as unknown as { __demoTool?: string }).__demoTool === 'calib') {
+      for (const [kind, prm] of [['temperature', { from: 215, to: 195, step: 5 }], ['flow', { from: 0.9, to: 1.1, step: 0.05 }], ['retraction', { from: 1, to: 5, step: 1 }], ['pressure-advance', { from: 0, to: 0.08, step: 0.02 }]] as const) {
+        await openCalibration(kind, prm)
+        await slice()
+        if (sl.error || !sl.result?.jobId) {
+          console.log(`calib ${kind}: FAILED ${sl.error}`)
+          continue
+        }
+        const g = new TextDecoder().decode(await window.api.engine.readGcode(sl.result.jobId))
+        const retracts = [...g.matchAll(/^G1 E(-[\d.]+) F/gm)].map((m) => Number(m[1]))
+        console.log(`calib ${kind}: ${sl.result.summary?.printTime} layers=${sl.preview.layers} M104=${(g.match(/^M104 S\d+/gm) ?? []).slice(0, 8).join(',')} M900=${(g.match(/^M900 K[\d.]+/gm) ?? []).join(',')} flows=${[...new Set(g.match(/; print_flow_ratio = .*/g) ?? [])].join('')} retractRange=${Math.min(...retracts)}..${Math.max(...retracts)} boaty=${(g.match(/; Boaty: /g) ?? []).length}`)
+      }
+      ws.layout = 'workspace'
+      return
+    }
     if ((window as unknown as { __demoTool?: string }).__demoTool === 'paint') {
       // Paint overhang supports, add a settings modifier and a colour change, then slice.
       ws.layout = 'workspace'

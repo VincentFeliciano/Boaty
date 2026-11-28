@@ -524,7 +524,7 @@ export function customPreset(kind: PresetKind, name: string, inherits: string, v
 export function validLayerActions(raw: unknown): LayerAction[] {
   if (!Array.isArray(raw)) return []
   return raw
-    .filter((a): a is LayerAction => !!a && Number.isFinite(a.z) && a.z > 0 && a.z < 10000 && ['color', 'pause', 'gcode', 'temp'].includes(a.kind))
+    .filter((a): a is LayerAction => !!a && Number.isFinite(a.z) && a.z > 0 && a.z < 10000 && ['color', 'pause', 'gcode', 'temp', 'retract', 'pa'].includes(a.kind))
     .map((a) => ({ z: a.z, kind: a.kind, value: typeof a.value === 'string' ? a.value.slice(0, 2000) : undefined }))
     .slice(0, 500)
 }
@@ -549,6 +549,16 @@ export function layerActionGcode(a: LayerAction, cfg: Record<string, string>): s
       if (!Number.isFinite(t) || t < 0 || t > 500) return ''
       return `; Boaty: nozzle temperature ${t}\nM104 S${t}`
     }
+    case 'pa': {
+      const k = Number(a.value)
+      if (!Number.isFinite(k) || k < 0 || k > 2) return ''
+      const v = +k.toFixed(4)
+      return `; Boaty: pressure advance ${v}\n${flavor === 'klipper' ? `SET_PRESSURE_ADVANCE ADVANCE=${v}` : `M900 K${v}`}`
+    }
+    case 'retract': {
+      const mm = Number(a.value)
+      return Number.isFinite(mm) && mm >= 0 && mm <= 15 ? `; Boaty: retraction ${+mm.toFixed(2)} mm from here` : ''
+    }
     case 'gcode': {
       const body = (a.value ?? '')
         .split(/\r?\n/)
@@ -562,7 +572,9 @@ export function layerActionGcode(a: LayerAction, cfg: Record<string, string>): s
 
 /**
  * Inserts the actions before the first layer that reaches each action's height (the engine marks
- * every layer with ;LAYER_CHANGE and ;Z:). Returns the new G-code and how many actions landed.
+ * every layer with ;LAYER_CHANGE and ;Z:). Retraction actions also rescale every retraction (and
+ * its wipe and un-retraction) from that height up; that needs relative extrusion, the engine's
+ * default. Returns the new G-code and how many actions landed.
  */
 export function applyLayerActions(gcode: string, actions: LayerAction[], cfg: Record<string, string>): { gcode: string; applied: number } {
   if (!actions.length) return { gcode, applied: 0 }
@@ -571,16 +583,22 @@ export function applyLayerActions(gcode: string, actions: LayerAction[], cfg: Re
   let applied = 0
   let pos = 0
   const re = /^;LAYER_CHANGE\r?\n;Z:([\d.]+)/gm
+  // Where each retraction length starts (offsets into the original text), for the second pass.
+  const retractFrom: { at: number; factor: number }[] = []
+  const base = Number((cfg.retraction_length ?? '').split(',')[0])
+  const relative = cfg.use_relative_e_distances === '1' || cfg.use_relative_e_distances === 'true'
   let m: RegExpExecArray | null
   while ((m = re.exec(gcode)) && pending.length) {
     const z = Number(m[1])
     const due: string[] = []
     while (pending.length && pending[0]!.z <= z + 1e-4) {
-      const g = layerActionGcode(pending.shift()!, cfg)
-      if (g) {
-        due.push(g)
-        applied++
-      }
+      const a = pending.shift()!
+      if (a.kind === 'retract' && !(relative && base > 0)) continue
+      const g = layerActionGcode(a, cfg)
+      if (!g) continue
+      due.push(g)
+      applied++
+      if (a.kind === 'retract') retractFrom.push({ at: m.index, factor: Number(a.value) / base })
     }
     if (due.length) {
       out.push(gcode.slice(pos, m.index), due.join('\n') + '\n')
@@ -588,5 +606,37 @@ export function applyLayerActions(gcode: string, actions: LayerAction[], cfg: Re
     }
   }
   out.push(gcode.slice(pos))
-  return { gcode: out.join(''), applied }
+  let text = out.join('')
+  if (retractFrom.length) text = rescaleRetractions(gcode, text, retractFrom)
+  return { gcode: text, applied }
+}
+
+/** Multiplies retraction, wipe and un-retraction E values after each marked point. */
+function rescaleRetractions(original: string, text: string, marks: { at: number; factor: number }[]): string {
+  // The inserted lines shifted offsets; find each mark again by its layer change in the new text.
+  const zAt = (t: string, at: number) => /;Z:([\d.]+)/.exec(t.slice(at, at + 64))?.[1]
+  const zs = marks.map((mk) => ({ z: Number(zAt(original, mk.at)), factor: mk.factor }))
+  const lines = text.split('\n')
+  let factor = 1
+  let next = 0
+  let inWipe = false
+  let pendingZ = false
+  const fmt = (v: number) => (+v.toFixed(5)).toString()
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!
+    if (l.startsWith(';LAYER_CHANGE')) pendingZ = true
+    else if (pendingZ && l.startsWith(';Z:')) {
+      pendingZ = false
+      const z = Number(l.slice(3))
+      while (next < zs.length && zs[next]!.z <= z + 1e-4) factor = zs[next++]!.factor
+    } else if (l.startsWith(';WIPE_START')) inWipe = true
+    else if (l.startsWith(';WIPE_END')) inWipe = false
+    else if (factor !== 1 && l.startsWith('G1 ')) {
+      // A bare retract / un-retract ("G1 E-.8 F2100") or a move inside a wipe that retracts.
+      const bare = /^G1 E(-?[\d.]+)( F[\d.]+)?\s*$/.exec(l)
+      if (bare) lines[i] = `G1 E${fmt(Number(bare[1]) * factor)}${bare[2] ?? ''}`
+      else if (inWipe) lines[i] = l.replace(/ E(-[\d.]+)/, (_, e) => ` E${fmt(Number(e) * factor)}`)
+    }
+  }
+  return lines.join('\n')
 }

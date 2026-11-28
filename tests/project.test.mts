@@ -5,6 +5,7 @@ import { inflateRawSync } from 'node:zlib'
 import { buildProject3mf, paintCode, validObjects, wantsPaintedSupportOnly, maxFilament, bedPolygon } from '../electron/slicing/threemf.ts'
 import { applyLayerActions, layerActionGcode, validLayerActions } from '../electron/slicing/presets.ts'
 import { adaptiveLayers } from '../src/engine/geometry/adaptive.ts'
+import { flowSquares, pressureAdvanceTower, retractionTowers, temperatureTower } from '../src/engine/geometry/calibration.ts'
 
 let passed = 0
 function test(name: string, fn: () => void) {
@@ -148,6 +149,37 @@ test('variable layer height: thin layers on a dome, thick on walls', () => {
   const fine = adaptiveLayers(new Float32Array(tris), 0.08, 0.28, 1)
   const minOf = (b: typeof fast) => Math.min(...b.map((x) => x.height))
   assert.ok(minOf(fine) <= minOf(fast), 'more detail, thinner layers')
+})
+
+test('calibration prints: bands, squares and their actions', () => {
+  const t = temperatureTower(220, 200, 5)
+  assert.deepEqual(t.actions.map((a) => a.value), ['220', '215', '210', '205', '200'], 'hottest first')
+  assert.ok(t.actions.every((a, i) => i === 0 || a.z > t.actions[i - 1]!.z))
+  const f = flowSquares(0.9, 1.1, 0.05)
+  assert.equal(f.parts.length, 5)
+  assert.deepEqual(f.parts.map((p) => p.settings!.print_flow_ratio), ['0.9', '0.95', '1', '1.05', '1.1'])
+  const r = retractionTowers(1, 3, 1)
+  assert.deepEqual(r.actions.map((a) => [a.kind, a.value]), [['retract', '1'], ['retract', '2'], ['retract', '3']])
+  const pa = pressureAdvanceTower(0, 0.04, 0.02)
+  assert.equal(pa.parts[0]!.settings!.wall_loops, '1')
+  assert.equal(pa.actions.length, 3)
+})
+
+test('retraction bands rescale retractions, wipes and un-retractions', () => {
+  const g = [';LAYER_CHANGE', ';Z:0.2', 'G1 E-1 F2100', ';WIPE_START', 'G1 X1 Y1 E-.3', ';WIPE_END', 'G1 E1 F2100', ';LAYER_CHANGE', ';Z:5.2', 'G1 E-.7 F2100', ';WIPE_START', 'G1 X2 Y2 E-.3', ';WIPE_END', 'G1 E1 F2100', 'G1 X3 Y3 E.5', ''].join('\n')
+  const cfg = { retraction_length: '1', use_relative_e_distances: '1' }
+  const r = applyLayerActions(g, [{ z: 5, kind: 'retract', value: '3' }], cfg)
+  assert.equal(r.applied, 1)
+  const after = r.gcode.slice(r.gcode.indexOf(';Z:5.2'))
+  const before = r.gcode.slice(0, r.gcode.indexOf(';Z:5.2'))
+  assert.match(before, /G1 E-1 F2100/, 'lower layers untouched')
+  assert.match(after, /G1 E-2.1 F2100/)
+  assert.match(after, /G1 X2 Y2 E-0.9/)
+  assert.match(after, /G1 E3 F2100/)
+  assert.match(after, /G1 X3 Y3 E.5/, 'printing moves untouched')
+  assert.equal(applyLayerActions(g, [{ z: 5, kind: 'retract', value: '3' }], { retraction_length: '1', use_relative_e_distances: '0' }).applied, 0, 'absolute E is left alone')
+  assert.match(layerActionGcode({ z: 1, kind: 'pa', value: '0.04' }, { gcode_flavor: 'klipper' }), /SET_PRESSURE_ADVANCE ADVANCE=0.04/)
+  assert.match(layerActionGcode({ z: 1, kind: 'pa', value: '0.04' }, { gcode_flavor: 'marlin2' }), /M900 K0.04/)
 })
 
 console.log(`\n${passed} project tests passed`)

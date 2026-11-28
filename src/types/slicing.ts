@@ -212,7 +212,8 @@ export interface SliceObject {
 export interface LayerAction {
   /** Layer top height (mm); the action runs before the first layer at or above it. */
   z: number
-  kind: 'color' | 'pause' | 'gcode' | 'temp'
+  /** 'retract' and 'pa' (pressure advance) hold until the next action of their kind (calibration towers). */
+  kind: 'color' | 'pause' | 'gcode' | 'temp' | 'retract' | 'pa'
   /** For 'color', a label like the colour name; for 'gcode', the G-code; for 'temp', the nozzle temperature. */
   value?: string
 }
