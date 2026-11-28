@@ -91,7 +91,7 @@ export async function openProjectBytes(fileName: string, data: Uint8Array) {
         opened++
         const id = ws.activeId
         if (id && Array.isArray(plate.layerActions)) {
-          sl.layerActions[id] = plate.layerActions.filter((a) => a && Number.isFinite(a.z) && a.z > 0 && ['color', 'pause', 'gcode', 'temp'].includes(a.kind))
+          sl.layerActions[id] = plate.layerActions.filter((a) => a && Number.isFinite(a.z) && a.z > 0 && ['color', 'pause', 'gcode', 'temp', 'retract', 'pa'].includes(a.kind))
         }
       }
     }

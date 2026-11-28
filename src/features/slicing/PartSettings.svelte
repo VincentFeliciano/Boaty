@@ -112,7 +112,8 @@
   let newKind = $state<LayerAction['kind']>('color')
   let newZ = $state<number | null>(null)
   let newValue = $state('')
-  const KIND_LABEL: Record<LayerAction['kind'], string> = { color: 'Filament change', pause: 'Pause', temp: 'Nozzle temperature', gcode: 'Custom G-code' }
+  const KIND_LABEL: Partial<Record<LayerAction['kind'], string>> = { color: 'Filament change', pause: 'Pause', temp: 'Nozzle temperature', gcode: 'Custom G-code' }
+  const ACTION_LABEL: Record<LayerAction['kind'], string> = { color: 'Filament change', pause: 'Pause', temp: 'Nozzle temperature', gcode: 'Custom G-code', retract: 'Retraction', pa: 'Pressure advance' }
   function addAction() {
     const z = newZ ?? previewZ
     if (!z || !(z > 0)) return
@@ -225,7 +226,7 @@
     {#each actions as a, i}
       <div class="action">
         <span class="mono">{a.z.toFixed(2)} mm</span>
-        <span>{KIND_LABEL[a.kind]}{a.value ? `: ${a.kind === 'temp' ? `${a.value} °C` : a.kind === 'gcode' ? a.value.split('\n')[0] : a.value}` : ''}</span>
+        <span>{ACTION_LABEL[a.kind]}{a.value ? `: ${a.kind === 'temp' ? `${a.value} °C` : a.kind === 'retract' ? `${a.value} mm` : a.kind === 'gcode' ? a.value.split('\n')[0] : a.value}` : ''}</span>
         <button class="icon-btn" aria-label="Remove" onclick={() => removeLayerAction(i)}><Icon name="close" size={11} /></button>
       </div>
     {/each}
