@@ -1,6 +1,7 @@
 import { isFdmKind } from '../../types/slicing'
 import { tick } from 'svelte'
 import type {
+  LayerAction,
   EngineState,
   ImportCandidate,
   ImportSource,
@@ -17,7 +18,7 @@ import { fitsMachine, saneOverrides } from '../../../electron/slicing/presets'
 import { parseGcodeInWorker } from '../../engine/gcode/runParse'
 import { printCost } from '../../app/costs.svelte'
 import { recordPrint } from '../history/history.svelte'
-import { activeModel, exportActive, getViewer, onModelChange, setBed, ws } from '../workspace/store.svelte'
+import { activeModel, exportActive, getViewer, onModelChange, plateForSlicing, setBed, ws } from '../workspace/store.svelte'
 import { startUsbPrint } from './usb.svelte'
 import { resin } from './resin.svelte'
 
@@ -67,6 +68,10 @@ export const sl = $state({
   editor: null as null | { edit: string | null },
   /** The window listing every engine setting for the chosen presets. */
   allSettings: false,
+  /** Colour changes, pauses and other actions at chosen heights, per model. */
+  layerActions: {} as Record<string, LayerAction[]>,
+  /** Things to know about the last slice (modifier parts that touched no model, actions that didn't land). */
+  sliceNotes: [] as string[],
   /** Set while the system is waiting for the user to pick a USB serial port. */
   portChoices: null as SerialPortChoice[] | null,
   preview: {
@@ -309,10 +314,32 @@ export function clearSlice() {
   getViewer()?.setPreview(null, featureColor)
 }
 
+/** The active model's layer actions, lowest first. */
+export function layerActionsOf(id: string | null | undefined): LayerAction[] {
+  return id ? (sl.layerActions[id] ?? []) : []
+}
+
+export function addLayerAction(a: LayerAction) {
+  const id = activeModel()?.id
+  if (!id || !(a.z > 0)) return
+  sl.layerActions[id] = [...layerActionsOf(id).filter((x) => !(Math.abs(x.z - a.z) < 1e-6 && x.kind === a.kind)), a].sort((x, y) => x.z - y.z)
+  if (sl.result) sl.stale = true
+}
+
+export function removeLayerAction(i: number) {
+  const id = activeModel()?.id
+  if (!id) return
+  sl.layerActions[id] = layerActionsOf(id).filter((_, j) => j !== i)
+  if (sl.result) sl.stale = true
+}
+
 export async function slice() {
   const meta = activeModel()
-  const data = exportActive('stl')
-  if (!meta || !data) return
+  const plate = plateForSlicing()
+  if (!meta || !plate?.objects.length) {
+    if (meta) sl.error = 'There is nothing to print on the plate: only modifier parts are left.'
+    return
+  }
   if (!sl.settings.machine || !sl.settings.process || !sl.settings.filament) {
     sl.error = 'Choose a printer, a process and a filament first.'
     return
@@ -322,7 +349,9 @@ export async function slice() {
   sl.slicing = true
   sl.sliceStarted = Date.now()
   try {
-    const res = await window.api.engine.slice({ name: meta.name, data, settings: $state.snapshot(sl.settings) })
+    sl.sliceNotes = plate.orphans.map((n) => `${n} doesn’t overlap any model, so it was left out.`)
+    const actions = $state.snapshot(layerActionsOf(meta.id)) as LayerAction[]
+    const res = await window.api.engine.slice({ name: meta.name, objects: plate.objects, layerActions: actions, settings: $state.snapshot(sl.settings) })
     if (!res.ok) {
       sl.error = res.error ?? 'Slicing failed.'
       return

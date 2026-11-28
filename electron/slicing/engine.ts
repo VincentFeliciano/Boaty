@@ -20,8 +20,9 @@ import type {
   SliceSaveResult,
 } from '../../src/types/slicing'
 import { MAX_MODEL_BYTES, sanitizeFileName, workspaceDirs } from '../file-system'
-import { bedFromSettings, buildJobPreset, customPreset, parseCatalogLog, parseConfigBlock, pickFilament, pickProcess, stripConfChecksum, summarizeGcode, withConfChecksum } from './presets'
+import { applyLayerActions, bedFromSettings, buildJobPreset, customPreset, parseCatalogLog, parseConfigBlock, pickFilament, pickProcess, stripConfChecksum, summarizeGcode, validLayerActions, withConfChecksum } from './presets'
 import { BUILTIN_PRESETS, BUILTIN_REV } from './builtins'
+import { bedPolygon, buildProject3mf, maxFilament, validObjects, wantsPaintedSupportOnly } from './threemf'
 import { gxInfoFromGcode, printerModelOf, toGx, wantsGx } from '../gx'
 
 /**
@@ -368,7 +369,8 @@ export class SlicingEngine {
   /** Slices one model with the chosen presets and overrides. Only one slice runs at a time. */
   async slice(req: SliceRequest): Promise<SliceResult> {
     if (this.running) return { ok: false, error: 'A slice is already running.' }
-    if (!req || !(req.data instanceof Uint8Array) || req.data.byteLength < 84 || req.data.byteLength > MAX_MODEL_BYTES) {
+    const hasStl = !!req && req.data instanceof Uint8Array && req.data.byteLength >= 84 && req.data.byteLength <= MAX_MODEL_BYTES
+    if (!req || (!hasStl && !(Array.isArray(req.objects) && req.objects.length))) {
       return { ok: false, error: 'There is no model to slice.' }
     }
     const s = req.settings
@@ -392,14 +394,36 @@ export class SlicingEngine {
     await pruneJobs(jobId)
 
     const stem = sanitizeFileName(req.name).replace(/\.[^.]+$/, '') || 'model'
-    const stl = join(dir, `${stem}.stl`)
-    await writeFile(stl, req.data)
+    const objects = req.objects?.length ? validObjects(req.objects) : null
+    let presetSupports = false
+    if (req.objects?.length && !objects) return { ok: false, error: 'The plate couldn’t be prepared for slicing.' }
+    let modelFile: string
+    if (objects) {
+      // The plate goes over as a project (keeping positions, paint, modifiers and per-part
+      // settings), centred on the printer's bed.
+      let center: [number, number] = [0, 0]
+      try {
+        const resolved = await this.resolve({ machine: s.machine, process: s.process, filament: s.filament })
+        presetSupports = resolved.enable_support === '1'
+        const bed = bedPolygon(resolved)
+        if (bed) center = bed
+      } catch {
+        /* fall back to the bed origin; the engine reports anything off the bed */
+      }
+      modelFile = join(dir, `${stem}.3mf`)
+      await writeFile(modelFile, buildProject3mf(objects, center))
+    } else {
+      modelFile = join(dir, `${stem}.stl`)
+      await writeFile(modelFile, req.data!)
+    }
 
     const files: Record<PresetKind, string> = { machine: '', process: '', filament: '' }
     const chosen: Record<PresetKind, string> = { machine: s.machine, process: s.process, filament: s.filament }
     const machineJson = await readImported('machine', s.machine)
     // A printer without a heated bed never gets a bed temperature.
-    const overrides = machineJson?.birdy_heated_bed === false ? { ...s.overrides, bedTemp: 0 } : (s.overrides ?? {})
+    let overrides = machineJson?.birdy_heated_bed === false ? { ...s.overrides, bedTemp: 0 } : (s.overrides ?? {})
+    // Painted "support here" (or an enforcer part) with supports off: support only where painted.
+    if (objects && wantsPaintedSupportOnly(objects, overrides, presetSupports)) overrides = { ...overrides, extra: { ...overrides.extra, enable_support: '1', support_type: 'tree(manual)' } }
     for (const kind of KINDS) {
       const userJson = await readImported(kind, chosen[kind])
       const preset = buildJobPreset(kind, { name: chosen[kind], userJson: userJson ?? undefined }, overrides, ENGINE.presetVersion)
@@ -410,11 +434,11 @@ export class SlicingEngine {
     }
 
     const args = [
-      stl,
+      modelFile,
       '--datadir', data,
       '--load-settings', `${files.machine};${files.process}`,
-      '--load-filaments', files.filament,
-      '--arrange', '1',
+      '--load-filaments', objects ? Array(Math.max(1, ...objects.map(maxFilament))).fill(files.filament).join(';') : files.filament,
+      ...(objects ? [] : ['--arrange', '1']),
       '--slice', '0',
       '--outputdir', outDir,
     ]
@@ -441,6 +465,12 @@ export class SlicingEngine {
       const finalName = `${stem}.gcode`
       const finalPath = join(dir, finalName)
       await copyWithRetry(produced, finalPath)
+      const actions = validLayerActions(req.layerActions)
+      if (actions.length) {
+        const text = await readFile(finalPath, 'utf8')
+        const done = applyLayerActions(text, actions, parseConfigBlock(text))
+        if (done.applied) await writeFile(finalPath, done.gcode)
+      }
       const size = statSync(finalPath).size
       return { ok: true, jobId, gcodeName: finalName, gcodeSize: size, summary: summarizeGcode(await readHeadTail(finalPath)) }
     } finally {

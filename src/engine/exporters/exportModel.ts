@@ -3,6 +3,7 @@ import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js'
 import type { ExportFormat } from '../../types/ipc'
 import { worldPositions, write3mf } from './threemf'
+import { underHelper } from '../geometry/helperParts.ts'
 
 /**
  * Bakes the model's current scene transform into copies of its geometry so the exported
@@ -13,7 +14,7 @@ function bakedCopy(root: THREE.Object3D) {
   const out = new THREE.Group()
   root.traverse((o) => {
     const mesh = o as THREE.Mesh
-    if (!mesh.isMesh) return
+    if (!mesh.isMesh || underHelper(mesh, root)) return
     let geo = mesh.geometry.clone()
     if (geo.index) geo = geo.toNonIndexed()
     geo.applyMatrix4(mesh.matrixWorld)
@@ -36,7 +37,7 @@ function bakedCopy(root: THREE.Object3D) {
 export function exportModel(root: THREE.Object3D, format: ExportFormat, title?: string): Uint8Array {
   if (format === '3mf') {
     // One object per part on the plate, so slicers keep them apart.
-    const parts = root.children.filter((c) => c.visible && c.type !== 'Points')
+    const parts = root.children.filter((c) => c.visible && c.type !== 'Points' && !c.userData.role)
     const list = (parts.length ? parts : [root]).map((part, i) => ({
       name: part.name || `Part ${i + 1}`,
       positions: worldPositions(part),

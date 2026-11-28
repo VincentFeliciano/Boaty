@@ -9,6 +9,8 @@
   import { fmtInt, fmtNum } from '../../app/format'
   import { openSample } from '../../app/demo.svelte'
   import { onAccent } from '../../app/theme.svelte'
+  import { drawPaint, onPaintSurface } from './paint.svelte'
+  import { drawMeasure, onMeasureSurface } from './measure.svelte'
   import {
     activate,
     activeModel,
@@ -34,11 +36,21 @@
 
   const model = $derived(activeModel())
 
+  // Paint shows on the model; switching tools redraws it (only the layer being painted while painting).
+  $effect(() => {
+    void ws.tool
+    void ws.activeId
+    drawPaint()
+    drawMeasure()
+  })
+
   const tools: { id: Tool; icon: IconName; label: string; key: string }[] = [
     { id: 'select', icon: 'select', label: 'Select / orbit', key: 'Q' },
     { id: 'move', icon: 'move', label: 'Move', key: 'W' },
     { id: 'rotate', icon: 'rotate', label: 'Rotate', key: 'E' },
     { id: 'scale', icon: 'scale', label: 'Scale', key: 'R' },
+    { id: 'paint', icon: 'brush', label: 'Paint supports, seam and colour', key: 'P' },
+    { id: 'measure', icon: 'ruler', label: 'Measure', key: 'M' },
   ]
   const views: { id: ViewPreset; label: string }[] = [
     { id: 'iso', label: 'ISO' },
@@ -62,6 +74,7 @@
   onMount(() => {
     const v = new Viewer(host)
     attachViewer(v)
+    v.onSurface = (kind, hit, e) => (ws.tool === 'paint' ? onPaintSurface(kind, hit, e) : onMeasureSurface(kind, hit))
     setThumbnailer(() => v.snapshot())
     const offAccent = onAccent((hex) => v.setAccent(hex))
     const offSlicing = initSlicing()

@@ -4,7 +4,7 @@
 //   - every entry is size-capped while inflating (zip bombs), and its CRC-32 is checked
 //   - encrypted entries and unusual compression methods are skipped, not guessed at
 import { open, type FileHandle } from 'node:fs/promises'
-import { crc32, inflateRawSync } from 'node:zlib'
+import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib'
 
 export interface ZipEntry {
   /** Name as stored in the archive (forward slashes). */
@@ -159,4 +159,48 @@ export function safeRelativePath(name: string): string[] | null {
 
 export async function openZip(path: string) {
   return open(path, 'r')
+}
+
+/** Writes a ZIP archive (deflated entries, no ZIP64), for 3MF projects Boaty builds itself. */
+export function writeZip(files: { name: string; data: Buffer | string }[]): Buffer {
+  const chunks: Buffer[] = []
+  const central: Buffer[] = []
+  let offset = 0
+  for (const f of files) {
+    const raw = typeof f.data === 'string' ? Buffer.from(f.data, 'utf8') : f.data
+    const packed = deflateRawSync(raw)
+    const name = Buffer.from(f.name, 'utf8')
+    const crc = crc32(raw) >>> 0
+    const loc = Buffer.alloc(30)
+    loc.writeUInt32LE(LOC, 0)
+    loc.writeUInt16LE(20, 4)
+    loc.writeUInt16LE(0x0800, 6)
+    loc.writeUInt16LE(8, 8)
+    loc.writeUInt32LE(crc, 14)
+    loc.writeUInt32LE(packed.length, 18)
+    loc.writeUInt32LE(raw.length, 22)
+    loc.writeUInt16LE(name.length, 26)
+    const cen = Buffer.alloc(46)
+    cen.writeUInt32LE(CEN, 0)
+    cen.writeUInt16LE(20, 4)
+    cen.writeUInt16LE(20, 6)
+    cen.writeUInt16LE(0x0800, 8)
+    cen.writeUInt16LE(8, 10)
+    cen.writeUInt32LE(crc, 16)
+    cen.writeUInt32LE(packed.length, 20)
+    cen.writeUInt32LE(raw.length, 24)
+    cen.writeUInt16LE(name.length, 28)
+    cen.writeUInt32LE(offset, 42)
+    chunks.push(loc, name, packed)
+    central.push(cen, name)
+    offset += 30 + name.length + packed.length
+  }
+  const cenSize = central.reduce((s, b) => s + b.length, 0)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(EOCD, 0)
+  end.writeUInt16LE(files.length, 8)
+  end.writeUInt16LE(files.length, 10)
+  end.writeUInt32LE(cenSize, 12)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...chunks, ...central, end])
 }

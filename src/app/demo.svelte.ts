@@ -11,7 +11,9 @@ import { bar, refreshPrinters, setBarHidden, togglePrinter } from '../features/p
 import { addShape, setTool, setSizeUnit, scaleBy, moveBy, rotateBy, undo, redo, setUniform, setDimension, writeTextOnPart, setPartColor, alignParts, splitToFit, combineParts, cutPart, hollowPart, rebuildPart, simplifyPart, smoothPart, undoEdit, arrangePlate, autoOrient, settleModel, setIsolate, splitIntoParts, checkNow, getViewer, duplicatePart, exportActive, focusMark, openModelFile, repairActive, selectPart, setXForm, ws } from '../features/workspace/store.svelte'
 import { choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel } from '../features/slicing/resin.svelte'
 import { chooseGcodeFolder, chooseMachine, folderLabel, importFrom, installEngine, loadCatalog, openPrinterEditor, restartPlayback, saveGcode, seekPlayback, setPlaySpeed, setPreset, setPreviewLayer, sl, slice, togglePlayback } from '../features/slicing/store.svelte'
-import { BED } from '../features/workspace/store.svelte'
+import { BED, addModifier, plateForSlicing } from '../features/workspace/store.svelte'
+import { paintOverhangs } from '../features/workspace/paint.svelte'
+import { addLayerAction } from '../features/slicing/store.svelte'
 
 /** Builds a small printable sample (a torus knot, ~70 mm) as a real binary STL and opens it. */
 export async function openSample() {
@@ -751,8 +753,24 @@ Shape {
       await until(() => BED.x !== 0, 60_000)
       console.log(`fil: ${sl.settings.machine} / ${sl.settings.process} / ${sl.settings.filament} bed=${BED.x}x${BED.y}x${BED.z}`)
     } else chooseMachine(sliceDemo)
+    if ((window as unknown as { __demoTool?: string }).__demoTool === 'paint') {
+      // Paint overhang supports, add a settings modifier and a colour change, then slice.
+      ws.layout = 'workspace'
+      setTool('paint')
+      const painted = paintOverhangs()
+      addModifier('modifier')
+      addLayerAction({ z: 5, kind: 'color', value: 'Red' })
+      addLayerAction({ z: 8, kind: 'pause', value: 'Insert magnet' })
+      const plate = plateForSlicing()
+      console.log(`paint: painted=${painted} objects=${plate?.objects.length} modifiers=${plate?.objects[0]?.modifiers?.length} paintLayers=${Object.keys(plate?.objects[0]?.paint ?? {}).join(',')}`)
+    }
     await slice()
     if (sl.error) throw new Error(sl.error)
+    if ((window as unknown as { __demoTool?: string }).__demoTool === 'paint' && sl.result?.jobId) {
+      const g = new TextDecoder().decode(await window.api.engine.readGcode(sl.result.jobId))
+      console.log(`paint gcode: M600=${(g.match(/^M600/gm) ?? []).length} pause=${/Boaty: pause/.test(g)} support=${/;TYPE:Support/.test(g)} solid=${(g.match(/;TYPE:Internal solid infill/g) ?? []).length}`)
+      setTool('paint')
+    }
     await until(() => sl.preview.ready)
     setPreviewLayer(Math.round(sl.preview.layers * 0.6))
     await new Promise((r) => setTimeout(r, 300))

@@ -18,6 +18,8 @@ import { runCsg, runCsgInfo } from '../../engine/geometry/runCsg'
 import type { ChopOptions } from '../../engine/geometry/chop'
 import { smoothMesh } from '../../engine/geometry/smooth'
 import type { BooleanOp } from '../../engine/geometry/csg'
+import { worldPositions } from '../../engine/exporters/threemf'
+import type { PaintLayer, SliceObject, SliceRange } from '../../types/slicing'
 
 function storedBed(): BedSize {
   try {
@@ -122,7 +124,7 @@ export const ws = $state({
   /** The active model's ignored issues (hidden from the check, kept so they can be shown again). */
   ignoredIssues: [] as Issue[],
   /** Models on the active tab's plate, and which one the transform tools act on. */
-  parts: [] as { name: string; triangles: number; color?: string }[],
+  parts: [] as { name: string; triangles: number; color?: string; role?: PartRole; settings: number; painted: boolean }[],
   /** The active model's edit and repair history, newest last. */
   history: [] as { label: string; note: string; at: number }[],
   selPart: 0,
@@ -186,7 +188,18 @@ interface PartInfo {
   meshes: number
   /** Colour picked for this part (#rrggbb); saved into 3MF files. */
   color?: string
+  /** A modifier part: changes settings where it overlaps a model, or blocks/forces supports. Not printed. */
+  role?: PartRole
+  /** Paint per triangle (in the part's own triangle order), for the slicer. */
+  paint?: Partial<Record<PaintLayer, Uint8Array>>
+  /** Slicer settings for this part only (OrcaSlicer keys), or inside a modifier. */
+  settings?: Record<string, string>
+  /** Settings between two heights of this part (variable layer height is one of these). */
+  ranges?: SliceRange[]
+  /** Filament (1-based) this part prints with. */
+  filament?: number
 }
+export type PartRole = 'modifier' | 'support-blocker' | 'support-enforcer' | 'negative'
 const info = (part: THREE.Object3D) => part.userData as PartInfo
 // A copy, so callers can add and remove parts while walking the list.
 const partsOf = (doc: Doc) => [...doc.wrapper.children] as THREE.Group[]
@@ -260,8 +273,18 @@ function syncParts(doc: Doc | undefined) {
   }
   const parts = partsOf(doc)
   // Picked colours survive repairs and edits that rebuild a part's mesh.
-  for (const p of parts) if (info(p).color) paintPart(p, info(p).color!)
-  ws.parts = parts.map((p) => ({ name: info(p).name, triangles: info(p).triangles, color: info(p).color }))
+  for (const p of parts) {
+    if (info(p).role) roleLook(p)
+    else if (info(p).color) paintPart(p, info(p).color!)
+  }
+  ws.parts = parts.map((p) => ({
+    name: info(p).name,
+    triangles: info(p).triangles,
+    color: info(p).color,
+    role: info(p).role,
+    settings: Object.keys(info(p).settings ?? {}).length + (info(p).ranges?.length ?? 0),
+    painted: Object.values(info(p).paint ?? {}).some((a) => a instanceof Uint8Array && a.some((v) => v > 0)),
+  }))
   ws.history = [...doc.history]
   ws.selPart = Math.max(0, parts.indexOf(doc.sel))
   doc.triangles = parts.reduce((n, p) => n + info(p).triangles, 0)
@@ -1734,4 +1757,180 @@ export function autoOrient() {
       ? `Turned to print with less support: ${cm2(current.overhang)} → ${cm2(best.overhang)} cm² overhanging, ${cm2(best.contact)} cm² on the plate.`
       : `Turned to print with ${cm2(best.overhang)} cm² overhanging and ${cm2(best.contact)} cm² on the plate.`,
   )
+}
+
+
+// ---- Modifier parts, per-part settings and the plate as the slicer sees it ----------------------
+
+const ROLE_COLOR: Record<PartRole, string> = {
+  modifier: '#f5c400',
+  'support-blocker': '#ff4d5e',
+  'support-enforcer': '#3fd07f',
+  negative: '#8a93a6',
+}
+export const ROLE_LABEL: Record<PartRole, string> = {
+  modifier: 'Settings modifier',
+  'support-blocker': 'Support blocker',
+  'support-enforcer': 'Support enforcer',
+  negative: 'Negative part (cut out)',
+}
+
+/** Modifier parts are drawn see-through in their role's colour. */
+function roleLook(part: THREE.Object3D) {
+  const role = info(part).role
+  if (!role) return
+  part.traverse((o) => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh) return
+    if (!m.userData.roleMat) {
+      m.material = new THREE.MeshStandardMaterial({ color: ROLE_COLOR[role], transparent: true, opacity: 0.32, depthWrite: false, roughness: 0.6 })
+      m.userData.roleMat = true
+    } else (m.material as THREE.MeshStandardMaterial).color.set(ROLE_COLOR[role])
+  })
+}
+
+/** The parts on the active plate (models and modifier parts). */
+export function activeParts(): THREE.Group[] {
+  const doc = activeDoc()
+  return doc ? partsOf(doc) : []
+}
+export const partInfo = (part: THREE.Object3D) => info(part)
+export function selectedPart(): THREE.Group | null {
+  return activeDoc()?.sel ?? null
+}
+
+/** Call after changing paint or a part's settings: the plate needs saving and slicing again. */
+export function plateEdited() {
+  const doc = activeDoc()
+  if (!doc) return
+  markModified()
+  modelListener.call('edit')
+  syncParts(doc)
+}
+
+/** Adds a modifier box over the selected model: half its size, centred on it. */
+export function addModifier(role: PartRole) {
+  const doc = activeDoc()
+  if (!doc) return
+  const host = partsOf(doc).find((p) => p === doc.sel && !info(p).role) ?? partsOf(doc).find((p) => !info(p).role)
+  if (!host) return
+  doc.wrapper.updateMatrixWorld(true)
+  const box = new THREE.Box3().setFromObject(host, true)
+  const size = box.getSize(new THREE.Vector3())
+  const c = box.getCenter(new THREE.Vector3())
+  const w = Math.max(2, size.x * 0.6), d = Math.max(2, size.y * 0.6), h = Math.max(2, size.z * (role === 'modifier' ? 0.5 : 0.6))
+  const g = new THREE.BoxGeometry(w, d, h).toNonIndexed()
+  g.translate(c.x, c.y, role === 'modifier' ? box.min.z + h / 2 : c.z)
+  const tris = new Float32Array(g.getAttribute('position').array)
+  g.dispose()
+  const part = partFromTriangles(tris, ROLE_LABEL[role], defaultMaterial())
+  toPlateSpace(doc, part)
+  info(part).role = role
+  if (role === 'modifier') info(part).settings = { sparse_infill_density: '50%' }
+  roleLook(part)
+  pushUndo(doc, `Add ${ROLE_LABEL[role].toLowerCase()}`)
+  doc.wrapper.add(part)
+  doc.sel = part
+  afterPlateChange(doc)
+  logHistory(doc, 'Add modifier', `Added a ${ROLE_LABEL[role].toLowerCase()} over ${info(host).name}.`)
+}
+
+/** Turns the selected part into a modifier part (or back into a printed model with null). */
+export function setPartRole(role: PartRole | null) {
+  const doc = activeDoc()
+  if (!doc) return
+  const part = doc.sel
+  if ((info(part).role ?? null) === role) return
+  if (role && partsOf(doc).filter((p) => !info(p).role && p !== part).length === 0) {
+    ws.error = 'A modifier needs a model to act on: add another model to the plate first.'
+    return
+  }
+  if (role) {
+    info(part).role = role
+    roleLook(part)
+  } else {
+    delete info(part).role
+    part.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (m.isMesh && m.userData.roleMat) {
+        ;(m.material as THREE.Material).dispose()
+        m.material = defaultMaterial()
+        delete m.userData.roleMat
+      }
+    })
+    if (info(part).color) setPartColor(info(part).color!)
+  }
+  plateEdited()
+  viewer?.changed()
+}
+
+/** Sets one slicer setting on the selected part (or modifier); null removes it. */
+export function setPartSetting(key: string, value: string | null) {
+  const part = activeDoc()?.sel
+  if (!part || !/^[a-z][a-z0-9_]{1,80}$/.test(key) || key === 'post_process') return
+  const set = { ...(info(part).settings ?? {}) }
+  if (value === null || value === '') delete set[key]
+  else set[key] = value
+  info(part).settings = set
+  plateEdited()
+}
+
+export function setPartRanges(ranges: SliceRange[]) {
+  const part = activeDoc()?.sel
+  if (!part) return
+  info(part).ranges = ranges.filter((r) => r.to > r.from)
+  plateEdited()
+}
+
+export function setPartFilament(n: number | null) {
+  const part = activeDoc()?.sel
+  if (!part) return
+  if (n && n > 1) info(part).filament = Math.min(16, Math.round(n))
+  else delete info(part).filament
+  plateEdited()
+}
+
+/**
+ * The plate as the slicer gets it: each printed model with its triangles (where they sit, bed at
+ * z = 0), paint and settings; each modifier part goes with the model it overlaps most.
+ */
+export function plateForSlicing(): { objects: SliceObject[]; orphans: string[] } | null {
+  const doc = activeDoc()
+  if (!doc) return null
+  doc.wrapper.updateMatrixWorld(true)
+  const parts = partsOf(doc).filter((p) => p.visible)
+  const models = parts.filter((p) => !info(p).role)
+  const boxes = models.map((p) => new THREE.Box3().setFromObject(p, true))
+  const objects: SliceObject[] = models.map((p) => {
+    const tris = worldPositions(p)
+    const n = tris.length / 9
+    const pi = info(p)
+    const paint: SliceObject['paint'] = {}
+    for (const [layer, arr] of Object.entries(pi.paint ?? {}) as [PaintLayer, Uint8Array | undefined][]) {
+      if (arr instanceof Uint8Array && arr.length === n && arr.some((v) => v > 0)) paint[layer] = arr
+    }
+    return { name: nameOf(p) || 'Part', tris, paint, filament: pi.filament, settings: pi.settings, ranges: pi.ranges, modifiers: [] }
+  })
+  const orphans: string[] = []
+  for (const h of parts.filter((p) => info(p).role)) {
+    const hb = new THREE.Box3().setFromObject(h, true)
+    let best = -1
+    let bestVol = 0
+    boxes.forEach((b, i) => {
+      const o = b.clone().intersect(hb)
+      if (o.isEmpty()) return
+      const sz = o.getSize(new THREE.Vector3())
+      const vol = sz.x * sz.y * sz.z
+      if (vol > bestVol) {
+        bestVol = vol
+        best = i
+      }
+    })
+    if (best < 0) {
+      orphans.push(info(h).name)
+      continue
+    }
+    objects[best]!.modifiers!.push({ name: info(h).name, kind: info(h).role!, tris: worldPositions(h), settings: info(h).settings ?? {} })
+  }
+  return { objects, orphans }
 }

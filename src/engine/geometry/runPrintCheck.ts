@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { underHelper } from './helperParts.ts'
 import type { BedSize, PrintReport } from './printCheck'
 
 let worker: Worker | null = null
@@ -29,7 +30,7 @@ export function worldTriangles(root: THREE.Object3D) {
   root.traverse((o) => {
     if ((o as THREE.Points).isPoints) points = true
     const mesh = o as THREE.Mesh
-    if (!mesh.isMesh) return
+    if (!mesh.isMesh || underHelper(mesh, root)) return
     const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
     if (!pos) return
     const index = mesh.geometry.index

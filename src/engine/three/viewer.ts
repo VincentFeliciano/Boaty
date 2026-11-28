@@ -11,7 +11,16 @@ import type { MarkKey, PrintMarks } from '../geometry/printCheck'
 // 3D printing convention: Z is up, the build plate is the XY plane, units are millimetres.
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1)
 
-export type Tool = 'select' | 'move' | 'rotate' | 'scale'
+export type Tool = 'select' | 'move' | 'rotate' | 'scale' | 'paint' | 'measure'
+
+/** Where a pointer meets the model: the part (a direct child of the model), the world point and
+ * normal, and the triangle's index in the part's own triangle order (as worldTriangles lists them). */
+export interface SurfaceHit {
+  part: THREE.Object3D
+  point: THREE.Vector3
+  normal: THREE.Vector3
+  tri: number
+}
 export type ViewPreset = 'iso' | 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom'
 export type Projection = 'perspective' | 'orthographic'
 
@@ -170,6 +179,12 @@ export class Viewer {
   /** The part the gizmo and bounding box follow: the model itself, or one part on a shared plate. */
   private target: THREE.Object3D | null = null
   private downAt: { x: number; y: number } | null = null
+  /** Paint and measure tools: pointer events on the model's surface (dragging there doesn't orbit). */
+  onSurface: ((kind: 'down' | 'move' | 'up' | 'hover', hit: SurfaceHit | null, e: PointerEvent) => void) | null = null
+  private surfDrag = false
+  private overlay: THREE.Mesh | null = null
+  private brush: THREE.Mesh | null = null
+  private measureView: THREE.Group | null = null
 
   constructor(private container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
@@ -231,6 +246,36 @@ export class Viewer {
     const canvas = this.renderer.domElement
     canvas.addEventListener('pointerdown', (e) => {
       this.downAt = e.button === 0 && !this.gizmo.axis ? { x: e.clientX, y: e.clientY } : null
+    })
+    // Surface tools see the press first: on the model it paints or measures instead of orbiting.
+    canvas.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!this.surfaceTool() || e.button !== 0 || this.preview?.visible) return
+        const hit = this.surfaceHit(e.clientX, e.clientY)
+        if (!hit) return
+        this.controls.enabled = false
+        this.surfDrag = true
+        canvas.setPointerCapture(e.pointerId)
+        this.onSurface?.('down', hit, e)
+      },
+      { capture: true },
+    )
+    canvas.addEventListener('pointermove', (e) => {
+      if (!this.surfaceTool() || this.preview?.visible) return
+      const hit = this.surfaceHit(e.clientX, e.clientY)
+      this.onSurface?.(this.surfDrag ? 'move' : 'hover', hit, e)
+    })
+    const endDrag = (e: PointerEvent) => {
+      if (!this.surfDrag) return
+      this.surfDrag = false
+      this.controls.enabled = true
+      this.onSurface?.('up', null, e)
+    }
+    canvas.addEventListener('pointerup', endDrag)
+    canvas.addEventListener('pointercancel', endDrag)
+    canvas.addEventListener('pointerleave', (e) => {
+      if (!this.surfDrag && this.surfaceTool()) this.onSurface?.('hover', null, e)
     })
     canvas.addEventListener('pointerup', (e) => {
       const at = this.downAt
@@ -693,15 +738,118 @@ export class Viewer {
 
   setTool(tool: Tool) {
     this.tool = tool
+    if (!this.surfaceTool()) this.setBrush(null)
     this.attachGizmo()
   }
 
+  private surfaceTool() {
+    return this.tool === 'paint' || this.tool === 'measure'
+  }
+
+  /** The model's surface under a screen point (isolated-away parts don't count). */
+  surfaceHit(clientX: number, clientY: number): SurfaceHit | null {
+    if (!this.model) return null
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
+    const ray = new THREE.Raycaster()
+    ray.setFromCamera(ndc, this.camera)
+    ray.layers.set(0)
+    const hit = ray.intersectObject(this.model, true).find((h) => (h.object as THREE.Mesh).isMesh && h.face)
+    if (!hit || hit.faceIndex == null) return null
+    let part: THREE.Object3D | null = hit.object
+    while (part && part.parent !== this.model) part = part.parent
+    if (!part) return null
+    // Index of the triangle in the part's traversal order (meshes before this one come first).
+    let offset = 0
+    let found = false
+    part.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (found || !m.isMesh) return
+      if (m === hit.object) {
+        found = true
+        return
+      }
+      const g = m.geometry
+      const pos = g.getAttribute('position')
+      if (pos) offset += (g.index ? g.index.count : pos.count) / 3
+    })
+    const normal = hit.face!.normal.clone().transformDirection(hit.object.matrixWorld)
+    return { part, point: hit.point.clone(), normal, tri: offset + hit.faceIndex }
+  }
+
+  /** The brush outline on the surface (null hides it). */
+  setBrush(at: { point: THREE.Vector3; normal: THREE.Vector3 } | null, radius = 1, color: THREE.Color = this.accent) {
+    if (!at) {
+      if (this.brush) this.brush.visible = false
+      return
+    }
+    if (!this.brush) {
+      const geo = new THREE.RingGeometry(0.9, 1, 48)
+      this.brush = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: this.accent, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthTest: false, toneMapped: false }))
+      this.brush.renderOrder = 30
+      this.scene.add(this.brush)
+    }
+    ;(this.brush.material as THREE.MeshBasicMaterial).color.copy(color).multiplyScalar(1.4)
+    this.brush.visible = true
+    this.brush.position.copy(at.point).addScaledVector(at.normal, 0.05)
+    this.brush.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), at.normal.clone().normalize())
+    this.brush.scale.setScalar(Math.max(0.05, radius))
+  }
+
+  /** Painted areas (or a heatmap), as world-space triangles with a colour per vertex; null clears. */
+  setOverlay(positions: Float32Array | null, colors?: Float32Array, opacity = 0.85) {
+    if (this.overlay) {
+      this.scene.remove(this.overlay)
+      this.overlay.geometry.dispose()
+      ;(this.overlay.material as THREE.Material).dispose()
+      this.overlay = null
+    }
+    if (!positions?.length || !colors) return
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: opacity < 1, opacity, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false })
+    this.overlay = new THREE.Mesh(geo, mat)
+    this.overlay.renderOrder = 5
+    this.overlay.visible = !this.preview?.visible
+    this.scene.add(this.overlay)
+  }
+
+  /** A measurement: points joined by lines (world space); empty clears. */
+  setMeasure(points: THREE.Vector3[]) {
+    if (this.measureView) {
+      this.scene.remove(this.measureView)
+      this.measureView.traverse((o) => {
+        const m = o as THREE.Mesh
+        m.geometry?.dispose()
+        ;(m.material as THREE.Material | undefined)?.dispose()
+      })
+      this.measureView = null
+    }
+    if (!points.length) return
+    const g = new THREE.Group()
+    const color = this.accent.clone().multiplyScalar(1.6)
+    for (const p of points) {
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 8), new THREE.MeshBasicMaterial({ color, depthTest: false, toneMapped: false }))
+      dot.position.copy(p)
+      dot.renderOrder = 31
+      g.add(dot)
+    }
+    if (points.length > 1) {
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color, depthTest: false, toneMapped: false }))
+      line.renderOrder = 31
+      g.add(line)
+    }
+    this.measureView = g
+    this.scene.add(g)
+  }
+
   private attachGizmo() {
-    if (!this.model || !this.target || this.tool === 'select' || this.preview?.visible) {
+    if (!this.model || !this.target || this.tool === 'select' || this.surfaceTool() || this.preview?.visible) {
       this.gizmo.detach()
       return
     }
-    this.gizmo.setMode(this.tool === 'move' ? 'translate' : this.tool)
+    this.gizmo.setMode(this.tool === 'move' ? 'translate' : (this.tool as 'rotate' | 'scale'))
     this.gizmo.setSpace(this.tool === 'scale' ? 'local' : 'world')
     this.gizmo.attach(this.target)
   }
@@ -1032,6 +1180,7 @@ export class Viewer {
     if (!on) this.pausePreview()
     if (this.preview) this.preview.visible = on
     if (this.model) this.model.visible = !(on && this.preview)
+    if (this.overlay) this.overlay.visible = !(on && this.preview)
     this.attachGizmo()
     this.updateBBox()
   }

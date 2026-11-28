@@ -6,6 +6,7 @@
   import type { BrimType, PresetRef, SkirtMode, SliceOverrides, SupportMode } from '../../types/slicing'
   import { fitsMachine, OVERRIDE_LIMITS, overrideProblem } from '../../../electron/slicing/presets'
   import PrinterManager from './PrinterManager.svelte'
+  import PartSettings from './PartSettings.svelte'
   import PricesEditor from '../../components/PricesEditor.svelte'
   import { fmtMoney, prices, printCost } from '../../app/costs.svelte'
   import { cancelUsb, pauseUsb, usb, usbActive } from './usb.svelte'
@@ -611,6 +612,13 @@
             <Icon name="settings" size={13} />All slicer settings{extraCount ? ` · ${extraCount} changed` : ''}
           </button>
         </section>
+      {/if}
+
+      {#if catalog && machine}
+        <PartSettings baseLayer={Number(o.layerHeight) || 0.2} />
+      {/if}
+      {#if sl.sliceNotes.length}
+        <section>{#each sl.sliceNotes as n}<p class="hint small">{n}</p>{/each}</section>
       {/if}
 
       {#if result && summary}

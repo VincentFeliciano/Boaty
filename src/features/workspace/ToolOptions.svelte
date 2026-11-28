@@ -23,6 +23,8 @@
     settleModel,
     ws,
   } from './store.svelte'
+  import { clearPaint, drawPaint, paint, PAINT_LAYERS, paintOverhangs } from './paint.svelte'
+  import { clearMeasure, measure, measured } from './measure.svelte'
 
   // Options for the active tool, shown beside the tool rail.
   const xf = $derived(ws.xf)
@@ -36,6 +38,15 @@
 
 
   const val = (e: Event) => Number((e.currentTarget as HTMLInputElement).value)
+  const layer = $derived(PAINT_LAYERS.find((l) => l.id === paint.layer)!)
+  const m = $derived(measured())
+  let overhangNote = $state<string | null>(null)
+  const pickLayer = (id: (typeof PAINT_LAYERS)[number]['id']) => {
+    paint.layer = id
+    paint.value = 1
+    paint.erase = false
+    drawPaint()
+  }
   const AXES = ['x', 'y', 'z'] as const
 </script>
 
@@ -114,6 +125,58 @@
         <button class="chip" title="Let it tip over and rest as if dropped on the plate" onclick={settleModel}>Settle</button>
         <button class="chip" title="Back to how it was loaded" onclick={() => (setXForm('rx', 0), setXForm('ry', 0), setXForm('rz', 0))}>0°</button>
       </div>
+    {:else if ws.tool === 'paint'}
+      <div class="head"><span class="t">Paint</span></div>
+      <div class="units" role="radiogroup" aria-label="What to paint">
+        {#each PAINT_LAYERS as l}
+          <button class="unit" class:on={paint.layer === l.id} role="radio" aria-checked={paint.layer === l.id} onclick={() => pickLayer(l.id)}>{l.label}</button>
+        {/each}
+      </div>
+      <div class="swatches">
+        {#each layer.values as v}
+          <button class="swatch" class:on={!paint.erase && paint.value === v.v} title={v.title} onclick={() => ((paint.value = v.v), (paint.erase = false))}>
+            <i style:background={v.color}></i>{v.label}
+          </button>
+        {/each}
+        <button class="swatch" class:on={paint.erase} title="Remove paint (or hold Shift while painting)" onclick={() => (paint.erase = true)}><i class="erase"></i>Erase</button>
+      </div>
+      <label class="row">
+        <i>⌀</i>
+        <input type="range" min="0.5" max="25" step="0.5" bind:value={paint.radius} aria-label="Brush size" />
+        <span class="u">{paint.radius} mm</span>
+      </label>
+      {#if paint.layer === 'supports'}
+        <div class="row by">
+          <span>Overhangs past</span>
+          <input type="number" min="10" max="80" step="5" bind:value={paint.angle} aria-label="Overhang angle" />
+          <span class="u">°</span>
+        </div>
+        <button class="chip" title="Paint every downward-facing area flatter than this angle as Support here" onclick={() => (overhangNote = `${paintOverhangs().toLocaleString()} triangles painted.`)}>Paint all overhangs</button>
+        {#if overhangNote}<span class="note">{overhangNote}</span>{/if}
+      {/if}
+      {#if paint.layer === 'color'}
+        <span class="note">Colour paint needs a printer with several filaments (a multi-material unit or tool changer). For one-nozzle printers, add colour changes at a layer in the slice panel.</span>
+      {:else}
+        <span class="note">Drag on the model to paint. Painted supports work even with supports turned off: then only painted areas get them.</span>
+      {/if}
+      <label class="check"><input type="checkbox" bind:checked={paint.showAll} onchange={drawPaint} />Show all paint</label>
+      <div class="chips">
+        <button class="chip" onclick={() => clearPaint(paint.layer)}>Clear {layer.label.toLowerCase()}</button>
+        <button class="chip" onclick={() => clearPaint('all')}>Clear all</button>
+      </div>
+    {:else if ws.tool === 'measure'}
+      <div class="head"><span class="t">Measure</span></div>
+      {#if m}
+        <div class="measure mono">
+          <span class="big">{fmtNum(m.d)} mm</span>
+          <span><i class="ax-x">X</i>{fmtNum(m.dx)}</span>
+          <span><i class="ax-y">Y</i>{fmtNum(m.dy)}</span>
+          <span><i class="ax-z">Z</i>{fmtNum(m.dz)}</span>
+        </div>
+      {:else}
+        <span class="note">{measure.points.length ? 'Now click the second point.' : 'Click two points on the model.'}</span>
+      {/if}
+      <button class="chip" disabled={!measure.points.length} onclick={clearMeasure}>Clear</button>
     {:else if ws.tool === 'move'}
       <div class="head"><span class="t">Move</span></div>
       <div class="rows">
@@ -147,6 +210,66 @@
 {/if}
 
 <style>
+  .swatches {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .swatch {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .swatch.on {
+    border-color: var(--neon-line);
+    background: rgba(var(--accent-rgb), 0.12);
+  }
+  .swatch i {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+  }
+  .swatch i.erase {
+    border: 1px dashed var(--muted);
+  }
+  .note {
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: var(--faint);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .check input {
+    accent-color: var(--accent);
+  }
+  .measure {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11px;
+  }
+  .measure .big {
+    font-size: 16px;
+    color: var(--accent);
+    text-shadow: var(--glow-text);
+  }
+  .measure i {
+    font-style: normal;
+    margin-right: 6px;
+  }
   .opts {
     position: absolute;
     /* Clear of the tool rail and of the layer bar (right 56–90px) when toolpaths are shown. */

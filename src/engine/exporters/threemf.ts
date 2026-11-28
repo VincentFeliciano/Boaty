@@ -2,6 +2,7 @@
 // vertices, millimetres, and a colour per part when it has one.
 
 import * as THREE from 'three'
+import { underHelper } from '../geometry/helperParts.ts'
 import { zipSync, strToU8 } from 'three/examples/jsm/libs/fflate.module.js'
 
 export interface ThreeMFPart {
@@ -90,7 +91,7 @@ export function worldPositions(root: THREE.Object3D): Float32Array {
   const v = new THREE.Vector3()
   root.traverse((o) => {
     const mesh = o as THREE.Mesh
-    if (!mesh.isMesh || !mesh.visible) return
+    if (!mesh.isMesh || !mesh.visible || underHelper(mesh, root)) return
     const g = mesh.geometry
     const pos = g.getAttribute('position')
     if (!pos) return

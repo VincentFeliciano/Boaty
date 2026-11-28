@@ -1,6 +1,6 @@
 // Pure helpers for the OrcaSlicer engine: catalog parsing, preset matching, job presets and
 // G-code summaries. No Electron or file-system imports, so tests can run them directly.
-import type { BrimType, PresetCatalog, PresetKind, PresetRef, SliceOverrides, SliceSummary, SupportMode } from '../../src/types/slicing'
+import type { BrimType, LayerAction, PresetCatalog, PresetKind, PresetRef, SliceOverrides, SliceSummary, SupportMode } from '../../src/types/slicing'
 
 const KINDS: readonly PresetKind[] = ['machine', 'process', 'filament']
 
@@ -518,4 +518,75 @@ export function customPreset(kind: PresetKind, name: string, inherits: string, v
   }
   for (const [k, v] of Object.entries(meta)) if (k.startsWith('birdy_')) out[k] = v
   return { ...out, type: kind, name, inherits, from: 'User', instantiation: 'true' }
+}
+
+/** Checks layer actions sent from the window. */
+export function validLayerActions(raw: unknown): LayerAction[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((a): a is LayerAction => !!a && Number.isFinite(a.z) && a.z > 0 && a.z < 10000 && ['color', 'pause', 'gcode', 'temp'].includes(a.kind))
+    .map((a) => ({ z: a.z, kind: a.kind, value: typeof a.value === 'string' ? a.value.slice(0, 2000) : undefined }))
+    .slice(0, 500)
+}
+
+/** The G-code one action runs. Custom G-code loses control characters; temperatures are clamped. */
+export function layerActionGcode(a: LayerAction, cfg: Record<string, string>): string {
+  const flavor = (cfg.gcode_flavor ?? '').toLowerCase()
+  const label = (a.value ?? '').replace(/[\r\n;]/g, ' ').trim()
+  switch (a.kind) {
+    case 'color': {
+      // M600 is the standard filament change (Marlin; Klipper and others map it with a macro).
+      return `; Boaty: filament change${label ? ` to ${label}` : ''}\nM117 Change filament${label ? `: ${label}` : ''}\nM600`
+    }
+    case 'pause': {
+      // The printer's own pause G-code when it has plain G-code (no placeholders to fill in).
+      const own = (cfg.machine_pause_gcode ?? '').replace(/\\n/g, '\n').trim()
+      const cmd = own && !/\{|\[/.test(own) ? own : flavor === 'klipper' ? 'PAUSE' : 'M601'
+      return `; Boaty: pause${label ? ` (${label})` : ''}\nM117 Paused${label ? `: ${label}` : ''}\n${cmd}`
+    }
+    case 'temp': {
+      const t = Math.round(Number(a.value))
+      if (!Number.isFinite(t) || t < 0 || t > 500) return ''
+      return `; Boaty: nozzle temperature ${t}\nM104 S${t}`
+    }
+    case 'gcode': {
+      const body = (a.value ?? '')
+        .split(/\r?\n/)
+        .map((l) => l.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trimEnd())
+        .filter((l) => l.length)
+        .join('\n')
+      return body ? `; Boaty: custom G-code\n${body}` : ''
+    }
+  }
+}
+
+/**
+ * Inserts the actions before the first layer that reaches each action's height (the engine marks
+ * every layer with ;LAYER_CHANGE and ;Z:). Returns the new G-code and how many actions landed.
+ */
+export function applyLayerActions(gcode: string, actions: LayerAction[], cfg: Record<string, string>): { gcode: string; applied: number } {
+  if (!actions.length) return { gcode, applied: 0 }
+  const pending = [...actions].sort((a, b) => a.z - b.z)
+  const out: string[] = []
+  let applied = 0
+  let pos = 0
+  const re = /^;LAYER_CHANGE\r?\n;Z:([\d.]+)/gm
+  let m: RegExpExecArray | null
+  while ((m = re.exec(gcode)) && pending.length) {
+    const z = Number(m[1])
+    const due: string[] = []
+    while (pending.length && pending[0]!.z <= z + 1e-4) {
+      const g = layerActionGcode(pending.shift()!, cfg)
+      if (g) {
+        due.push(g)
+        applied++
+      }
+    }
+    if (due.length) {
+      out.push(gcode.slice(pos, m.index), due.join('\n') + '\n')
+      pos = m.index
+    }
+  }
+  out.push(gcode.slice(pos))
+  return { gcode: out.join(''), applied }
 }

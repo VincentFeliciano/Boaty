@@ -173,10 +173,58 @@ export interface SliceSettings {
   overrides: SliceOverrides
 }
 
+/** Paint on one triangle: 0 none, 1 enforce (must), 2 block (never). For colour, the filament number. */
+export type PaintLayer = 'supports' | 'seam' | 'color'
+
+/** A part that changes settings where it overlaps the model, or forces/blocks supports there. */
+export interface SliceModifier {
+  name: string
+  kind: 'modifier' | 'support-blocker' | 'support-enforcer' | 'negative'
+  /** Triangles in plate space, 9 floats each. */
+  tris: Float32Array
+  /** Engine settings inside the modifier (by OrcaSlicer key). */
+  settings: Record<string, string>
+}
+
+/** Settings that apply between two heights of one object. */
+export interface SliceRange {
+  from: number
+  to: number
+  settings: Record<string, string>
+}
+
+export interface SliceObject {
+  name: string
+  /** Triangles in plate space (mm, plate centre at x = y = 0, bed at z = 0), 9 floats each. */
+  tris: Float32Array
+  /** Per-triangle paint, one byte per triangle. */
+  paint?: Partial<Record<PaintLayer, Uint8Array>>
+  /** Filament (1-based) this object prints with. */
+  filament?: number
+  /** Engine settings for this object only. */
+  settings?: Record<string, string>
+  modifiers?: SliceModifier[]
+  /** Height ranges with their own settings; variable layer heights are ranges with a layer_height. */
+  ranges?: SliceRange[]
+}
+
+/** Something to do when the print reaches a layer. */
+export interface LayerAction {
+  /** Layer top height (mm); the action runs before the first layer at or above it. */
+  z: number
+  kind: 'color' | 'pause' | 'gcode' | 'temp'
+  /** For 'color', a label like the colour name; for 'gcode', the G-code; for 'temp', the nozzle temperature. */
+  value?: string
+}
+
 export interface SliceRequest {
   name: string
-  /** Binary STL of the model as shown in the workspace. */
-  data: Uint8Array
+  /** Binary STL of the model as shown in the workspace (used when `objects` is absent). */
+  data?: Uint8Array
+  /** The plate as separate objects, with paint, modifiers and per-object settings. */
+  objects?: SliceObject[]
+  /** Colour changes, pauses and other actions at chosen layers. */
+  layerActions?: LayerAction[]
   settings: SliceSettings
 }
 
