@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { gxInfoFromGcode, gxThumbnail, printerModelOf, takesPlainGcode, toGx, wantsGx } from '../electron/gx.ts'
+import { flashforgeMismatch, gcodePreview, gxInfoFromGcode, gxThumbnail, printerModelOf, toGx, wantsGx } from '../electron/gx.ts'
 
 let n = 0
 function test(name: string, fn: () => void) {
@@ -15,9 +15,45 @@ test('older Flashforge models get .gx, the Klipper ones and others .gcode', () =
     assert.equal(wantsGx(m), false, String(m))
 })
 
-test('only the newer Flashforge models take plain .gcode when sent to a Flashforge', () => {
-  for (const m of ['Flashforge Adventurer 5M', 'Flashforge AD5X', 'Flashforge Guider 3 Ultra']) assert.equal(takesPlainGcode(m), true, m)
-  for (const m of ['Flashforge Adventurer 3 Series', 'Anycubic i3 Mega S', '', null]) assert.equal(takesPlainGcode(m), false, String(m))
+test('every Flashforge in OrcaSlicer 2.5.2 gets the right kind of file', () => {
+  // [printer_model, gcode_flavor] as OrcaSlicer's own profiles have them.
+  const gx: [string, string][] = [['Flashforge Adventurer 3 Series', 'marlin'], ['Flashforge Adventurer 4 Series', 'marlin'], ['Flashforge Artemis', 'marlin'], ['Flashforge Guider 2s', 'marlin']]
+  const plain: [string, string][] = [
+    ['Flashforge Adventurer 5M', 'klipper'], ['Flashforge Adventurer 5M Pro', 'klipper'], ['Flashforge AD5X', 'klipper'], ['Flashforge Adventurer A5', 'klipper'],
+    ['Flashforge Creator 5', 'klipper'], ['Flashforge Creator 5 Pro', 'klipper'], ['Flashforge Guider 3 Ultra', 'klipper'], ['Flashforge Guider4', 'klipper'], ['Flashforge Guider4 Pro', 'klipper'],
+  ]
+  for (const [m, f] of gx) {
+    assert.equal(wantsGx(m, f), true, m)
+    assert.equal(wantsGx(m), true, `${m} (flavour unknown)`)
+  }
+  for (const [m, f] of plain) {
+    assert.equal(wantsGx(m, f), false, m)
+    assert.equal(wantsGx(m), false, `${m} (flavour unknown)`)
+  }
+})
+
+test('a slice for another printer is never made into a Flashforge file', () => {
+  assert.equal(flashforgeMismatch('Flashforge Artemis'), null)
+  assert.match(flashforgeMismatch('Anycubic i3 Mega S')!, /made for the Anycubic i3 Mega S/)
+  assert.match(flashforgeMismatch(null)!, /another printer/)
+})
+
+test('the preview draws what is printed, brighter higher up', () => {
+  // Two squares side by side: a low one on the left, a tall one on the right.
+  const lines = ['G90', 'M82', 'G92 E0', 'G1 Z0.2']
+  let e = 0
+  const square = (x: number, z: number) => {
+    lines.push(`G1 Z${z}`, `G0 X${x} Y0`)
+    for (const [dx, dy] of [[10, 0], [10, 10], [0, 10], [0, 0]]) lines.push(`G1 X${x + dx!} Y${dy} E${(e += 1)}`)
+  }
+  square(0, 0.2)
+  square(20, 10)
+  lines.push('G0 X200 Y200') // travel only: not drawn and not part of the area
+  const grey = gcodePreview(lines.join('\n'))
+  const lit = (x0: number, x1: number) => Math.max(...[...Array(60).keys()].flatMap((y) => [...grey.subarray(y * 80 + x0, y * 80 + x1)]))
+  assert.ok(lit(0, 40) > 0 && lit(40, 80) > lit(0, 40), 'the taller square is brighter')
+  assert.equal(grey[0], 0, 'the corner stays black')
+  assert.equal(gcodePreview('; nothing printed').every((v) => v === 0), true)
 })
 
 test('plain G-code read as a .gx header gives the ~470,000 hour print time printers showed', () => {
@@ -30,6 +66,9 @@ test('plain G-code read as a .gx header gives the ~470,000 hour print time print
 const gcode = [
   '; HEADER_BLOCK_START',
   '; estimated printing time (normal mode) = 1h 2m 3s',
+  'M140 S0 T0', // a heater switched off first doesn't count
+  'M140 S65 T0',
+  'M104 S215 T0',
   'G28',
   'G1 X10 Y10 E1',
   '; filament used [mm] = 1234.56',
@@ -45,7 +84,9 @@ const gcode = [
 ].join('\n')
 
 test('header numbers come from the G-code comments', () => {
-  assert.deepEqual(gxInfoFromGcode(gcode), { printSeconds: 3723, filamentMm: 1234.56, layerHeightMm: 0.18, shells: 3, speedMmS: 70, bedTemp: 60, nozzleTemp: 210 })
+  // Temperatures are what the start code heats to, not the settings (which may name another plate).
+  assert.deepEqual(gxInfoFromGcode(gcode), { printSeconds: 3723, filamentMm: 1234.56, layerHeightMm: 0.18, shells: 3, speedMmS: 70, bedTemp: 65, nozzleTemp: 215 })
+  assert.deepEqual(gxInfoFromGcode(gcode.replace(/^M1[04][04] .*\n/gm, '')).bedTemp, 60, 'without heating commands, the settings')
   assert.equal(printerModelOf(gcode), 'Flashforge Adventurer 3 Series')
 })
 
@@ -80,8 +121,8 @@ test('the file matches the xgcode 1.0 layout', () => {
   assert.equal(v.getUint16(0x2a, true), 180)
   assert.equal(v.getUint16(0x2e, true), 3)
   assert.equal(v.getUint16(0x30, true), 70)
-  assert.equal(v.getUint16(0x32, true), 60)
-  assert.equal(v.getUint16(0x34, true), 210)
+  assert.equal(v.getUint16(0x32, true), 65)
+  assert.equal(v.getUint16(0x34, true), 215)
   assert.equal(String.fromCharCode(gx[58]!, gx[59]!), 'BM')
   assert.deepEqual(gx.subarray(14512), body, 'the G-code follows unchanged')
 })

@@ -4,7 +4,7 @@ import { digestHeader } from './digest'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { ffSend, ffStatus, ffTest, usesHttp, type FlashforgeTarget } from './flashforge'
+import { ffSend, ffStatus, ffTest, type FlashforgeTarget } from './flashforge'
 import { printFileFor } from './slicing/engine'
 import { sdcpStart, sdcpStatus, sdcpTest, sdcpUpload } from './sdcp'
 import type { PrinterInfo, PrinterInput, PrinterKind, PrinterState, PrinterStatus, PrinterTestResult, PrintObjects, SendResult } from '../src/types/slicing'
@@ -138,12 +138,10 @@ export async function sendToPrinter(id: string, gcodePath: string, start: boolea
     const data = await readFile(gcodePath)
     const name = basename(gcodePath).replace(/[^\w.\- ]+/g, '_')
     if (p.kind === 'flashforge') {
-      // Older Flashforge models get a .gx file (G-code with a header and preview). Those are the
-      // ones reached without a serial number (text commands on port 8899), unless the slicing
-      // profile names a newer model; the 5M series and AD5X take the .gcode as it is.
-      const target = ff(p)
-      const file = await printFileFor(gcodePath, usesHttp(target) ? undefined : 'older-flashforge')
-      const stored = await ffSend(target,file.name.replace(/[^\w.\- ]+/g, '_'), file.data ?? data, start, UPLOAD_TIMEOUT_MS)
+      // The slice must be made for a Flashforge (it refuses otherwise, saying why). Older models get
+      // a .gx file (G-code with a header and preview); the Klipper ones take the .gcode as it is.
+      const file = await printFileFor(gcodePath, 'flashforge')
+      const stored = await ffSend(ff(p), file.name.replace(/[^\w.\- ]+/g, '_'), file.data ?? data, start, UPLOAD_TIMEOUT_MS)
       return { ok: true, detail: start ? `Sent ${stored} to ${p.name} and started the print.` : `Uploaded ${stored} to ${p.name}. Start it from the printer’s screen.` }
     }
     if (p.kind === 'octoprint') {
