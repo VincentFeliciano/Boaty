@@ -773,6 +773,8 @@ function explainEngineError(out: string): string {
     if (w) return `The engine could not slice this: ${w[1]!.trim()}`
   }
   if (/can not resolve preset|not found in the loaded bundle/i.test(out)) return 'The engine could not find one of the chosen presets. Pick them again or refresh the preset list.'
+  // "Nothing to be sliced, Either the print is empty or no object is fully inside the print volume"
+  if (/fully inside the print volume/i.test(out)) return 'The model does not fit this printer’s build volume. Scale it down, turn it, or split it.'
   if (/outside|out of (the )?(bed|plate)|exceeds/i.test(out)) return 'The model does not fit this printer’s build volume.'
   if (/empty layer|nothing to print|no object/i.test(out)) return 'The engine found nothing to print in this model.'
   const last = out.trim().split(/\r?\n/).filter(Boolean).pop()
