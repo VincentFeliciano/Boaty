@@ -60,15 +60,28 @@ const IDENTITY4 = '1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1'
 /** The engine only reads per-object settings from projects that say they come from it. */
 const APPLICATION = 'OrcaSlicer-2.5.2'
 
+/**
+ * Corners shared by neighbouring triangles are written once and referenced by index: the engine
+ * takes a project's mesh as indexed, so an unwelded triangle soup reaches it with every edge open
+ * and slices into gaps ("empty layers") on ordinary models.
+ */
 function meshXml(v: Volume, cx: number, cy: number): string {
   const n = Math.floor(v.tris.length / 9)
   const verts: string[] = []
+  const index = new Map<string, number>()
   const tris: string[] = []
   for (let t = 0; t < n; t++) {
-    const vi = t * 3
+    const ids: number[] = []
     for (let k = 0; k < 3; k++) {
       const p = t * 9 + k * 3
-      verts.push(`<vertex x="${num(v.tris[p]! - cx)}" y="${num(v.tris[p + 1]! - cy)}" z="${num(v.tris[p + 2]!)}"/>`)
+      const xml = `<vertex x="${num(v.tris[p]! - cx)}" y="${num(v.tris[p + 1]! - cy)}" z="${num(v.tris[p + 2]!)}"/>`
+      let id = index.get(xml)
+      if (id === undefined) {
+        id = verts.length
+        index.set(xml, id)
+        verts.push(xml)
+      }
+      ids.push(id)
     }
     let attrs = ''
     if (v.paint) {
@@ -77,7 +90,7 @@ function meshXml(v: Volume, cx: number, cy: number): string {
         if (code) attrs += ` ${PAINT_ATTR[layer]}="${code}"`
       }
     }
-    tris.push(`<triangle v1="${vi}" v2="${vi + 1}" v3="${vi + 2}"${attrs}/>`)
+    tris.push(`<triangle v1="${ids[0]}" v2="${ids[1]}" v3="${ids[2]}"${attrs}/>`)
   }
   return `<mesh><vertices>${verts.join('')}</vertices><triangles>${tris.join('')}</triangles></mesh>`
 }

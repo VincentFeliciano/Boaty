@@ -81,6 +81,18 @@ test('the project carries objects, paint, modifiers, settings and ranges', () =>
   assert.match(files['Metadata/layer_config_ranges.xml']!, /<object id="1">[\s\S]*min_z="0" max_z="5"[\s\S]*opt_key="layer_height">0.1</)
 })
 
+test('shared corners are written once, so the engine sees a closed mesh', () => {
+  const obj = unzip(buildProject3mf([{ name: 'Cube', tris: box(0, 0, 0, 10, 10, 10) }], [0, 0]))['3D/Objects/object_1.model']!
+  assert.equal((obj.match(/<vertex /g) ?? []).length, 8, 'a cube has 8 corners, not 36')
+  assert.equal((obj.match(/<triangle /g) ?? []).length, 12)
+  const edges = new Map<string, number>()
+  for (const m of obj.matchAll(/v1="(\d+)" v2="(\d+)" v3="(\d+)"/g)) {
+    const [a, b, c] = [m[1], m[2], m[3]].map(Number) as [number, number, number]
+    for (const [u, v] of [[a, b], [b, c], [c, a]] as const) edges.set(`${Math.min(u, v)}-${Math.max(u, v)}`, (edges.get(`${Math.min(u, v)}-${Math.max(u, v)}`) ?? 0) + 1)
+  }
+  assert.ok([...edges.values()].every((n) => n === 2), 'every edge is shared by two triangles')
+})
+
 test('plates from the window are checked', () => {
   assert.equal(validObjects([]), null)
   assert.equal(validObjects([{ name: 'x', tris: new Float32Array(8) }]), null, 'not whole triangles')
