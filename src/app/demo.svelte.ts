@@ -789,6 +789,23 @@ Shape {
       console.log(`fil: ${sl.settings.machine} / ${sl.settings.process} / ${sl.settings.filament} bed=${BED.x}x${BED.y}x${BED.z}`)
     } else chooseMachine(sliceDemo)
     const heatTool = (window as unknown as { __demoTool?: string }).__demoTool
+    if (heatTool?.startsWith('quality:')) {
+      // Choose a quality preset the way a person would: click its button in the Slice panel.
+      // "quality:<preset>:show" stops there (for a screenshot of the panel) instead of slicing.
+      const [label, show] = heatTool.slice(8).split(':')
+      await until(() => !!document.querySelector('.quality .presets'), 30_000)
+      await new Promise((r) => setTimeout(r, 1500)) // the preset's values load
+      ;[...document.querySelectorAll<HTMLButtonElement>('.quality .presets button')].find((b) => b.textContent?.trim() === label)?.click()
+      await new Promise((r) => setTimeout(r, 300))
+      const ranges = ws.parts.length
+      console.log(`quality ${label}: ${JSON.stringify($state.snapshot(sl.settings.overrides))} parts=${ranges} note=${document.querySelector('.quality .hint.small:last-of-type')?.textContent?.trim()}`)
+      document.querySelector('.quality')?.scrollIntoView({ block: 'start' })
+      if (show) {
+        const more = document.querySelector<HTMLDetailsElement>('.quality details')
+        if (more) more.open = true
+        return
+      }
+    }
     if (heatTool === 'heat-overhang' || heatTool === 'heat-thickness') {
       ws.layout = 'workspace'
       ws.sidebarTab = 'model'

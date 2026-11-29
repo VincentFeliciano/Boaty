@@ -17,6 +17,7 @@ import type {
 } from '../../types/slicing'
 import type { GcodePreview } from '../../engine/gcode/parseGcode'
 import { fitsMachine, saneOverrides } from '../../../electron/slicing/presets'
+import { withQuality, type QualityContext, type QualityId } from '../../../electron/slicing/quality'
 import { parseGcodeInWorker } from '../../engine/gcode/runParse'
 import { printCost } from '../../app/costs.svelte'
 import { recordPrint } from '../history/history.svelte'
@@ -374,6 +375,17 @@ export function setExtra(key: string, value: string | undefined) {
 export function clearOverrides() {
   sl.settings.overrides = {}
   persist()
+}
+
+/**
+ * Applies a quality preset (Draft, Standard, Fine detail, Ultra smooth) over the current settings.
+ * Returns the variable layer height to put on every part, if the preset uses one.
+ */
+export function applyQuality(id: QualityId, ctx: QualityContext) {
+  const { overrides, adaptive } = withQuality($state.snapshot(sl.settings.overrides) as SliceOverrides, id, ctx)
+  sl.settings.overrides = overrides
+  persist()
+  return adaptive
 }
 
 export async function installEngine() {

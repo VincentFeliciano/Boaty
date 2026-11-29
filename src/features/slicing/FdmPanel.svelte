@@ -7,6 +7,7 @@
   import { fitsMachine, OVERRIDE_LIMITS, overrideProblem } from '../../../electron/slicing/presets'
   import PrinterManager from './PrinterManager.svelte'
   import PartSettings from './PartSettings.svelte'
+  import QualityPanel from './QualityPanel.svelte'
   import Calibration from './Calibration.svelte'
   import SliceCompare from './SliceCompare.svelte'
   import { activeSpool, spoolLeft } from '../workshop/workshop.svelte'
@@ -372,6 +373,7 @@
       </section>
 
       {#if catalog && machine}
+        <QualityPanel {presetVals} />
         <section>
           <h3 class="hud-label row-head">
             Adjust

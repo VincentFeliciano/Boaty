@@ -1878,6 +1878,23 @@ export function setPartSetting(key: string, value: string | null) {
   plateEdited()
 }
 
+/**
+ * Changes the height ranges of every model part on the plate (not modifiers) at once: `fn` gets
+ * each part and its current ranges and returns the new ones.
+ */
+export function setAllPartRanges(fn: (part: THREE.Group, ranges: SliceRange[]) => SliceRange[]) {
+  const doc = activeDoc()
+  if (!doc) return 0
+  let n = 0
+  for (const part of partsOf(doc)) {
+    if (info(part).role) continue
+    info(part).ranges = fn(part, [...(info(part).ranges ?? [])]).filter((r) => r.to > r.from)
+    n++
+  }
+  if (n) plateEdited()
+  return n
+}
+
 export function setPartRanges(ranges: SliceRange[]) {
   const part = activeDoc()?.sel
   if (!part) return

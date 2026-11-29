@@ -80,6 +80,8 @@ export type SkirtMode = 'off' | 'skirt' | 'shield'
 
 /** The settings people change most, applied on top of the chosen presets. */
 export interface SliceOverrides {
+  /** The quality preset last chosen (a label only: its settings are in the fields below and `extra`). */
+  quality?: 'draft' | 'fine' | 'ultra'
   layerHeight?: number
   infill?: number
   walls?: number
