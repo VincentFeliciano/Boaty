@@ -452,7 +452,7 @@ export class SlicingEngine {
     for (let attempt = 0; attempt < 2; attempt++) {
       failure = null
       try {
-        output = await run(exe, [...args, '--debug', '1', '--logfile', logFile], SLICE_TIMEOUT_MS, false, (c) => (this.running = c))
+        output = await run(exe, [...args, '--debug', '2', '--logfile', logFile], SLICE_TIMEOUT_MS, false, (c) => (this.running = c))
       } catch (err) {
         failure = (err as Error).message
       } finally {
@@ -766,6 +766,11 @@ function explainEngineError(out: string): string {
   {
     const v = /got error when validate: ([^\r\n]+)/.exec(out)
     if (v) return `The engine refused these settings: ${v[1]}`
+  }
+  {
+    // The engine's own reason ("plate 1: found slicing warnings: ...") beats its last line ("Slic3r::CLI::run found error, exit").
+    const w = /found slicing warnings: ([^\r\n]+)/.exec(out)
+    if (w) return `The engine could not slice this: ${w[1]!.trim()}`
   }
   if (/can not resolve preset|not found in the loaded bundle/i.test(out)) return 'The engine could not find one of the chosen presets. Pick them again or refresh the preset list.'
   if (/outside|out of (the )?(bed|plate)|exceeds/i.test(out)) return 'The model does not fit this printer’s build volume.'
