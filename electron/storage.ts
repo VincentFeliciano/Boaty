@@ -53,8 +53,9 @@ export function applyStorage() {
 }
 
 /**
- * Moves data from C: (the first time) or from a previously chosen folder into the storage root.
- * Call once this instance holds the single-instance lock, so no other Boaty is using the files.
+ * Moves data from C: into the storage root (once). After choosing another folder in Settings,
+ * nothing is copied: the person moves the folder themselves while Boaty is closed, and saved
+ * paths are pointed at the new place here. Call once this instance holds the single-instance lock.
  */
 export function moveStorage() {
   if (!active) return
@@ -69,15 +70,12 @@ export function moveStorage() {
     ok = a.ok && b.ok
     moves.push([oldUserData, userData], [oldFiles, root])
   }
-  if (pointer.previous && pointer.previous.toLowerCase() !== root.toLowerCase() && existsSync(pointer.previous)) {
-    const a = moveInto(join(pointer.previous, APP_DATA), userData)
-    const b = moveInto(pointer.previous, root, [APP_DATA, TEMP, 'storage.json'])
-    ok = ok && a.ok && b.ok
+  if (pointer.previous && pointer.previous.toLowerCase() !== root.toLowerCase()) {
     moves.push([join(pointer.previous, APP_DATA), userData], [pointer.previous, root])
   }
   if (moves.length) repointJson(userData, moves)
   // Done: remember it. If something couldn't be moved (a file in use), it is tried again next start.
-  if (ok) writePointer(POINTER, { root, moved: true })
+  if (ok && (moves.length || pointer.previous)) writePointer(POINTER, { root, moved: true })
 }
 
 /** The folder for the person's files (Downloads, Exports, …), or null to use Documents\Boaty. */
@@ -90,7 +88,7 @@ export function storageInfo() {
   return { root: active?.root ?? null, fallback: !active }
 }
 
-/** Chooses a new storage folder: used from the next start, when the current one is moved there. */
+/** Chooses a new storage folder, used from the next start. Its files are moved by the person, not by Boaty. */
 export function chooseStorageRoot(dir: string): { ok: boolean; error?: string } {
   if (!driveExists(DEFAULT_ROOT)) return { ok: false, error: `The ${parse(DEFAULT_ROOT).root} drive isn't available to remember the choice.` }
   if (/^c:/i.test(dir)) return { ok: false, error: 'Choose a folder on another drive than C:.' }

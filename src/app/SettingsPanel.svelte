@@ -56,7 +56,7 @@
     const failed = { ok: false, error: "Couldn't change the folder." } as { ok: boolean; canceled?: boolean; error?: string }
     const res = await window.api.app.chooseStorage().catch(() => failed)
     if (res.canceled) return
-    storageNote = res.ok ? 'Restart Boaty to move everything to the new folder.' : (res.error ?? failed.error!)
+    storageNote = res.ok ? `Close Boaty, move everything from ${storage?.root ?? 'the current folder'} into the new folder, then start Boaty again.` : (res.error ?? failed.error!)
   }
   onMount(() => {
     void refreshFolders()
