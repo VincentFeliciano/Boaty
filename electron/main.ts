@@ -412,6 +412,7 @@ function maybeScreenshot() {
   setTimeout(async () => {
     if (!win) return
     if (demo) {
+      if (process.env.BIRDY_DEMO_FILE) await win.webContents.executeJavaScript(`window.__demoFile = ${JSON.stringify(process.env.BIRDY_DEMO_FILE)}`)
       const sliceFor = process.argv.find((a) => a.startsWith('--demo-slice='))?.slice('--demo-slice='.length)
       if (sliceFor) await win.webContents.executeJavaScript(`window.__demoSlice = ${JSON.stringify(sliceFor)}; window.__demoSave = ${!!process.env.BIRDY_DEMO_SAVE}; window.__demoTool = ${JSON.stringify(process.env.BIRDY_DEMO_TOOL ?? '')}`)
       const printersPort = process.argv.find((a) => a.startsWith('--demo-printers='))?.slice('--demo-printers='.length)

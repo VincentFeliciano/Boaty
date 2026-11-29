@@ -26,6 +26,18 @@ import { setNotify } from '../features/workshop/workshop.svelte'
 
 /** Builds a small printable sample (a torus knot, ~70 mm) as a real binary STL and opens it. */
 export async function openSample() {
+  // Dev runs can open a real model file instead (BIRDY_DEMO_FILE, an absolute path).
+  const file = (window as unknown as { __demoFile?: string }).__demoFile
+  if (file) {
+    const t0 = performance.now()
+    const m = await window.api.models.read(file.replaceAll('\\', '/'))
+    await openModelFile(m)
+    console.log(`demo file: opened ${m.name} (${(m.size / 1e6).toFixed(2)} MB, ${m.format}) in ${Math.round(performance.now() - t0)} ms error=${ws.error}`)
+    await until(() => !!ws.report && !ws.checking, 60_000)
+    const r = ws.report
+    console.log(`demo file check: verdict=${r?.verdict} tris=${r?.stats.triangles} watertight=${r?.stats.watertight} open=${r?.stats.openEdges} flipped=${r?.stats.flippedEdges} vol=${r?.stats.volumeCm3?.toFixed(2)} overhang=${r?.stats.overhangPct?.toFixed(1)}% issues=${r?.issues.map((i) => `${i.code}:${i.title}`).join(' | ')} after ${Math.round(performance.now() - t0)} ms`)
+    return
+  }
   const mesh = new THREE.Mesh(new THREE.TorusKnotGeometry(22, 7, 220, 28, 2, 3))
   const data = exportModel(mesh, 'stl')
   mesh.geometry.dispose()
@@ -616,7 +628,7 @@ Shape {
       return
     }
     const resinDemo = (window as unknown as { __demoResin?: string }).__demoResin
-    if (resinDemo?.endsWith(':islands') || resinDemo?.endsWith(':supports')) await openIslandSample()
+    if ((resinDemo?.endsWith(':islands') || resinDemo?.endsWith(':supports')) && !(window as unknown as { __demoFile?: string }).__demoFile) await openIslandSample()
     else await openSample()
     ws.layout = 'split'
     if (resinDemo) {
