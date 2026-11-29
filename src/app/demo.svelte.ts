@@ -1064,7 +1064,12 @@ Shape {
     openModelsFolder(folder)
     await until(() => !modelsState.loading && modelsState.entries.length > 0, 5000)
     await until(() => modelsState.entries.every((e) => e.kind === 'dir' || !!modelsState.thumbs[e.rel]), 15_000)
-    if (open) await openModelsModel(open)
+    if (open && /\.zip$/i.test(open)) {
+      await openZipFromPanel(open)
+      console.log(`models unzip: ${modelsState.notice}`)
+      openModelsFolder('')
+      await until(() => !modelsState.loading && modelsState.entries.length > 0, 5000)
+    } else if (open) await openModelsModel(open)
     return modelsState.entries.map((e) => `${e.kind}:${e.name}${modelsState.thumbs[e.rel] ? '+thumb' : ''}`).join(', ')
   }
   window.__setLayout = (l: string) => {
