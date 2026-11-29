@@ -1,8 +1,9 @@
 // Run with: node tests/formats.test.mts
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { unzipSync, strFromU8 } from 'three/examples/jsm/libs/fflate.module.js'
+import { unzipSync, strFromU8, strToU8, zipSync } from 'three/examples/jsm/libs/fflate.module.js'
 import { worldPositions, write3mf } from '../src/engine/exporters/threemf.ts'
+import { threeMfUnitScale, withoutDisplayProperties } from '../src/engine/loaders/threemfFixes.ts'
 
 let passed = 0
 function test(name: string, fn: () => void) {
@@ -60,6 +61,29 @@ test('a mirrored part is written the right way out', () => {
 
 test('an empty plate is refused', () => {
   assert.throws(() => write3mf([{ name: 'x', positions: new Float32Array(0) }]))
+})
+
+test('3MF units: files saved in other units are scaled to millimetres', () => {
+  const pkg = (unit: string | null, path = '3D/3dmodel.model') =>
+    zipSync({
+      '_rels/.rels': strToU8(`<Relationships><Relationship Target="/${path}" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`),
+      [path]: strToU8(`<?xml version="1.0"?><model ${unit ? `unit="${unit}" ` : ''}xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources/></model>`),
+    })
+  assert.equal(threeMfUnitScale(pkg('centimeter')), 10)
+  assert.equal(threeMfUnitScale(pkg('inch')), 25.4)
+  assert.equal(threeMfUnitScale(pkg('micron')), 0.001)
+  assert.equal(threeMfUnitScale(pkg('millimeter')), 1)
+  assert.equal(threeMfUnitScale(pkg(null)), 1, 'no unit means millimetres')
+  assert.equal(threeMfUnitScale(pkg('meter', '3D/other.model')), 1000, 'the main part is found through the relationships')
+  assert.equal(threeMfUnitScale(new Uint8Array([1, 2, 3])), 1, 'not a ZIP')
+})
+
+test('3MF display properties can be dropped, keeping the shape', () => {
+  const src = zipSync({ '3D/3dmodel.model': strToU8('<model><basematerials id="1"><base name="Metal" displaycolor="#C0C0C0" displaypropertiesid="9" /></basematerials><vertex x="1"/><m:pbmetallicdisplayproperties id="9"><ms:pbmetallic name="MetalProp" metallicness="1" roughness="0.2" /></m:pbmetallicdisplayproperties></model>') })
+  const out = strFromU8(unzipSync(withoutDisplayProperties(src))['3D/3dmodel.model']!)
+  assert.doesNotMatch(out, /displaypropertiesid|pbmetallic/)
+  assert.match(out, /displaycolor="#C0C0C0"/)
+  assert.match(out, /<vertex x="1"\/>/)
 })
 
 console.log(`\n${passed} format tests passed`)

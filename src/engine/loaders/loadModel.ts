@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { VRMLLoader } from 'three/examples/jsm/loaders/VRMLLoader.js'
 import type { ModelFile } from '../../types/ipc'
 import { countTriangles } from '../geometry/stats'
+import { threeMfUnitScale, withoutDisplayProperties } from './threemfFixes'
 
 export function defaultMaterial() {
   return new THREE.MeshStandardMaterial({
@@ -89,9 +90,24 @@ export async function parseModel(file: ModelFile): Promise<ParsedModel> {
       })
       break
     }
-    case '3mf':
-      root = new ThreeMFLoader().parse(buf)
+    case '3mf': {
+      try {
+        root = new ThreeMFLoader().parse(buf)
+      } catch (err) {
+        // A broken display property (a metal look) should not stop the shape from opening.
+        const plain = withoutDisplayProperties(bytes)
+        try {
+          root = new ThreeMFLoader().parse(plain.buffer.slice(plain.byteOffset, plain.byteOffset + plain.byteLength) as ArrayBuffer)
+        } catch {
+          throw err
+        }
+        warnings.push('The file’s colours and finishes could not be read, so it opened without them.')
+      }
+      // three.js reads every 3MF as millimetres; scale files saved in other units.
+      const scale = threeMfUnitScale(bytes)
+      if (scale !== 1) root.scale.multiplyScalar(scale)
       break
+    }
     case 'glb':
     case 'gltf': {
       const gltf = await new GLTFLoader().parseAsync(file.format === 'gltf' ? new TextDecoder().decode(buf) : buf, '')
