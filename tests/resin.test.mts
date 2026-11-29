@@ -292,4 +292,39 @@ test('a 12K knot slices in reasonable time', () => {
   console.log(`    ${r.layers} layers, ${(r.bytes / 1e6).toFixed(1)} MB, ${ms.toFixed(0)} ms, ${(r.volumeMm3 / 1000).toFixed(1)} ml`)
 })
 
+test('XY compensation grows and shrinks outlines, and closes or opens holes the way the printer would', () => {
+  const cube = geo(new BoxGeometry(10, 10, 10))
+  const at = (comp: number) => image(join(sliceResin({ positions: cube, printer: tiny, settings: { ...binary, xyComp: comp }, softwareVersion: 't' }).parts), 50).px
+  // 0.2 mm = 2 pixels each side: 104 × 104 less the rounded corners; −0.2 mm: 96 × 96 exactly.
+  const grown = lit(at(0.2))
+  assert.ok(grown > 100 * 100 + 4 * 2 * 100 - 10 && grown <= 104 * 104, `grown ${grown}`)
+  assert.equal(lit(at(-0.2)), 96 * 96)
+  assert.equal(at(0.2)[100 * 400 + 148], 255, 'two pixels further out')
+  assert.equal(at(-0.2)[100 * 400 + 151], 0, 'two pixels further in')
+  // A tube's hole gets smaller when the walls grow.
+  const outer = geo(new CylinderGeometry(8, 8, 10, 64).rotateX(Math.PI / 2))
+  const inner = geo(new CylinderGeometry(4, 4, 10, 64).rotateX(Math.PI / 2))
+  for (let t = 0; t < inner.length; t += 9) for (let k = 0; k < 3; k++) [inner[t + 3 + k], inner[t + 6 + k]] = [inner[t + 6 + k]!, inner[t + 3 + k]!]
+  const walls = (q: Float32Array) => {
+    const out: number[] = []
+    for (let t = 0; t < q.length; t += 9) if (!(q[t + 2] === q[t + 5] && q[t + 5] === q[t + 8])) for (let k = 0; k < 9; k++) out.push(q[t + k]!)
+    return new Float32Array(out)
+  }
+  const tube = concat(walls(outer), walls(inner))
+  const px = image(join(sliceResin({ positions: tube, printer: tiny, settings: { ...binary, xyComp: 0.3 }, softwareVersion: 't' }).parts), 50).px
+  assert.equal(px[100 * 400 + 200 + 38], 255, 'hole edge at 3.8 mm now lit')
+  assert.equal(px[100 * 400 + 200], 0, 'the hole is still open')
+})
+
+test('blur softens edges into grey and keeps the area', () => {
+  const pos = geo(new BoxGeometry(10, 10, 4))
+  const px = image(join(sliceResin({ positions: pos, printer: tiny, settings: { ...binary, blur: 2 }, softwareVersion: 't' }).parts), 20).px
+  const greys = px.filter((v) => v > 0 && v < 255).length
+  assert.ok(greys > 300, `grey pixels ${greys}`)
+  assert.ok(Math.abs(lit(px) - 100 * 100) < 20, `area ${lit(px)}`)
+  assert.equal(px[100 * 400 + 200], 255, 'the middle stays solid')
+  assert.equal(px[100 * 400 + 150 - 3], 0, 'beyond the blur stays dark')
+  assert.ok(px[100 * 400 + 150]! > 100 && px[100 * 400 + 150]! < 255, 'the edge pixel is grey')
+})
+
 console.log(`\n${passed} resin tests passed`)

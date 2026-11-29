@@ -5,6 +5,7 @@
   import PreviewControls from '../slicing/PreviewControls.svelte'
   import ToolOptions from './ToolOptions.svelte'
   import { initSlicing, openGcodeFile, sl } from '../slicing/store.svelte'
+  import { onResinPick } from '../slicing/resinPick.svelte'
   import { Viewer, type Tool, type ViewPreset } from '../../engine/three/viewer'
   import { fmtInt, fmtNum } from '../../app/format'
   import { openSample } from '../../app/demo.svelte'
@@ -75,7 +76,7 @@
   onMount(() => {
     const v = new Viewer(host)
     attachViewer(v)
-    v.onSurface = (kind, hit, e) => (ws.tool === 'paint' ? onPaintSurface(kind, hit, e) : onMeasureSurface(kind, hit))
+    v.onSurface = (kind, hit, e) => (ws.tool === 'paint' ? onPaintSurface(kind, hit, e) : ws.tool === 'pin' ? onResinPick(kind, hit) : onMeasureSurface(kind, hit))
     setThumbnailer(() => v.snapshot())
     const offAccent = onAccent((hex) => v.setAccent(hex))
     const offSlicing = initSlicing()

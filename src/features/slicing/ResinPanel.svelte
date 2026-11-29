@@ -35,6 +35,7 @@
     showLayer,
     sliceResinModel,
   } from './resin.svelte'
+  import { clearPicks, pick, startPick, stopPick, type PickKind } from './resinPick.svelte'
 
   const printer = $derived(resinPrinter())
   onMount(() => {
@@ -89,6 +90,8 @@
     return h ? `${h}h ${m}m` : `${m}m`
   }
   const pct = (n: number) => `${Math.round(n * 100)}%`
+  const placed = $derived(pick.modelId === ws.activeId ? { support: pick.supports.length, drain: pick.drains.length } : { support: 0, drain: 0 })
+  const togglePick = (k: PickKind) => (pick.kind === k && ws.tool === 'pin' ? stopPick() : startPick(k))
 </script>
 
 <div class="scroll">
@@ -181,6 +184,10 @@
         <option value="0">Full</option>
       </select>
     </label>
+    <div class="grid2">
+      <label class="field" title="Grows (+) or shrinks (−) every outline, to make up for resin curing wider than the light: shrink if holes close up and parts come out big"><span>XY compensation <i>mm</i></span><input type="number" min="-0.3" max="0.3" step="0.01" value={s.xyComp} onchange={(e) => setNum('xyComp', e, -0.3, 0.3)} /></label>
+      <label class="field" title="Softens every edge over this many pixels into grey, which hides layer-image pixel steps on most resins"><span>Edge blur <i>px</i></span><input type="number" min="0" max="4" step="1" value={s.blur} onchange={(e) => setNum('blur', e, 0, 4)} /></label>
+    </div>
     <label class="check">
       <input type="checkbox" checked={s.mirror} onchange={(e) => setSetting('mirror', e.currentTarget.checked)} />
       Mirror layer images
@@ -212,6 +219,15 @@
       {/if}
       <p class="hint small">Pins under every surface flatter than the angle and every lowest point, on a raft. Smaller spacing holds better; a smaller tip leaves smaller marks.</p>
     {/if}
+    <div class="profiles">
+      <button class="ghost mini-btn" class:on={pick.kind === 'support' && ws.tool === 'pin'} disabled={!activeModel()} onclick={() => togglePick('support')}>
+        {pick.kind === 'support' && ws.tool === 'pin' ? 'Done placing' : 'Place supports by hand'}
+      </button>
+      {#if placed.support}<span class="hint small">{placed.support} placed <button class="link" onclick={() => clearPicks('support')}>Clear</button></span>{/if}
+    </div>
+    {#if pick.kind === 'support' && ws.tool === 'pin'}
+      <p class="hint small">Click the model where it needs holding up: a support goes straight under that spot. Click a ring again to remove it.</p>
+    {/if}
     <label class="check">
       <input type="checkbox" checked={hol.enabled} onchange={(e) => setHollow('enabled', e.currentTarget.checked)} />
       Hollow the model <span class="dim">(saves resin on big solid parts)</span>
@@ -229,6 +245,17 @@
           <option value="2">2</option>
         </select>
       </label>
+      {#if hol.drain}
+        <div class="profiles">
+          <button class="ghost mini-btn" class:on={pick.kind === 'drain' && ws.tool === 'pin'} disabled={!activeModel()} onclick={() => togglePick('drain')}>
+            {pick.kind === 'drain' && ws.tool === 'pin' ? 'Done placing' : 'Place drain holes'}
+          </button>
+          {#if placed.drain}<span class="hint small">{placed.drain} placed <button class="link" onclick={() => clearPicks('drain')}>Clear</button></span>{/if}
+        </div>
+        {#if pick.kind === 'drain' && ws.tool === 'pin'}
+          <p class="hint small">Click the model where a hole should go (up to 4): it is drilled up through the floor below that spot.</p>
+        {/if}
+      {/if}
     {/if}
   </section>
 

@@ -7,6 +7,7 @@ import { DEFAULT_SUPPORTS, SUPPORT_PRESETS, type SupportPreset, type SupportSett
 import { updates } from '../../app/updates.svelte'
 import { printCost } from '../../app/costs.svelte'
 import { recordPrint } from '../history/history.svelte'
+import { manualPoints } from './resinPick.svelte'
 import { activeModel, BED, exportActive, getViewer, onModelChange, setBed, ws } from '../workspace/store.svelte'
 
 // Resin (MSLA) slicing: Boaty's own slicer. It slices to Elegoo .goo, and converts to the printer's
@@ -364,6 +365,9 @@ export async function sliceResinModel() {
   const printer = $state.snapshot(resinPrinter())
   const settings = $state.snapshot(resin.settings)
   const at = getViewer()?.modelMatrix() ?? null
+  // Island supports, plus supports and drain holes placed by hand.
+  const manual = manualPoints()
+  const extra = [...(islandSupports && islandSupports.modelId === ws.activeId ? islandSupports.points : []), ...manual.supports.map((p) => ({ x: p.x, y: p.y, dz: 0, z: p.z }))]
   try {
     const pv = await previews()
     lastPreviews = pv
@@ -375,8 +379,10 @@ export async function sliceResinModel() {
         softwareVersion: updates.state?.current ?? 'dev',
         smallPreview: pv.small,
         bigPreview: pv.big,
-        supports: { ...settingsSupports(), extra: islandSupports && islandSupports.modelId === ws.activeId ? islandSupports.points : undefined },
-        hollow: resin.hollow.enabled ? { wall: resin.hollow.wall, drain: resin.hollow.drain, diameter: resin.hollow.diameter, holes: resin.hollow.holes } : undefined,
+        supports: { ...settingsSupports(), enabled: resin.supports.enabled || manual.supports.length > 0, extra: extra.length ? extra : undefined },
+        hollow: resin.hollow.enabled
+          ? { wall: resin.hollow.wall, drain: resin.hollow.drain, diameter: resin.hollow.diameter, holes: resin.hollow.holes, at: resin.hollow.drain && manual.drains.length ? manual.drains.map((d) => [d.x, d.y] as [number, number]) : undefined }
+          : undefined,
       },
       (p) => (resin.progress = p),
     )

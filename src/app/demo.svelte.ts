@@ -9,7 +9,8 @@ import { setFavsOnly, setQuery, toggleFav } from '../features/models/store.svelt
 import { browser as browserState } from '../stores/browser.svelte'
 import { bar, refreshPrinters, setBarHidden, togglePrinter } from '../features/printers/status.svelte'
 import { addShape, setTool, setSizeUnit, scaleBy, moveBy, rotateBy, undo, redo, setUniform, setDimension, writeTextOnPart, setPartColor, alignParts, splitToFit, combineParts, cutPart, hollowPart, rebuildPart, simplifyPart, smoothPart, undoEdit, arrangePlate, autoOrient, settleModel, setIsolate, splitIntoParts, checkNow, getViewer, duplicatePart, exportActive, focusMark, openModelFile, repairActive, selectPart, setXForm, ws } from '../features/workspace/store.svelte'
-import { choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel } from '../features/slicing/resin.svelte'
+import { choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel, setSetting as setResinSetting } from '../features/slicing/resin.svelte'
+import { draw as drawPicks, pick, startPick, stopPick } from '../features/slicing/resinPick.svelte'
 import { chooseGcodeFolder, chooseMachine, folderLabel, importFrom, installEngine, loadCatalog, openPrinterEditor, restartPlayback, saveGcode, seekPlayback, setPlaySpeed, setPreset, setPreviewLayer, sl, slice, togglePlayback } from '../features/slicing/store.svelte'
 import { BED, addModifier, closeModel, plateForSlicing } from '../features/workspace/store.svelte'
 import { paintOverhangs } from '../features/workspace/paint.svelte'
@@ -625,7 +626,18 @@ Shape {
       chooseResinPrinter(resinDemo.split(':')[0]!)
       const t0 = performance.now()
       setSupport('enabled', resinDemo.endsWith(':supports') || resinDemo.endsWith(':hollow'))
-      setHollow('enabled', resinDemo.endsWith(':hollow'))
+      setHollow('enabled', resinDemo.endsWith(':hollow') || resinDemo.endsWith(':manual'))
+      if (resinDemo.endsWith(':manual')) {
+        // Hand-placed supports and a drain hole, with XY compensation and blur.
+        setResinSetting('xyComp', 0.05)
+        setResinSetting('blur', 1)
+        startPick('support')
+        pick.supports.push({ x: 0, y: 0, z: 4 }, { x: 5, y: 5, z: 6 })
+        startPick('drain')
+        pick.drains.push({ x: 0, y: 0, z: 10 })
+        drawPicks()
+        stopPick()
+      }
       if (resinDemo.endsWith(':test')) await makeExposureTest()
       else await sliceResinModel()
       const r = resin.result

@@ -11,7 +11,7 @@ import type { MarkKey, PrintMarks } from '../geometry/printCheck'
 // 3D printing convention: Z is up, the build plate is the XY plane, units are millimetres.
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1)
 
-export type Tool = 'select' | 'move' | 'rotate' | 'scale' | 'paint' | 'measure'
+export type Tool = 'select' | 'move' | 'rotate' | 'scale' | 'paint' | 'measure' | 'pin'
 
 /** Where a pointer meets the model: the part (a direct child of the model), the world point and
  * normal, and the triangle's index in the part's own triangle order (as worldTriangles lists them). */
@@ -167,6 +167,8 @@ export class Viewer {
   private markFocused = false
   /** Resin islands: rings in slice space, carried along with the model like the problem marks. */
   private islands = new THREE.Group()
+  /** Hand-placed points (resin supports and drain holes), in world coordinates. */
+  private pins = new THREE.Group()
   /** Support preview: the supports plus raised stand-ins of the model's meshes. */
   private supportView: THREE.Group | null = null
   private islandCenters: THREE.Vector3[] = []
@@ -291,7 +293,7 @@ export class Viewer {
       if (part) this.onPick(part)
     })
     this.marks.matrixAutoUpdate = false
-    this.scene.add(this.marks, this.rings, this.islands)
+    this.scene.add(this.marks, this.rings, this.islands, this.pins)
 
     // Neon glow: only colours pushed above 1.0 (the HDR neon lines) bloom; the model does not.
     // Its own multisampled target: the renderer's antialias does not reach post-processing, and
@@ -584,6 +586,23 @@ export class Viewer {
     }
   }
 
+  /** Rings at hand-placed points (world coordinates), each in its own colour. */
+  setPins(points: { x: number; y: number; z: number; color: string; big?: boolean }[]) {
+    for (const child of [...this.pins.children]) {
+      this.pins.remove(child)
+      ;((child as THREE.Sprite).material as THREE.Material).dispose()
+    }
+    for (const p of points) {
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: getRingTexture(), color: new THREE.Color(p.color).multiplyScalar(2.2), sizeAttenuation: false, depthTest: false, transparent: true, toneMapped: false }),
+      )
+      sprite.position.set(p.x, p.y, p.z)
+      sprite.scale.setScalar(p.big ? 0.05 : 0.03)
+      sprite.renderOrder = 14
+      this.pins.add(sprite)
+    }
+  }
+
   private addRing(center: THREE.Vector3, color: THREE.Color) {
     const mat = new THREE.SpriteMaterial({
       map: getRingTexture(),
@@ -749,7 +768,7 @@ export class Viewer {
   }
 
   private surfaceTool() {
-    return this.tool === 'paint' || this.tool === 'measure'
+    return this.tool === 'paint' || this.tool === 'measure' || this.tool === 'pin'
   }
 
   /** The model's surface under a screen point (isolated-away parts don't count). */

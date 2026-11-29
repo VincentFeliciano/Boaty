@@ -20,7 +20,7 @@ export interface SupportSettings {
    * Extra supports, e.g. under islands the last slice found: x, y in the model's coordinates and
    * the height above the model's lowest point (mm).
    */
-  extra?: { x: number; y: number; dz: number }[]
+  extra?: { x: number; y: number; dz: number; z?: number }[]
 }
 
 export const DEFAULT_SUPPORTS: SupportSettings = { enabled: false, lift: 5, spacing: 3, tip: 0.4, angle: 45, shaft: 0, raft: 0.8 }
@@ -285,7 +285,8 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   // 3. Extra supports asked for (islands): under the downward surface nearest the given height.
   for (const e of s.extra ?? []) {
     if (points.length >= MAX_SUPPORTS) break
-    const want = e.dz + lift
+    // Hand-placed points give the model's own height (z); island points the height above its bottom.
+    const want = e.z !== undefined ? e.z - minZ + lift : e.dz + lift
     const hits = cols.hits(e.x, e.y)
     let best: { z: number; nz: number } | null = null
     for (const h of hits) if (h.nz < 0 && (!best || Math.abs(h.z - want) < Math.abs(best.z - want))) best = h

@@ -3,6 +3,7 @@
 
 import { gooHeader, GOO_ENDING, LayerEncoder, layerRecord, type HeaderInfo } from './goo.ts'
 import { estimateSeconds, layerExposure, type ResinPrinter, type ResinSettings } from './printers.ts'
+import { blurRow, LayerRows, offsetRows } from './rows.ts'
 
 export interface ResinJob {
   /** World-space, non-indexed triangles (x,y,z per vertex). */
@@ -410,18 +411,35 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
   const toY = (r: number) => cy + pr.sizeY / 2 - r * pxH
   const rowSpans: number[] = []
   const cut: number[] = []
+  // XY compensation (mm → pixels) and edge blur (pixels).
+  const comp = Math.max(-0.5, Math.min(0.5, s.xyComp ?? 0))
+  const blur = Math.max(0, Math.min(8, Math.round(s.blur ?? 0)))
+  const levels = s.antialias ? (s.aaLevel ?? 0) : 2
+  const rawRows = new LayerRows(pr.resY)
+  const finalRows = new LayerRows(pr.resY)
 
   for (let l = 0; l < layerCount; l++) {
     const enc = new LayerEncoder()
-    const emit = rowEmitter(enc, pr.resX, s.antialias, s.aaLevel ?? 0)
     const inner = hollow?.inner ?? null
     cur.reset()
+    // 1. The layer's outline as spans, grown or shrunk by the XY compensation.
+    rawRows.reset()
     raster(
       l,
-      (_r, a, b) => {
-        rowSpans.push(a, b)
+      (r, a, b) => {
+        rawRows.at(r)
+        rawRows.push(a, b)
       },
-      (r) => {
+      () => {},
+    )
+    rawRows.end()
+    const shaped = Math.abs(comp) >= 1e-4 ? offsetRows(rawRows, comp / pxW, comp / pxH, pr.resX, comp > 0) : rawRows
+    // 2. Hollow inside and drain holes cut out, row by row.
+    finalRows.reset()
+    for (let r = 0; r < pr.resY; r++) {
+      shaped.get(r, rowSpans)
+      finalRows.at(r)
+      {
         cur.startRow(r)
         // The hollow inside of this row, as pixel intervals.
         cut.length = 0
@@ -462,7 +480,7 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
             const cb = j < cut.length ? cut[j + 1]! : Infinity
             const end = Math.min(b, ca)
             if (end > a) {
-              emit.span(a, end)
+              finalRows.push(a, end)
               cur.add(Math.max(0, Math.ceil(a - 0.5)), Math.min(pr.resX, Math.ceil(end - 0.5)))
             }
             if (ca >= b) break
@@ -471,9 +489,24 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
           }
         }
         rowSpans.length = 0
+      }
+    }
+    finalRows.end()
+    // 3. Into the printer's image: blurred edges, anti-aliased edges, or plain pixels.
+    if (blur > 0) {
+      for (let r = 0; r < pr.resY; r++) {
+        const runs = blurRow(finalRows, r, blur, pr.resX, levels)
+        for (let i = 0; i < runs.length; i += 2) enc.run(runs[i]!, runs[i + 1]!)
+      }
+    } else {
+      const emit = rowEmitter(enc, pr.resX, s.antialias, s.aaLevel ?? 0)
+      for (let r = 0; r < pr.resY; r++) {
+        finalRows.get(r, rowSpans)
+        for (let i = 0; i < rowSpans.length; i += 2) emit.span(rowSpans[i]!, rowSpans[i + 1]!)
         emit.endRow()
-      },
-    )
+      }
+      rowSpans.length = 0
+    }
     cur.endLayer()
     if (l > 0) {
       for (const g of findIslands(cur, prev)) {

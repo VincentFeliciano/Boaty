@@ -155,4 +155,28 @@ test('a drain hole on a supported, hollowed knot moves the pins aside and leaves
   assert.equal(out.islandCount, 0, JSON.stringify(out.islands.slice(0, 3)))
 })
 
+test('drain holes go where they were placed by hand', () => {
+  const lifted = generateSupports(cube20(), on)
+  const out = sliceResin({ positions: lifted.positions, printer, settings, softwareVersion: 'test', hollow: { ...hollow, drain: true, at: [[4, -3]] } })
+  assert.equal(out.hollow?.holes, 1)
+  const [hx, hy] = out.hollow!.centres[0]!
+  assert.ok(Math.hypot(hx - 4, hy + 3) < 1, `hole at ${hx}, ${hy}`)
+  // Through the pipeline too, with the pins moved out of its way.
+  const big: ResinPrinter = { id: 'b', name: 'Big', resX: 2400, resY: 2400, sizeX: 96, sizeY: 96, sizeZ: 80 }
+  const job = { printer: big, settings: { ...settings, layerHeight: 0.05 }, softwareVersion: 'test', hollow: { ...hollow, drain: true, at: [[-4, 5]] as [number, number][] } }
+  const piped = sliceSupported(job, cube20(), on)
+  const [px, py] = piped.hollow!.centres[0]!
+  assert.ok(Math.hypot(px + 4, py - 5) < 1, `piped hole at ${px}, ${py}`)
+})
+
+test('a support placed by hand reaches up to the height it was placed at', () => {
+  const plain = generateSupports(cube20(), on)
+  const extra = generateSupports(cube20(), { ...on, extra: [{ x: 3, y: 3, dz: 0, z: 0 }] })
+  assert.equal(extra.count, plain.count + 1)
+  const c = extra.contacts
+  let found = false
+  for (let i = 0; i < c.length; i += 2) if (Math.hypot(c[i]! - 3, c[i + 1]! - 3) < 0.01) found = true
+  assert.ok(found, 'a contact at the placed spot')
+})
+
 console.log(`\n${passed} support and hollowing tests passed`)

@@ -80,6 +80,13 @@ export interface ResinSettings {
   /** UV light power, 0–255 (255 = full), for normal and bottom layers. */
   lightPwm: number
   bottomLightPwm: number
+  /**
+   * XY compensation (mm): grows (+) or shrinks (−) every outline, to make up for resin that cures
+   * past the light's edge (parts come out fat, holes tight). 0 = off.
+   */
+  xyComp: number
+  /** Edge blur (pixels, 0–8): softens edges into grey to hide layer lines and pixel steps. 0 = off. */
+  blur: number
   /** Mirror the layer images left-to-right. */
   mirror: boolean
   /** g/ml, for the weight estimate. */
@@ -109,6 +116,8 @@ export const DEFAULT_RESIN: ResinSettings = {
   aaLevel: 0,
   lightPwm: 255,
   bottomLightPwm: 255,
+  xyComp: 0,
+  blur: 0,
   mirror: false,
   density: 1.1,
 }
