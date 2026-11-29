@@ -1,6 +1,7 @@
 import { BIG_PREVIEW, decodeLayer, SMALL_PREVIEW } from '../../engine/resin/goo'
 import { DEFAULT_RESIN, withResinDefaults, formatOf, RESIN_FORMATS, RESIN_PRINTERS, type ResinPrinter, type ResinSettings } from '../../engine/resin/printers'
 import { gooToCtb } from '../../engine/resin/ctb'
+import { gooToAnycubic, isAnycubic } from '../../engine/resin/anycubic'
 import { cancelResin, runResin } from '../../engine/resin/runResin'
 import type { HollowSettings, ResinIsland } from '../../engine/resin/slice'
 import { DEFAULT_SUPPORTS, SUPPORT_PRESETS, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
@@ -127,7 +128,8 @@ function printFile(r: ResinResult, gooParts: Uint8Array[]): { name: string; part
   const format = formatOf(r.printer)
   const name = `${r.name}.${RESIN_FORMATS[format].ext}`
   if (format === 'goo') return { name, parts: gooParts }
-  const out = gooToCtb(gooParts, {
+  const make = isAnycubic(format) ? (g: Uint8Array[], h: Parameters<typeof gooToCtb>[1]) => gooToAnycubic(g, h, format) : gooToCtb
+  const out = make(gooParts, {
     printer: r.printer,
     settings: $state.snapshot(resin.settings),
     layers: r.layers,

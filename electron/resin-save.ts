@@ -15,8 +15,8 @@ export async function saveResinFile(win: BrowserWindow, req: unknown, exportsDir
   if (total > MAX_RESIN_BYTES) return { ok: false, error: 'The sliced file is too large.' }
   const suggested = sanitizeFileName(String(r.suggestedName ?? 'print.goo'))
   // The slicer names the file for the printer's format.
-  const ext = (/\.(goo|ctb)$/i.exec(suggested)?.[1] ?? 'goo').toLowerCase()
-  const label = ext === 'ctb' ? 'Chitubox CTB' : 'Elegoo GOO'
+  const ext = (/\.(goo|ctb|pwmx|pwma|pwmo|pwms|pwmb|pmx2|pm3|pm3m|pm3r|pm3n|pm5)$/i.exec(suggested)?.[1] ?? 'goo').toLowerCase()
+  const label = ext === 'ctb' ? 'Chitubox CTB' : ext === 'goo' ? 'Elegoo GOO' : `Anycubic ${ext.toUpperCase()}`
   const res = await dialog.showSaveDialog(win, {
     title: 'Save resin print file',
     defaultPath: join(exportsDir, suggested),

@@ -10,14 +10,25 @@ export interface ResinPrinter {
   sizeX: number
   sizeY: number
   sizeZ: number
-  /** The file the printer reads: Elegoo .goo (default) or Chitubox .ctb. */
+  /** The file the printer reads: Elegoo .goo (default), Chitubox .ctb, or an Anycubic Photon Workshop file. */
   format?: ResinFormat
 }
 
-export type ResinFormat = 'goo' | 'ctb'
+export type ResinFormat = 'goo' | 'ctb' | 'pwmx' | 'pwma' | 'pwmo' | 'pwms' | 'pwmb' | 'pmx2' | 'pm3' | 'pm3m' | 'pm3r' | 'pm3n' | 'pm5'
 export const RESIN_FORMATS: Record<ResinFormat, { ext: string; label: string }> = {
   goo: { ext: 'goo', label: 'Elegoo .goo' },
   ctb: { ext: 'ctb', label: 'Chitubox .ctb' },
+  pwmo: { ext: 'pwmo', label: 'Anycubic .pwmo (Photon Mono)' },
+  pwms: { ext: 'pwms', label: 'Anycubic .pwms (Photon Mono SE)' },
+  pwma: { ext: 'pwma', label: 'Anycubic .pwma (Photon Mono 4K)' },
+  pm3n: { ext: 'pm3n', label: 'Anycubic .pm3n (Photon Mono 2)' },
+  pwmx: { ext: 'pwmx', label: 'Anycubic .pwmx (Photon Mono X)' },
+  pmx2: { ext: 'pmx2', label: 'Anycubic .pmx2 (Photon Mono X2)' },
+  pwmb: { ext: 'pwmb', label: 'Anycubic .pwmb (Mono X 6K / M3 Plus)' },
+  pm3: { ext: 'pm3', label: 'Anycubic .pm3 (Photon M3)' },
+  pm3m: { ext: 'pm3m', label: 'Anycubic .pm3m (Photon M3 Max)' },
+  pm3r: { ext: 'pm3r', label: 'Anycubic .pm3r (Photon M3 Premium)' },
+  pm5: { ext: 'pm5', label: 'Anycubic .pm5 (Photon Mono M5)' },
 }
 export const formatOf = (p: ResinPrinter): ResinFormat => p.format ?? 'goo'
 
@@ -41,6 +52,19 @@ export const RESIN_PRINTERS: ResinPrinter[] = [
   { id: 'sonic-mini-8k', name: 'Phrozen Sonic Mini 8K', resX: 7500, resY: 3240, sizeX: 165, sizeY: 71.28, sizeZ: 180, format: 'ctb' },
   { id: 'sonic-mini-4k', name: 'Phrozen Sonic Mini 4K', resX: 3840, resY: 2160, sizeX: 134.4, sizeY: 75.6, sizeZ: 130, format: 'ctb' },
   { id: 'sonic-mighty-8k', name: 'Phrozen Sonic Mighty 8K', resX: 7680, resY: 4320, sizeX: 218.88, sizeY: 123.12, sizeZ: 235, format: 'ctb' },
+  // Anycubic printers read Photon Workshop files, one extension per model.
+  { id: 'photon-mono-m5', name: 'Anycubic Photon Mono M5 (12K)', resX: 11520, resY: 5120, sizeX: 218.88, sizeY: 122.88, sizeZ: 200, format: 'pm5' },
+  { id: 'photon-m3-premium', name: 'Anycubic Photon M3 Premium (8K)', resX: 7680, resY: 4320, sizeX: 218.88, sizeY: 123.12, sizeZ: 250, format: 'pm3r' },
+  { id: 'photon-m3-max', name: 'Anycubic Photon M3 Max (7K)', resX: 6480, resY: 3600, sizeX: 298.08, sizeY: 165.6, sizeZ: 300, format: 'pm3m' },
+  { id: 'photon-m3-plus', name: 'Anycubic Photon M3 Plus (6K)', resX: 5760, resY: 3600, sizeX: 198.15, sizeY: 123.84, sizeZ: 245, format: 'pwmb' },
+  { id: 'photon-m3', name: 'Anycubic Photon M3 (4K+)', resX: 4096, resY: 2560, sizeX: 163.84, sizeY: 102.4, sizeZ: 180, format: 'pm3' },
+  { id: 'photon-mono-x-6k', name: 'Anycubic Photon Mono X 6K', resX: 5760, resY: 3600, sizeX: 198.15, sizeY: 123.84, sizeZ: 245, format: 'pwmb' },
+  { id: 'photon-mono-x2', name: 'Anycubic Photon Mono X2 (4K+)', resX: 4096, resY: 2560, sizeX: 196.61, sizeY: 122.88, sizeZ: 200, format: 'pmx2' },
+  { id: 'photon-mono-x', name: 'Anycubic Photon Mono X (4K)', resX: 3840, resY: 2400, sizeX: 192, sizeY: 120, sizeZ: 245, format: 'pwmx' },
+  { id: 'photon-mono-2', name: 'Anycubic Photon Mono 2 (4K+)', resX: 4096, resY: 2560, sizeX: 143.36, sizeY: 89.6, sizeZ: 165, format: 'pm3n' },
+  { id: 'photon-mono-4k', name: 'Anycubic Photon Mono 4K', resX: 3840, resY: 2400, sizeX: 134.4, sizeY: 84, sizeZ: 165, format: 'pwma' },
+  { id: 'photon-mono-se', name: 'Anycubic Photon Mono SE (2K)', resX: 1620, resY: 2560, sizeX: 82.62, sizeY: 130.56, sizeZ: 160, format: 'pwms' },
+  { id: 'photon-mono', name: 'Anycubic Photon Mono (2K)', resX: 1620, resY: 2560, sizeX: 82.62, sizeY: 130.56, sizeZ: 165, format: 'pwmo' },
 ]
 
 export interface ResinSettings {

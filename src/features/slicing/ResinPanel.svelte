@@ -393,7 +393,7 @@
       <Icon name="layers" size={15} />{r ? 'Slice again' : 'Slice for resin'}
     </button>
   {/if}
-  <p class="note">Boaty’s own resin slicer · Elegoo .goo and Chitubox .ctb</p>
+  <p class="note">Boaty’s own resin slicer · Elegoo .goo, Chitubox .ctb and Anycubic Photon Workshop files</p>
 </footer>
 
 <style>
