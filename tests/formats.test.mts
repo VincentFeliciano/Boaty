@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { unzipSync, strFromU8, strToU8, zipSync } from 'three/examples/jsm/libs/fflate.module.js'
 import { worldPositions, write3mf } from '../src/engine/exporters/threemf.ts'
 import { threeMfUnitScale, withoutDisplayProperties } from '../src/engine/loaders/threemfFixes.ts'
+import { plyTristripIndices, stripsToTriangles } from '../src/engine/loaders/plyStrips.ts'
 
 let passed = 0
 function test(name: string, fn: () => void) {
@@ -84,6 +85,25 @@ test('3MF display properties can be dropped, keeping the shape', () => {
   assert.doesNotMatch(out, /displaypropertiesid|pbmetallic/)
   assert.match(out, /displaycolor="#C0C0C0"/)
   assert.match(out, /<vertex x="1"\/>/)
+})
+
+test('PLY tristrips become triangles (ASCII and binary)', () => {
+  // A strip 0 1 2 3, a restart, then 4 5 6: three triangles, the second wound the other way.
+  assert.deepEqual(stripsToTriangles([0, 1, 2, 3, -1, 4, 5, 6]), [0, 1, 2, 2, 1, 3, 4, 5, 6])
+  const header = (format: string) =>
+    `ply\nformat ${format} 1.0\nelement vertex 7\nproperty float x\nproperty float y\nproperty float z\nelement tristrips 1\nproperty list int int vertex_indices\nend_header\n`
+  const ascii = header('ascii') + Array.from({ length: 7 }, (_, i) => `${i} 0 0`).join('\n') + '\n8 0 1 2 3 -1 4 5 6\n'
+  assert.deepEqual(plyTristripIndices(strToU8(ascii)), [0, 1, 2, 2, 1, 3, 4, 5, 6])
+  const head = strToU8(header('binary_little_endian'))
+  const body = new DataView(new ArrayBuffer(7 * 12 + 4 + 8 * 4))
+  const strip = [0, 1, 2, 3, -1, 4, 5, 6]
+  body.setInt32(7 * 12, strip.length, true)
+  strip.forEach((v, i) => body.setInt32(7 * 12 + 4 + i * 4, v, true))
+  const bin = new Uint8Array(head.length + body.byteLength)
+  bin.set(head)
+  bin.set(new Uint8Array(body.buffer), head.length)
+  assert.deepEqual(plyTristripIndices(bin), [0, 1, 2, 2, 1, 3, 4, 5, 6])
+  assert.equal(plyTristripIndices(strToU8(header('ascii').replace('tristrips', 'face'))), null, 'face lists are left to three.js')
 })
 
 console.log(`\n${passed} format tests passed`)

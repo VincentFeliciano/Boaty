@@ -8,6 +8,7 @@ import { VRMLLoader } from 'three/examples/jsm/loaders/VRMLLoader.js'
 import type { ModelFile } from '../../types/ipc'
 import { countTriangles } from '../geometry/stats'
 import { threeMfUnitScale, withoutDisplayProperties } from './threemfFixes'
+import { plyTristripIndices } from './plyStrips'
 
 export function defaultMaterial() {
   return new THREE.MeshStandardMaterial({
@@ -73,6 +74,14 @@ export async function parseModel(file: ModelFile): Promise<ParsedModel> {
       break
     case 'ply': {
       const geo = new PLYLoader().parse(buf)
+      // The loader skips "tristrips" surfaces (older scans): read them so they open as solids.
+      if (!geo.index) {
+        const strips = plyTristripIndices(bytes)
+        if (strips?.length) {
+          geo.setIndex(strips)
+          geo.deleteAttribute('normal')
+        }
+      }
       // PLY files with faces come back indexed; without faces they are point clouds.
       if (geo.index) root = meshFromGeometry(geo)
       else root = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.6, color: '#B9BFC7' }))
