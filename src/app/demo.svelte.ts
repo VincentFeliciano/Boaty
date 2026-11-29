@@ -598,7 +598,8 @@ Shape {
       group.rotation.set(0.4, 0.2, 0.3)
       group.updateMatrixWorld(true)
       const data = exportModel(group, 'stl')
-      await openModelFile({ name: 'bracket.stl', format: 'stl', size: data.byteLength, data })
+      if ((window as unknown as { __demoFile?: string }).__demoFile) await openSample()
+      else await openModelFile({ name: 'bracket.stl', format: 'stl', size: data.byteLength, data })
       ws.layout = 'workspace'
       ws.sidebarTab = 'transform'
       await until(() => !!ws.report && !ws.checking)
