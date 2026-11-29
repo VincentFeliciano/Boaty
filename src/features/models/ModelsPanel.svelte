@@ -1,11 +1,12 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte'
-  import { fmtBytes } from '../../app/format'
+  import { distinctNames, fmtBytes } from '../../app/format'
   import { addModelToPlate, browseFolder, deleteEntry, isElsewhere, openArchive, sliceModel, crumbs, importDownloads, isFav, models, openFolder, openModel, refresh, setFavsOnly, setModelsOpen, setQuery, showInFolder, shown, toggleFav, up } from './store.svelte'
 
   const api = window.api
   const path = $derived(crumbs())
   const list = $derived(shown())
+  const labels = $derived(distinctNames(list.map((e) => e.name)))
   const filtering = $derived(!!models.query.trim() || models.favsOnly)
   const folderOf = (rel: string) => rel.split('/').slice(0, -1).join('/') || 'Models'
   type Place = { name: string; rel: string; kind: 'models' | 'folder' | 'drive' }
@@ -97,7 +98,7 @@
         <button class="ghost" onclick={() => api.models.reveal(models.cwd)}><Icon name="folder" size={14} />Open in File Explorer</button>
       </div>
     {/if}
-    {#each list as e (e.rel)}
+    {#each list as e, i (e.rel)}
       <div class="tile" class:hl={models.highlight === e.rel} class:busy={models.opening === e.rel}>
         <button
           class="main"
@@ -118,7 +119,7 @@
             {/if}
             {#if models.opening === e.rel}<span class="spin"><span class="spinner"></span></span>{/if}
           </span>
-          <span class="name">{e.name}</span>
+          <span class="name">{labels[i] ?? e.name}</span>
           <span class="meta mono">{filtering ? folderOf(e.rel) : e.kind === 'dir' ? `${e.models ?? 0} model${e.models === 1 ? '' : 's'}` : fmtBytes(e.size)}</span>
         </button>
         <button

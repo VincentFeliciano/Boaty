@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { importIntoModels, listModels } from '../electron/models-import.ts'
 import { safeRelativePath } from '../electron/zip.ts'
+import { distinctNames } from '../src/app/format.ts'
 
 let passed = 0
 async function test(name: string, fn: () => Promise<void> | void) {
@@ -211,5 +212,13 @@ try {
 } finally {
   rmSync(work, { recursive: true, force: true })
 }
+
+await test('cards drop the long start that every file in the folder shares', () => {
+  const set = ['#3DBenchy - Multi-part - Single - Cargo box - (3DBenchy.com).stl', '#3DBenchy - Multi-part - Single - Wheel - (3DBenchy.com).stl']
+  assert.deepEqual(distinctNames(set), ['…Cargo box - (3DBenchy.com).stl', '…Wheel - (3DBenchy.com).stl'])
+  assert.deepEqual(distinctNames(['gear.stl', 'gearbox.stl']), ['gear.stl', 'gearbox.stl'], 'short shared starts stay')
+  assert.deepEqual(distinctNames(['Benchy hull part.stl', 'Benchy hull part.3mf']), ['Benchy hull part.stl', 'Benchy hull part.3mf'], 'every name keeps a real label')
+  assert.deepEqual(distinctNames(['only one with a very long name.stl']), ['only one with a very long name.stl'])
+})
 
 console.log(`\n${passed} models tests passed`)
