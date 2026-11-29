@@ -555,7 +555,12 @@ export class SlicingEngine {
 
   /** Lets the user pick the folder G-code goes to. */
   async pickGcodeFolder(win: BrowserWindow): Promise<string | null> {
-    const forced = process.argv.includes('--demo') ? process.env.BIRDY_DEMO_FOLDER : undefined
+    // Demo runs never show the dialog or write outside their own test Documents folder.
+    let forced: string | undefined
+    if (process.argv.includes('--demo')) {
+      forced = process.env.BIRDY_DEMO_FOLDER ?? join(app.getPath('documents'), 'Boaty', 'Demo G-code')
+      await mkdir(forced, { recursive: true })
+    }
     const res = forced
       ? { canceled: false, filePaths: [forced] }
       : await dialog.showOpenDialog(win, {

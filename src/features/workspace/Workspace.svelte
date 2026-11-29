@@ -301,13 +301,13 @@
       {/if}
 
       {#if ws.error}
-        <div class="toast error" role="alert">
+        <div class="toast error" class:raised={sl.preview.on} role="alert">
           <Icon name="alert" size={16} />
           <span>{ws.error}</span>
           <button class="icon-btn" aria-label="Dismiss" onclick={() => (ws.error = null)}><Icon name="close" size={14} /></button>
         </div>
       {:else if ws.notice}
-        <div class="toast ok" role="status">
+        <div class="toast ok" class:raised={sl.preview.on} role="status">
           <Icon name="check" size={16} />
           <span>{ws.notice.text}</span>
           {#if ws.notice.path}
@@ -706,6 +706,14 @@
     border-radius: var(--r-md);
     background: rgba(18, 20, 25, 0.95);
     border: 1px solid var(--border-strong);
+  }
+  /* The slice preview's playback bar and legend fill the bottom: notices go to the top instead. */
+  .toast.raised {
+    top: 52px;
+    bottom: auto;
+    z-index: 5;
+    /* Between the check badge (left) and the layer readout (right). */
+    max-width: max(220px, calc(100% - 340px));
   }
   .toast span {
     flex: 1;
