@@ -908,9 +908,6 @@
     font-size: 12px;
     color: var(--ok);
   }
-  .pad {
-    padding: 0 0 12px;
-  }
   .wide {
     width: 100%;
     justify-content: center;
