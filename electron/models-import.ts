@@ -1,5 +1,6 @@
 // Puts downloaded models into the Models folder: model files are copied in, ZIP archives are
-// unpacked into a folder of their own (model files only). No Electron imports, so it runs in tests.
+// unpacked into a folder of their own (every file, so instructions, pictures and design files come
+// along; nothing unpacked is ever run). No Electron imports, so it runs in tests.
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { copyFile, mkdir, readdir, stat, writeFile } from 'node:fs/promises'
@@ -9,13 +10,15 @@ import { openZip, readZipEntries, readZipEntry, safeRelativePath, type ZipEntry 
 
 export const MAX_FILE_BYTES = 512 * 1024 * 1024
 export const MAX_ARCHIVE_BYTES = 4 * 1024 * 1024 * 1024
-export const MAX_ARCHIVE_MODELS = 2000
+export const MAX_ARCHIVE_FILES = 2000
 
 export interface ImportResult {
   kind: 'file' | 'folder'
   /** Path inside the Models folder, forward slashes. Empty when nothing was imported. */
   rel: string
   models: number
+  /** Files unpacked from an archive (models and everything else); 1 for a single model file. */
+  files: number
   /** The model to open right away (the only one, or null when there are several). */
   openRel: string | null
   /** Every model unpacked from an archive (paths inside the Models folder), for opening them together. */
@@ -89,16 +92,17 @@ async function importFile(root: string, src: string): Promise<ImportResult> {
   // Same name with the same content: it is already there.
   const same = join(root, name)
   if (existsSync(same) && (await stat(same)).size === size && (await sha256(same)) === (await sha256(src))) {
-    return { kind: 'file', rel: toRel(root, same), models: 1, openRel: toRel(root, same), existing: true, skipped: [] }
+    return { kind: 'file', rel: toRel(root, same), models: 1, files: 1, openRel: toRel(root, same), existing: true, skipped: [] }
   }
   const dest = unique(root, name)
   await copyFile(src, dest)
-  return { kind: 'file', rel: toRel(root, dest), models: 1, openRel: toRel(root, dest), existing: false, skipped: [] }
+  return { kind: 'file', rel: toRel(root, dest), models: 1, files: 1, openRel: toRel(root, dest), existing: false, skipped: [] }
 }
 
 interface Planned {
   entry: ZipEntry
   parts: string[]
+  isModel: boolean
 }
 
 async function importArchive(root: string, src: string): Promise<ImportResult> {
@@ -111,7 +115,6 @@ async function importArchive(root: string, src: string): Promise<ImportResult> {
     for (const entry of entries) {
       if (entry.isDir) continue
       const leaf = entry.name.split('/').pop() ?? ''
-      if (!formatFromName(leaf)) continue
       const parts = safeRelativePath(entry.name)
       if (!parts) {
         // macOS resource forks and hidden files are junk, not worth a mention; anything else is.
@@ -119,6 +122,8 @@ async function importArchive(root: string, src: string): Promise<ImportResult> {
         if (!junk) skipped.push(`${entry.name}: unsafe path`)
         continue
       }
+      // Windows' own thumbnail and folder files aren't part of the download.
+      if (/^(thumbs\.db|desktop\.ini)$/i.test(leaf)) continue
       if (entry.flags & 0x1) {
         skipped.push(`${entry.name}: password protected`)
         continue
@@ -127,8 +132,8 @@ async function importArchive(root: string, src: string): Promise<ImportResult> {
         skipped.push(`${entry.name}: larger than 512 MB`)
         continue
       }
-      if (planned.length >= MAX_ARCHIVE_MODELS) {
-        skipped.push(`${entry.name}: more than ${MAX_ARCHIVE_MODELS} models in the archive`)
+      if (planned.length >= MAX_ARCHIVE_FILES) {
+        skipped.push(`${entry.name}: more than ${MAX_ARCHIVE_FILES} files in the archive`)
         continue
       }
       if (total + entry.size > MAX_ARCHIVE_BYTES) {
@@ -136,11 +141,11 @@ async function importArchive(root: string, src: string): Promise<ImportResult> {
         continue
       }
       total += entry.size
-      planned.push({ entry, parts })
+      planned.push({ entry, parts, isModel: !!formatFromName(leaf) })
     }
-    if (!planned.length) return { kind: 'folder', rel: '', models: 0, openRel: null, existing: false, skipped }
+    if (!planned.length) return { kind: 'folder', rel: '', models: 0, files: 0, openRel: null, existing: false, skipped }
 
-    // Drop wrapper folders every model shares ("Thing-123/files/…" becomes "…").
+    // Drop wrapper folders every file shares ("Thing-123/files/…" becomes "…").
     while (planned.every((p) => p.parts.length > 1 && p.parts[0] === planned[0]!.parts[0])) {
       planned = planned.map((p) => ({ ...p, parts: p.parts.slice(1) }))
     }
@@ -152,21 +157,22 @@ async function importArchive(root: string, src: string): Promise<ImportResult> {
       return result(root, sameFolder, planned, true, skipped)
     }
     const dest = unique(root, folderName)
-    let written = 0
+    const done: Planned[] = []
     for (const p of planned) {
       const out = join(dest, ...p.parts)
       if (relative(dest, out).startsWith('..')) continue // safeRelativePath already prevents this
       try {
         const data = await readZipEntry(fh, p.entry, MAX_FILE_BYTES)
         await mkdir(dirname(out), { recursive: true })
-        await writeFile(unique(dirname(out), basename(out)), data, { flag: 'wx' })
-        written++
+        const file = unique(dirname(out), basename(out))
+        await writeFile(file, data, { flag: 'wx' })
+        done.push({ ...p, parts: relative(dest, file).split(/[\\/]/) })
       } catch (err) {
         skipped.push(`${p.entry.name}: ${(err as Error).message}`)
       }
     }
-    if (!written) return { kind: 'folder', rel: '', models: 0, openRel: null, existing: false, skipped }
-    return result(root, dest, planned, false, skipped, written)
+    if (!done.length) return { kind: 'folder', rel: '', models: 0, files: 0, openRel: null, existing: false, skipped }
+    return result(root, dest, done, false, skipped)
   } finally {
     await fh.close()
   }
@@ -180,23 +186,23 @@ async function matches(folder: string, planned: Planned[]) {
   return true
 }
 
-function result(root: string, folder: string, planned: Planned[], existing: boolean, skipped: string[], count = planned.length): ImportResult {
-  const only = count === 1 ? toRel(root, join(folder, ...planned[0]!.parts)) : null
-  const modelRels = planned.slice(0, count).map((p) => toRel(root, join(folder, ...p.parts)))
-  return { kind: 'folder', rel: toRel(root, folder), models: count, openRel: only, modelRels, existing, skipped }
+function result(root: string, folder: string, files: Planned[], existing: boolean, skipped: string[]): ImportResult {
+  const modelRels = files.filter((p) => p.isModel).map((p) => toRel(root, join(folder, ...p.parts)))
+  const only = modelRels.length === 1 ? modelRels[0]! : null
+  return { kind: 'folder', rel: toRel(root, folder), models: modelRels.length, files: files.length, openRel: only, modelRels, existing, skipped }
 }
 
 export interface FolderEntry {
   name: string
   rel: string
-  kind: 'dir' | 'model' | 'archive'
+  kind: 'dir' | 'model' | 'archive' | 'file'
   size: number
   mtime: number
   /** Model files inside a folder (all levels). */
   models?: number
 }
 
-/** Folders and model files in one folder of the Models tree (other files are hidden). */
+/** Folders, models and other files (instructions, pictures, design files) in one folder of the Models tree. */
 export async function listModels(root: string, rel: string): Promise<FolderEntry[]> {
   if (isAbsRel(rel)) return listAnywhere(absPath(rel))
   const dir = join(root, ...rel.split('/').filter(Boolean))
@@ -208,12 +214,13 @@ export async function listModels(root: string, rel: string): Promise<FolderEntry
     if (d.isDirectory()) {
       const st = await stat(full)
       out.push({ name: d.name, rel: toRel(root, full), kind: 'dir', size: 0, mtime: st.mtimeMs, models: await countModels(full, 4) })
-    } else if (d.isFile() && formatFromName(d.name)) {
+    } else if (d.isFile()) {
       const st = await stat(full)
-      out.push({ name: d.name, rel: toRel(root, full), kind: 'model', size: st.size, mtime: st.mtimeMs })
+      out.push({ name: d.name, rel: toRel(root, full), kind: formatFromName(d.name) ? 'model' : 'file', size: st.size, mtime: st.mtimeMs })
     }
   }
-  return out.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.kind === 'dir' ? -1 : 1))
+  const order = { dir: 0, model: 1, archive: 2, file: 3 }
+  return out.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, undefined, { numeric: true }) : order[a.kind] - order[b.kind]))
 }
 
 /** Folders, models and ZIPs in any folder on the PC. Counts only look one level down, to stay quick on big drives. */
@@ -235,7 +242,7 @@ async function listAnywhere(dir: string): Promise<FolderEntry[]> {
       // Locked or vanished: leave it out.
     }
   }
-  const order = { dir: 0, model: 1, archive: 2 }
+  const order = { dir: 0, model: 1, archive: 2, file: 3 }
   return out.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, undefined, { numeric: true }) : order[a.kind] - order[b.kind]))
 }
 

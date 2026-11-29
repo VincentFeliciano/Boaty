@@ -241,13 +241,14 @@ async function openAllFromZip(r: ModelsImport) {
 function onImported(r: ModelsImport) {
   const parent = r.rel.split('/').slice(0, -1).join('/')
   if (r.kind === 'folder') {
-    // Show the unpacked folder; with one model inside, open it too.
+    // Open the unpacked folder in the explorer; with one model inside, open that model too.
     setModelsOpen(true)
-    openFolder(r.openRel ? r.rel : parent)
-    models.highlight = r.openRel ?? r.rel
-    models.notice = r.existing
-      ? `Already unpacked: ${r.rel}`
-      : `Unpacked ${r.models} model${r.models === 1 ? '' : 's'} into ${r.rel}${r.skipped.length ? ` (${r.skipped.length} left out)` : ''}`
+    openFolder(r.rel)
+    models.highlight = r.openRel ?? ''
+    const what = r.models
+      ? `${r.models} model${r.models === 1 ? '' : 's'}${r.files > r.models ? ` and ${r.files - r.models} other file${r.files - r.models === 1 ? '' : 's'}` : ''}`
+      : `${r.files} file${r.files === 1 ? '' : 's'} (no 3D models to open)`
+    models.notice = r.existing ? `Already unpacked: ${r.rel}` : `Unzipped ${what} into ${r.rel}${r.skipped.length ? ` (${r.skipped.length} left out)` : ''}`
     if (r.openRel) void openModel(r.openRel)
     else void openAllFromZip(r)
   } else {

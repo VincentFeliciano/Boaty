@@ -104,14 +104,22 @@
           class="main"
           draggable={e.kind === 'model'}
           ondragstart={(ev) => onDragStart(ev, e.rel)}
-          title={e.kind === 'dir' ? `Open folder ${e.name}` : e.kind === 'archive' ? `Unpack ${e.name} into the Models folder` : `Open ${e.name} in the workspace (or drag it onto the 3D view to add it to the plate)`}
-          onclick={() => (e.kind === 'dir' ? openFolder(e.rel) : e.kind === 'archive' ? openArchive(e.rel) : openModel(e.rel))}>
+          title={e.kind === 'dir'
+            ? `Open folder ${e.name}`
+            : e.kind === 'archive'
+              ? `Unzip ${e.name} into the Models folder and open it here`
+              : e.kind === 'file'
+                ? `Not a 3D model: show ${e.name} in File Explorer`
+                : `Open ${e.name} in the workspace (or drag it onto the 3D view to add it to the plate)`}
+          onclick={() => (e.kind === 'dir' ? openFolder(e.rel) : e.kind === 'archive' ? openArchive(e.rel) : e.kind === 'file' ? api.models.reveal(e.rel) : openModel(e.rel))}>
           <span class="thumb" class:dir={e.kind === 'dir'}>
             {#if e.kind === 'dir'}
               <Icon name="folder" size={34} />
               <span class="count mono">{e.models ?? 0}</span>
             {:else if e.kind === 'archive'}
               <Icon name="import" size={28} />
+            {:else if e.kind === 'file'}
+              <Icon name="file" size={28} />
             {:else if models.thumbs[e.rel]}
               <img src={models.thumbs[e.rel]} alt="" draggable="false" />
             {:else}

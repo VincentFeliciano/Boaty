@@ -89,7 +89,7 @@ try {
     const src = join(work, 'Benchy (2).stl')
     writeFileSync(src, stl('benchy'))
     const r = await importIntoModels(root, src)
-    assert.deepEqual(r, { kind: 'file', rel: 'Benchy.stl', models: 1, openRel: 'Benchy.stl', existing: false, skipped: [] })
+    assert.deepEqual(r, { kind: 'file', rel: 'Benchy.stl', models: 1, files: 1, openRel: 'Benchy.stl', existing: false, skipped: [] })
     assert.ok(existsSync(src), 'the download itself is left alone')
     const again = await importIntoModels(root, src)
     assert.equal(again!.existing, true)
@@ -106,7 +106,7 @@ try {
     assert.equal(r!.rel, 'part (2).stl')
   })
 
-  await test('unpacks only the models, dropping wrapper folders (Thingiverse layout)', async () => {
+  await test('unzips every file, dropping the wrapper folder (Thingiverse layout)', async () => {
     const root = fresh()
     const zip = join(work, 'Planter-123.zip')
     makeZip(zip, [
@@ -117,15 +117,21 @@ try {
       { name: 'Planter-123/images/photo.jpg', data: Buffer.from('jpeg') },
       { name: 'Planter-123/README.txt', data: Buffer.from('hi') },
       { name: '__MACOSX/Planter-123/files/._pot.stl', data: Buffer.from('junk') },
+      { name: 'Planter-123/Thumbs.db', data: Buffer.from('junk') },
     ])
     const r = await importIntoModels(root, zip)
     assert.equal(r!.rel, 'Planter-123')
     assert.equal(r!.models, 3)
+    assert.equal(r!.files, 5)
     assert.equal(r!.openRel, null, 'several models: the panel opens instead of one model')
-    assert.deepEqual([...r!.modelRels!].sort(), ['Planter-123/parts/drip ring.3mf', 'Planter-123/pot.stl', 'Planter-123/saucer.STL'], 'every model is listed so they all open on one plate')
-    assert.deepEqual(files(join(root, 'Planter-123')).sort(), ['parts/drip ring.3mf', 'pot.stl', 'saucer.STL'])
-    assert.deepEqual(readFileSync(join(root, 'Planter-123', 'pot.stl')), stl('pot'))
-    assert.deepEqual(r!.skipped, [])
+    assert.deepEqual(
+      [...r!.modelRels!].sort(),
+      ['Planter-123/files/parts/drip ring.3mf', 'Planter-123/files/pot.stl', 'Planter-123/files/saucer.STL'],
+      'every model is listed so they all open on one plate',
+    )
+    assert.deepEqual(files(join(root, 'Planter-123')).sort(), ['README.txt', 'files/parts/drip ring.3mf', 'files/pot.stl', 'files/saucer.STL', 'images/photo.jpg'])
+    assert.deepEqual(readFileSync(join(root, 'Planter-123', 'files', 'pot.stl')), stl('pot'))
+    assert.deepEqual(r!.skipped, [], 'macOS and Windows junk is dropped without a mention')
 
     const again = await importIntoModels(root, zip)
     assert.equal(again!.existing, true)
@@ -134,7 +140,9 @@ try {
     const list = await listModels(root, '')
     assert.deepEqual(list.map((e) => [e.name, e.kind, e.models]), [['Planter-123', 'dir', 3]])
     const inner = await listModels(root, 'Planter-123')
-    assert.deepEqual(inner.map((e) => e.name), ['parts', 'pot.stl', 'saucer.STL'])
+    assert.deepEqual(inner.map((e) => [e.name, e.kind]), [['files', 'dir'], ['images', 'dir'], ['README.txt', 'file']], 'folders first, other files shown too')
+    const deep = await listModels(root, 'Planter-123/files')
+    assert.deepEqual(deep.map((e) => [e.name, e.kind]), [['parts', 'dir'], ['pot.stl', 'model'], ['saucer.STL', 'model']])
   })
 
   await test('a single-model archive opens that model', async () => {
@@ -181,12 +189,29 @@ try {
     assert.match(r!.skipped.join('\n'), /locked\.stl: password protected/)
   })
 
-  await test('an archive with no models adds nothing', async () => {
+  await test('an archive with no models is still unzipped (design files, instructions)', async () => {
     const root = fresh()
-    const zip = join(work, 'docs.zip')
-    makeZip(zip, [{ name: 'manual.pdf', data: Buffer.from('%PDF') }])
+    const zip = join(work, 'fly-trap_files.zip')
+    makeZip(zip, [
+      { name: 'trap.f3d', data: Buffer.from('fusion') },
+      { name: 'manual.pdf', data: Buffer.from('%PDF') },
+    ])
     const r = await importIntoModels(root, zip)
     assert.equal(r!.models, 0)
+    assert.equal(r!.files, 2)
+    assert.equal(r!.rel, 'fly-trap_files')
+    assert.equal(r!.openRel, null)
+    assert.deepEqual(files(root).sort(), ['fly-trap_files/manual.pdf', 'fly-trap_files/trap.f3d'])
+    const again = await importIntoModels(root, zip)
+    assert.equal(again!.existing, true)
+  })
+
+  await test('an empty archive adds nothing', async () => {
+    const root = fresh()
+    const zip = join(work, 'empty.zip')
+    makeZip(zip, [{ name: 'folder/', data: Buffer.alloc(0), store: true }])
+    const r = await importIntoModels(root, zip)
+    assert.equal(r!.files, 0)
     assert.deepEqual(readdirSync(root), [])
   })
 

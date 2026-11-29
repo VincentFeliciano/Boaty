@@ -103,13 +103,13 @@ export class ModelsManager {
     return p ? p.replace(/\\/g, '/').replace(/\/$/, '') : null
   }
 
-  /** Unpacks a ZIP the user picked in the panel into the Models folder. */
+  /** Unpacks a ZIP the user picked in the panel into the Models folder (then the panel shows it). */
   async importArchive(rel: string): Promise<void> {
     if (!isAbsRel(rel) || !isArchiveName(rel)) throw new Error('That is not a ZIP file.')
     const full = this.resolve(rel)
     if (!(await stat(full)).isFile()) throw new Error('That is not a file.')
     const r = await this.importDownload(full)
-    if (!r || !r.models) throw new Error('No 3D models were found in that ZIP.')
+    if (!r || !r.files) throw new Error('Nothing could be unpacked from that ZIP.')
   }
 
   async read(rel: string): Promise<ModelFile> {
@@ -158,7 +158,7 @@ export class ModelsManager {
 
   async importDownload(path: string): Promise<ImportResult | null> {
     const r = await importIntoModels(this.root, path)
-    if (r && r.models > 0 && !this.win.isDestroyed()) this.win.webContents.send('models:imported', r)
+    if (r && r.files > 0 && !this.win.isDestroyed()) this.win.webContents.send('models:imported', r)
     return r
   }
 
@@ -171,7 +171,7 @@ export class ModelsManager {
       if (!d.isFile() || !(formatFromName(d.name) || isArchiveName(d.name))) continue
       try {
         const r = await importIntoModels(this.root, join(dir, d.name))
-        if (r && r.models > 0 && !r.existing) {
+        if (r && r.files > 0 && !r.existing) {
           added++
           count += r.models
         }

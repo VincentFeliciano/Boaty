@@ -47,7 +47,7 @@
           <div class="status mono">{status(d)}</div>
           {#if d.imported}
             <button class="moved" onclick={() => showImported(d.imported!.rel, d.imported!.kind)}>
-              {d.imported.kind === 'folder' ? `Unpacked ${d.imported.models} model${d.imported.models === 1 ? '' : 's'} → Models/${d.imported.rel}` : `In Models/${d.imported.rel}`}
+              {d.imported.kind === 'folder' ? `Unzipped ${d.imported.models ? `${d.imported.models} model${d.imported.models === 1 ? '' : 's'}` : `${d.imported.files ?? 0} file${d.imported.files === 1 ? '' : 's'}`} → Models/${d.imported.rel}` : `In Models/${d.imported.rel}`}
             </button>
           {/if}
           {#if d.importNote}<div class="note" title={d.importNote}>{d.importNote}</div>{/if}

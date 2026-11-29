@@ -135,8 +135,8 @@ export class DownloadManager {
     try {
       const r = await this.importer(entry.savePath)
       if (!r) return
-      if (r.models > 0) entry.info.imported = { rel: r.rel, models: r.models, kind: r.kind }
-      else if (entry.info.isArchive) entry.info.importNote = 'No 3D models inside this ZIP.'
+      if (r.files > 0) entry.info.imported = { rel: r.rel, models: r.models, files: r.files, kind: r.kind }
+      else if (entry.info.isArchive) entry.info.importNote = 'Nothing could be unpacked from this ZIP.'
       if (r.skipped.length) entry.info.importNote = `${r.skipped.length} left out: ${r.skipped.slice(0, 3).join('; ')}${r.skipped.length > 3 ? '…' : ''}`
     } catch (err) {
       entry.info.importNote = `Couldn't unpack: ${(err as Error).message}`

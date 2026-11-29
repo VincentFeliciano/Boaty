@@ -43,7 +43,7 @@ export interface DownloadInfo {
   /** A ZIP archive; its models are unpacked into the Models folder. */
   isArchive: boolean
   /** Where it went in the Models folder, once copied or unpacked. */
-  imported: { rel: string; models: number; kind: 'file' | 'folder' } | null
+  imported: { rel: string; models: number; files?: number; kind: 'file' | 'folder' } | null
   /** Why the ZIP could not be unpacked, or what was left out. */
   importNote: string | null
   /** Set when identical content was already downloaded; the new copy is discarded. */
@@ -56,8 +56,11 @@ export interface ModelsEntry {
   name: string
   /** Path inside the Models folder, or an absolute path elsewhere on the PC ("C:/…"), forward slashes. */
   rel: string
-  /** 'archive' is a ZIP outside the Models folder: opening it unpacks it into the Models folder. */
-  kind: 'dir' | 'model' | 'archive'
+  /**
+   * 'archive' is a ZIP outside the Models folder: opening it unpacks it into the Models folder.
+   * 'file' is anything else in the Models folder (instructions, pictures, design files): shown, never run.
+   */
+  kind: 'dir' | 'model' | 'archive' | 'file'
   size: number
   mtime: number
   models?: number
@@ -67,6 +70,8 @@ export interface ModelsImport {
   kind: 'file' | 'folder'
   rel: string
   models: number
+  /** Every file unpacked from an archive (models and the rest). */
+  files: number
   openRel: string | null
   /** Every model unpacked from an archive. */
   modelRels?: string[]
