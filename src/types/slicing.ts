@@ -339,6 +339,14 @@ export interface PrinterStatus {
   camera: boolean
 }
 
+/** Objects on the plate of a running print (for skipping one). */
+export interface PrintObjects {
+  supported: boolean
+  objects: { name: string; excluded: boolean }[]
+  current: string | null
+  detail: string
+}
+
 export interface SendResult {
   ok: boolean
   detail: string

@@ -87,6 +87,9 @@ createServer(async (req, res) => {
   json(res, 404, {})
 }).listen(base, '127.0.0.1')
 
+const moon = { state: 'paused', excluded: [] }
+const MOON_OBJECTS = ['GEARBOX_HOUSING_ID_0_COPY_0', 'LID_ID_1_COPY_0']
+
 createServer(async (req, res) => {
   const buf = await body(req)
   const entry = { printer: 'moonraker', method: req.method, url: req.url, key: req.headers['x-api-key'] ?? null }
@@ -98,12 +101,34 @@ createServer(async (req, res) => {
     log({ ...entry, status: 200 })
     return json(res, 200, { result: { klippy_state: 'ready', moonraker_version: 'v0.9.3' } })
   }
+  if (req.method === 'POST' && req.url === '/mock/state') {
+    // Test hook: set the print state (printing, paused, complete, standby…).
+    // "printing:4" prints until the webcam has been asked for 4 pictures, then completes.
+    const [st, after] = buf.toString().trim().split(':')
+    moon.state = st || 'paused'
+    moon.autoAfter = Number(after) || 0
+    moon.shots = 0
+    if (moon.state === 'printing') moon.excluded = []
+    log({ ...entry, status: 200, state: moon.state })
+    return json(res, 200, { result: 'ok' })
+  }
+  if (req.method === 'GET' && req.url.startsWith('/printer/objects/query?exclude_object')) {
+    log({ ...entry, status: 200 })
+    return json(res, 200, { result: { status: { exclude_object: { objects: MOON_OBJECTS.map((name) => ({ name })), excluded_objects: moon.excluded, current_object: MOON_OBJECTS[0] } } } })
+  }
+  if (req.method === 'POST' && req.url.startsWith('/printer/gcode/script')) {
+    const script = new URL(req.url, 'http://x').searchParams.get('script') ?? ''
+    const m = /^EXCLUDE_OBJECT NAME=(\S+)$/.exec(script)
+    if (m && MOON_OBJECTS.includes(m[1])) moon.excluded.push(m[1])
+    log({ ...entry, status: 200, script })
+    return json(res, 200, { result: 'ok' })
+  }
   if (req.method === 'GET' && req.url.startsWith('/printer/objects/query')) {
     log({ ...entry, status: 200 })
     return json(res, 200, {
       result: {
         status: {
-          print_stats: { state: 'paused', filename: 'gearbox-housing.gcode', print_duration: 7200, message: '' },
+          print_stats: { state: moon.state, filename: 'gearbox-housing.gcode', print_duration: 7200, message: '' },
           virtual_sdcard: { progress: 0.63 },
           extruder: { temperature: 180.2, target: 0 },
           heater_bed: { temperature: 70.1, target: 70 },
@@ -117,6 +142,7 @@ createServer(async (req, res) => {
   }
   if (req.method === 'GET' && req.url === '/webcam/?action=snapshot') {
     log({ ...entry, status: 200 })
+    if (moon.autoAfter && ++moon.shots >= moon.autoAfter) moon.state = 'complete'
     res.writeHead(200, { 'Content-Type': 'image/jpeg' })
     return res.end(globalThis.__camImage ?? CAM)
   }

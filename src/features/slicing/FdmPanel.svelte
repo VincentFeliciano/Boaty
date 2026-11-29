@@ -14,7 +14,7 @@
   import { ws } from '../workspace/store.svelte'
   import PricesEditor from '../../components/PricesEditor.svelte'
   import { fmtMoney, prices, printCost } from '../../app/costs.svelte'
-  import { cancelUsb, pauseUsb, usb, usbActive } from './usb.svelte'
+  import { cancelUsb, pauseUsb, skipUsbObject, usb, usbActive } from './usb.svelte'
   import {
     cancelSlice,
     chooseGcodeFolder,
@@ -744,6 +744,17 @@
               </button>
               <button class="ghost danger" disabled={usb.status === 'stopping'} onclick={cancelUsb}><Icon name="stop" size={14} />Stop</button>
             </div>
+            {#if usb.objects.length > 1}
+              <p class="hint small">Something came loose? Stop printing just that object:</p>
+              <ul class="objs">
+                {#each usb.objects as o, i}
+                  <li class:skipped={o.skipped}>
+                    <span>{o.name}</span>
+                    {#if o.skipped}<span class="dim">skipped</span>{:else}<button class="link" disabled={usb.status === 'stopping'} onclick={() => { if (confirm(`Stop printing ${o.name}? The other objects carry on. This can't be undone.`)) skipUsbObject(i) }}>Skip</button>{/if}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
             <p class="hint small">Keep Boaty open until the print finishes.</p>
           {/if}
           {#if usb.message}<p class={usb.status === 'error' ? 'err' : 'hint'}>{usb.message}</p>{/if}
@@ -1234,5 +1245,20 @@
   }
   .warn-text {
     color: var(--accent);
+  }
+  .objs {
+    list-style: none;
+    margin: 4px 0;
+    padding: 0;
+    font-size: 12px;
+  }
+  .objs li {
+    display: flex;
+    justify-content: space-between;
+    padding: 2px 0;
+  }
+  .objs li.skipped span:first-child {
+    text-decoration: line-through;
+    color: var(--faint);
   }
 </style>

@@ -19,6 +19,11 @@
     updateSpool,
     workshop,
   } from './workshop.svelte'
+  import { loadLeftovers, makeVideo, setEvery, setTimelapse, tl } from './timelapse.svelte'
+  import { onMount } from 'svelte'
+
+  onMount(() => void loadLeftovers())
+  const camPrinters = $derived(bar.printers.filter((p) => p.kind === 'octoprint' || p.kind === 'moonraker'))
 
   const fdmPrinters = $derived(bar.printers.filter((p) => p.kind !== 'serial' && p.kind !== 'elegoo'))
   let sendTo = $state<Record<string, string>>({})
@@ -166,6 +171,36 @@
       </select>
       <button class="ghost" type="submit" disabled={!mt.task.trim()}><Icon name="plus" size={13} />Add</button>
     </form>
+  </section>
+
+  <section>
+    <h3>Timelapse</h3>
+    {#if camPrinters.length}
+      {#each camPrinters as p}
+        <label class="check">
+          <input type="checkbox" checked={tl.printers.includes(p.id)} onchange={(e) => setTimelapse(p.id, e.currentTarget.checked)} />
+          Record {p.name}'s webcam during each print{tl.active[p.id] ? ` · recording now, ${tl.active[p.id]!.frames} frames` : ''}
+        </label>
+      {/each}
+      <label class="check">A picture every <input type="number" min="5" max="600" step="5" value={tl.every} onchange={(e) => setEvery(Number(e.currentTarget.value))} style="width: 64px" /> seconds; the video plays them at 30 per second.</label>
+    {:else}
+      <p class="hint">Add an OctoPrint or Klipper (Moonraker) printer with a webcam to record timelapses.</p>
+    {/if}
+    {#if tl.making}<p class="hint"><span class="spinner"></span> Making {tl.making.name}: {tl.making.done} / {tl.making.total} frames…</p>{/if}
+    {#if tl.error}<p class="err">{tl.error}</p>{/if}
+    {#each tl.leftovers as l}
+      <div class="row">
+        <span class="small">Unfinished recording from {new Date(l.at).toLocaleString()} · {l.frames} frames</span>
+        <button class="ghost" disabled={!!tl.making} onclick={() => makeVideo(l.id, `timelapse ${new Date(l.at).toISOString().slice(0, 10)}`)}>Make the video</button>
+        <button class="icon-btn" title="Delete the stills" aria-label="Delete the stills" onclick={async () => { await window.api.timelapse.discard(l.id); void loadLeftovers() }}><Icon name="trash" size={14} /></button>
+      </div>
+    {/each}
+    {#if tl.videos.length}
+      <ul class="events">
+        {#each tl.videos as v}<li><button class="link" onclick={() => window.api.timelapse.reveal(v.path)}>{v.name}</button> <span class="dim mono">{(v.frames / 30).toFixed(1)} s · {new Date(v.at).toLocaleDateString()}</span></li>{/each}
+      </ul>
+      <p class="hint">Videos are saved in Documents/Boaty/Timelapses.</p>
+    {/if}
   </section>
 
   <section>

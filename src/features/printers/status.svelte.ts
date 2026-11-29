@@ -1,6 +1,9 @@
 // Live status of the user's network printers, polled while the bar is showing.
 import type { PrinterInfo, PrinterStatus } from '../../types/slicing'
-import { wantsWatching, watchStatus } from '../workshop/workshop.svelte'
+import { wantsWatching as wantsNotify, watchStatus } from '../workshop/workshop.svelte'
+import { timelapseOn, timelapseTick } from '../workshop/timelapse.svelte'
+
+const wantsWatching = () => wantsNotify() || timelapseOn()
 
 const POLL_MS = 5000
 const HIDE_KEY = 'birdy.printerBar.hidden'
@@ -35,7 +38,10 @@ async function tick() {
       for (const [id, s] of results) {
         next[id] = s
         const p = bar.printers.find((x) => x.id === id)
-        if (p) watchStatus(p, s)
+        if (p) {
+          watchStatus(p, s)
+          void timelapseTick(p, s)
+        }
       }
       bar.status = next
       if (bar.open && ids.has(bar.open) && next[bar.open]?.camera) {

@@ -213,6 +213,7 @@ import type {
   SliceResult,
   SliceSaveResult,
   PrinterStatus,
+  PrintObjects,
 } from './slicing'
 
 export type AppShortcut = 'focus-address' | 'toggle-workspace' | 'open-model' | 'palette' | 'shortcuts' | 'settings'
@@ -383,6 +384,18 @@ export interface Api {
     /** A phone notification through ntfy (server '' = ntfy.sh). */
     phone(server: string, topic: string, title: string, body: string): Promise<{ ok: boolean; detail: string }>
   }
+  timelapse: {
+    /** A new set of webcam stills; returns its id. */
+    start(): Promise<string>
+    /** Saves a still from the printer's webcam; the frame count, or null without a picture. */
+    frame(id: string, printerId: string): Promise<number | null>
+    count(id: string): Promise<number>
+    /** Makes the video (Motion-JPEG AVI) in Documents/Boaty/Timelapses and deletes the stills. */
+    make(id: string, name: string, fps: number): Promise<{ ok: boolean; path?: string; frames?: number; error?: string }>
+    discard(id: string): Promise<void>
+    leftovers(): Promise<{ id: string; frames: number; at: number }[]>
+    reveal(path: string): void
+  }
   queue: {
     list(): Promise<QueueEntry[]>
     add(jobId: string, meta: { name: string; fileName: string; printer?: string; seconds: number | null; grams: number | null }): Promise<QueueEntry>
@@ -446,6 +459,10 @@ export interface Api {
     status(id: string): Promise<PrinterStatus>
     /** A webcam still as a data URL, or null when there is none. */
     snapshot(id: string): Promise<string | null>
+    /** Objects on the plate of the running print (Klipper exclude_object). */
+    objects(id: string): Promise<PrintObjects>
+    /** Stops printing one object, by the name `objects` reported. */
+    exclude(id: string, name: string): Promise<SendResult>
     /** Main asks the UI which serial port to use when the page calls navigator.serial.requestPort(). */
     onChoosePort(cb: (ports: SerialPortChoice[]) => void): Unsubscribe
     choosePort(portId: string | null): void

@@ -3,6 +3,8 @@
   import { ws } from '../workspace/store.svelte'
   import type { PrinterState } from '../../types/slicing'
   import { bar, fmtTemp, fmtTime, networkPrinters, setBarHidden, togglePrinter } from './status.svelte'
+  import { setTimelapse, tl } from '../workshop/timelapse.svelte'
+  import type { PrintObjects } from '../../types/slicing'
 
   const list = $derived(networkPrinters())
   const open = $derived(list.find((p) => p.id === bar.open) ?? null)
@@ -15,6 +17,21 @@
     done: 'Finished',
     error: 'Error',
     offline: 'Offline',
+  }
+
+  let objects = $state<PrintObjects | null>(null)
+  let objFor = $state<string | null>(null)
+  let skipMsg = $state('')
+  async function loadObjects(id: string) {
+    objFor = id
+    skipMsg = ''
+    objects = await window.api.printers.objects(id)
+  }
+  async function skip(id: string, name: string) {
+    if (!confirm(`Stop printing ${name}? The other objects carry on. This can't be undone.`)) return
+    const r = await window.api.printers.exclude(id, name)
+    skipMsg = r.detail
+    await loadObjects(id)
   }
 
   function openWebPage(url: string | undefined) {
@@ -71,6 +88,29 @@
         {/if}
         {#if s && s.state !== 'offline' && (s.hotend !== null || s.bed !== null)}
           <div class="d mono">Nozzle {fmtTemp(s.hotend, s.hotendTarget)} · Bed {fmtTemp(s.bed, s.bedTarget)}</div>
+        {/if}
+        {#if open.kind === 'moonraker' && s && (s.state === 'printing' || s.state === 'paused')}
+          {#if objFor === open.id && objects}
+            {#if objects.supported && objects.objects.length}
+              <div class="objs">
+                {#each objects.objects as o}
+                  <span class="obj" class:gone={o.excluded} class:cur={objects.current === o.name}>
+                    {o.name}
+                    {#if !o.excluded}<button class="link" onclick={() => skip(open.id, o.name)}>Skip</button>{/if}
+                  </span>
+                {/each}
+              </div>
+            {:else}<div class="d muted">{objects.detail}</div>{/if}
+            {#if skipMsg}<div class="d">{skipMsg}</div>{/if}
+          {:else}
+            <button class="link" onclick={() => loadObjects(open.id)}>Skip an object…</button>
+          {/if}
+        {/if}
+        {#if s?.camera}
+          <label class="d tl">
+            <input type="checkbox" checked={tl.printers.includes(open.id)} onchange={(e) => setTimelapse(open.id, e.currentTarget.checked)} />
+            Record a timelapse of each print{tl.active[open.id] ? ` · recording, ${tl.active[open.id]!.frames} frames` : ''}
+          </label>
         {/if}
         {#if open.kind !== 'elegoo'}
           <button class="link" onclick={() => openWebPage(open.url)}><Icon name="external" size={12} />Open the printer's web page</button>
@@ -244,5 +284,27 @@
   }
   .link:hover {
     text-decoration: underline;
+  }
+  .objs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    font-size: 11px;
+    margin: 4px 0;
+  }
+  .obj.gone {
+    text-decoration: line-through;
+    color: var(--faint);
+  }
+  .obj.cur {
+    color: var(--accent);
+  }
+  .tl {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .tl input {
+    accent-color: var(--accent);
   }
 </style>

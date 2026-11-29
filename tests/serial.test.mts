@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { classify, numbered, parseTemps, sendableLines } from '../src/engine/serial/marlin.ts'
 import { streamGcode, type SerialLike, type StreamControl } from '../src/engine/serial/stream.ts'
+import { freshState, labelObjects, withoutObject } from '../src/engine/serial/objects.ts'
 
 let passed = 0
 async function test(name: string, fn: () => Promise<void> | void) {
@@ -201,6 +202,68 @@ await test('stream: a printer that restarts mid-print stops the stream', async (
   const r = await streamGcode(sim.port, GCODE, fast, { paused: false, cancelled: false })
   assert.equal(r.kind, 'error')
   assert.match((r as { message: string }).message, /restarted/)
+})
+
+const PLATE = [
+  'M82',
+  'G1 Z0.2 F600',
+  '; printing object cube id:0 copy 0',
+  'G1 X1 Y1 E1',
+  'G1 Z0.6',
+  'G1 X2 Y1 E2',
+  'G1 Z0.2',
+  '; stop printing object cube id:0 copy 0',
+  '; printing object cone id:1 copy 0',
+  'M106 S255',
+  'G1 X5 Y5 E3',
+  '; stop printing object cone id:1 copy 0',
+  ';LAYER_CHANGE',
+  'G1 Z0.4',
+  '; printing object cube id:0 copy 0',
+  'G1 X1 Y2 E4',
+  '; stop printing object cube id:0 copy 0',
+  '; printing object cone id:1 copy 0',
+  'G1 X6 Y5 E5',
+  '; stop printing object cone id:1 copy 0',
+].join('\n')
+
+await test('objects: labels, and skipping one keeps E and Z right for the rest', () => {
+  const g = labelObjects(PLATE)
+  assert.deepEqual(g.objects.map((o) => o.name), ['cube', 'cone'])
+  // Skip the cone from the start: its moves go, its fan command stays, E is reset after each block.
+  const st = freshState()
+  const out = withoutObject(g, 0, 1, st)
+  assert.deepEqual(out.lines, ['M82', 'G1 Z0.2 F600', 'G1 X1 Y1 E1', 'G1 Z0.6', 'G1 X2 Y1 E2', 'G1 Z0.2', 'M106 S255', 'G92 E3', 'G1 Z0.4', 'G1 X1 Y2 E4'], 'nothing follows the last block, so no reset is needed')
+  // Skip the cube part-way through its first block (after its Z hop up): Z must come back down.
+  const st2 = freshState()
+  for (const l of g.lines.slice(0, 4)) {
+    // M82, G1 Z0.2, X1 E1, Z0.6
+    const u = l
+    if (u.startsWith('G1 Z')) st2.z = parseFloat(u.slice(4))
+    if (u.includes(' E')) st2.e = parseFloat(u.slice(u.indexOf(' E') + 2))
+  }
+  const out2 = withoutObject(g, 4, 0, st2)
+  assert.equal(out2.lines[4], 'G92 E2', 'E reset to where the skipped block ended')
+  assert.equal(out2.lines[5], 'G0 Z0.2', 'back to the layer height after the skipped hop')
+  assert.ok(!out2.lines.includes('G1 X1 Y2 E4'), 'later blocks of the cube are gone too')
+})
+
+await test('stream: skipping an object mid-print leaves its moves out', async () => {
+  const sim = simulatedPrinter()
+  const ctl: StreamControl = { paused: false, cancelled: false, skip: [] }
+  let objs: string[] = []
+  const skipped: number[] = []
+  const r = await streamGcode(sim.port, PLATE, fast, ctl, {
+    onObjects: (o) => (objs = o.map((x) => x.name)),
+    onSkipped: (k) => skipped.push(k),
+    onProgress: (s) => s === 2 && ctl.skip!.push(0),
+  })
+  assert.deepEqual(r, { kind: 'done' })
+  assert.deepEqual(objs, ['cube', 'cone'])
+  assert.deepEqual(skipped, [0])
+  assert.ok(!sim.accepted.includes('G1 X1 Y1 E1') && !sim.accepted.includes('G1 X1 Y2 E4'), 'cube moves not sent')
+  assert.ok(sim.accepted.includes('G1 X5 Y5 E3') && sim.accepted.includes('G1 X6 Y5 E5'), 'cone printed')
+  assert.ok(sim.accepted.includes('G92 E2'))
 })
 
 console.log(`\n${passed} serial tests passed`)

@@ -7,7 +7,7 @@ import { basename, join } from 'node:path'
 import { ffSend, ffStatus, ffTest, type FlashforgeTarget } from './flashforge'
 import { printFileFor } from './slicing/engine'
 import { sdcpStart, sdcpStatus, sdcpTest, sdcpUpload } from './sdcp'
-import type { PrinterInfo, PrinterInput, PrinterKind, PrinterState, PrinterStatus, PrinterTestResult, SendResult } from '../src/types/slicing'
+import type { PrinterInfo, PrinterInput, PrinterKind, PrinterState, PrinterStatus, PrinterTestResult, PrintObjects, SendResult } from '../src/types/slicing'
 
 /**
  * Printers on the local network. Boaty talks to them only at the address the user typed.
@@ -301,6 +301,41 @@ export async function sendResinToPrinter(id: string, name: string, data: Buffer,
     await sdcpUpload(p.url!, data, file, UPLOAD_TIMEOUT_MS)
     if (start) await sdcpStart(p.url!, file)
     return { ok: true, detail: start ? `Sent ${file} to ${p.name} and started the print.` : `Uploaded ${file} to ${p.name}. Start it from the printer’s screen.` }
+  } catch (err) {
+    return { ok: false, detail: (err as Error).message }
+  }
+}
+
+/**
+ * The objects on the plate of a running print, for skipping one (Klipper's exclude_object, via
+ * Moonraker). Other printers report `supported: false`.
+ */
+export async function printerObjects(id: string): Promise<PrintObjects> {
+  try {
+    const p = find(id)
+    if (p.kind !== 'moonraker') return { supported: false, objects: [], current: null, detail: 'Skipping objects works with Klipper (Moonraker) printers, and with USB prints from Boaty.' }
+    const j = (await call(p, 'GET', '/printer/objects/query?exclude_object', undefined, STATUS_TIMEOUT_MS)) as {
+      result?: { status?: { exclude_object?: { objects?: { name?: string }[]; excluded_objects?: string[]; current_object?: string | null } } }
+    }
+    const eo = j.result?.status?.exclude_object
+    if (!eo) return { supported: false, objects: [], current: null, detail: 'Add [exclude_object] to printer.cfg to skip objects.' }
+    const excluded = new Set(eo.excluded_objects ?? [])
+    const objects = (eo.objects ?? []).filter((o) => typeof o.name === 'string').map((o) => ({ name: o.name!, excluded: excluded.has(o.name!) }))
+    return { supported: true, objects, current: eo.current_object ?? null, detail: objects.length ? '' : 'This print has no labelled objects (slice it in Boaty with a Klipper printer chosen).' }
+  } catch (err) {
+    return { supported: false, objects: [], current: null, detail: (err as Error).message }
+  }
+}
+
+/** Stops printing one object (by the name the printer reported). */
+export async function excludeObject(id: string, name: string): Promise<SendResult> {
+  try {
+    const p = find(id)
+    if (p.kind !== 'moonraker') throw new Error('This printer can’t skip objects.')
+    const list = await printerObjects(id)
+    if (!list.objects.some((o) => o.name === name)) throw new Error('That object isn’t on the printer’s list.')
+    await call(p, 'POST', `/printer/gcode/script?script=${encodeURIComponent(`EXCLUDE_OBJECT NAME=${name}`)}`)
+    return { ok: true, detail: `Stopped printing ${name}. The others carry on.` }
   } catch (err) {
     return { ok: false, detail: (err as Error).message }
   }

@@ -396,6 +396,7 @@ export class SlicingEngine {
     const stem = sanitizeFileName(req.name).replace(/\.[^.]+$/, '') || 'model'
     const objects = req.objects?.length ? validObjects(req.objects) : null
     let presetSupports = false
+    let klipper = false
     if (req.objects?.length && !objects) return { ok: false, error: 'The plate couldn’t be prepared for slicing.' }
     let modelFile: string
     if (objects) {
@@ -405,6 +406,7 @@ export class SlicingEngine {
       try {
         const resolved = await this.resolve({ machine: s.machine, process: s.process, filament: s.filament })
         presetSupports = resolved.enable_support === '1'
+        klipper = resolved.gcode_flavor === 'klipper'
         const bed = bedPolygon(resolved)
         if (bed) center = bed
       } catch {
@@ -424,6 +426,8 @@ export class SlicingEngine {
     let overrides = machineJson?.birdy_heated_bed === false ? { ...s.overrides, bedTemp: 0 } : (s.overrides ?? {})
     // Painted "support here" (or an enforcer part) with supports off: support only where painted.
     if (objects && wantsPaintedSupportOnly(objects, overrides, presetSupports)) overrides = { ...overrides, extra: { ...overrides.extra, enable_support: '1', support_type: 'tree(manual)' } }
+    // Klipper printers get object labels it understands, so one object can be skipped mid-print.
+    if (klipper && overrides.extra?.exclude_object === undefined) overrides = { ...overrides, extra: { ...overrides.extra, exclude_object: '1' } }
     for (const kind of KINDS) {
       const userJson = await readImported(kind, chosen[kind])
       const preset = buildJobPreset(kind, { name: chosen[kind], userJson: userJson ?? undefined }, overrides, ENGINE.presetVersion)

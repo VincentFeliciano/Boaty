@@ -20,6 +20,8 @@ import { COLOR_MODES, openGcodeFile, setColorMode, setOverride } from '../featur
 import { addToQueue, choosePrinter, sendToPrinter } from '../features/slicing/store.svelte'
 import { activeSpool, addSpool, dueMaintenance, watchStatus, workshop } from '../features/workshop/workshop.svelte'
 import { history as historyState } from '../features/history/history.svelte'
+import { setEvery, setTimelapse, tl } from '../features/workshop/timelapse.svelte'
+import { setNotify } from '../features/workshop/workshop.svelte'
 
 /** Builds a small printable sample (a torus knot, ~70 mm) as a real binary STL and opens it. */
 export async function openSample() {
@@ -904,6 +906,28 @@ Shape {
       ui.libraryTab = 'workshop'
       ws.layout = 'library'
       await new Promise((r2) => setTimeout(r2, 600))
+    }
+    if (demoTool === 'timelapse') {
+      setNotify({ desktop: false })
+      const mport = Number((window as unknown as { __demoPrinters?: string }).__demoPrinters) + 1
+      const list = await window.api.printers.save({ name: 'Mock Klipper', kind: 'moonraker', url: `http://127.0.0.1:${mport}`, secret: 'moon-test-key' })
+      const kl = list.find((x) => x.name === 'Mock Klipper')!
+      setBarHidden(false)
+      setTimelapse(kl.id, true)
+      setEvery(5)
+      refreshPrinters()
+      const t0 = performance.now()
+      await until(() => (tl.active[kl.id]?.frames ?? 0) >= 3 || tl.videos.length > 0, 120_000)
+      console.log(`timelapse recording: frames=${tl.active[kl.id]?.frames ?? tl.videos[0]?.frames} after ${Math.round(performance.now() - t0)} ms`)
+      const objs = await window.api.printers.objects(kl.id)
+      const ex = await window.api.printers.exclude(kl.id, objs.objects[1]!.name)
+      const bad = await window.api.printers.exclude(kl.id, 'NOT_THERE')
+      const after = await window.api.printers.objects(kl.id)
+      console.log(`objects: supported=${objs.supported} ${objs.objects.map((o) => o.name).join(',')} exclude=${ex.ok}:${ex.detail} bad=${bad.ok}:${bad.detail} excluded=${after.objects.filter((o) => o.excluded).map((o) => o.name).join(',')}`)
+      refreshPrinters()
+      await until(() => tl.videos.length > 0 || !!tl.error, 90_000)
+      console.log(`timelapse video: ${tl.videos[0]?.path} frames=${tl.videos[0]?.frames} error=${tl.error} event=${workshop.events[0]?.text}`)
+      await window.api.printers.remove(kl.id)
     }
     if (demoTool === 'move' || demoTool === 'scale' || demoTool === 'rotate') {
       ws.layout = 'workspace'

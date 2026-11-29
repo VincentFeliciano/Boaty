@@ -16,10 +16,11 @@ import { revealResinFile, saveResinFile } from './resin-save'
 import { openProject, saveProject } from './project-files'
 import { PrintHistory } from './history'
 import { notifyDesktop, notifyPhone, PrintQueue } from './workshop'
+import { revealTimelapse, startTimelapse, timelapseCount, timelapseDiscard, timelapseFrame, timelapseLeftovers, timelapseMake } from './timelapse'
 import { assertTrusted, isId, isRect, isShortString, setTrustedUi } from './security'
 import { SlicingEngine } from './slicing/engine'
 import { importCandidates, importSettings } from './slicing/import'
-import { listPrinters, removePrinter, savePrinter, sendToPrinter, testPrinter, printerStatus, printerSnapshot, sendResinToPrinter } from './printers'
+import { listPrinters, removePrinter, savePrinter, sendToPrinter, testPrinter, printerStatus, printerSnapshot, sendResinToPrinter, printerObjects, excludeObject } from './printers'
 import type { CustomPresetInput, ImportSource, PresetKind, PrinterInput, ResolveRequest, SendRequest, SerialPortChoice, SliceRequest } from '../src/types/slicing'
 
 app.setName(NEW_NAME)
@@ -234,6 +235,13 @@ function registerIpc(exportsDir: string) {
   handle('history:reveal', async (id) => history?.reveal(id) ?? false)
   handle('notify:desktop', async (title, body) => notifyDesktop(win, title, body))
   handle('notify:phone', async (server, topic, title, body) => notifyPhone(server, topic, title, body))
+  handle('timelapse:start', async () => startTimelapse())
+  handle('timelapse:frame', async (id, printerId) => timelapseFrame(id, printerId))
+  handle('timelapse:count', async (id) => timelapseCount(id))
+  handle('timelapse:make', async (id, name, fps) => timelapseMake(id, name, fps))
+  handle('timelapse:discard', async (id) => timelapseDiscard(id))
+  handle('timelapse:leftovers', async () => timelapseLeftovers())
+  on('timelapse:reveal', (path) => revealTimelapse(path))
   handle('queue:list', async () => queue?.list() ?? [])
   handle('queue:add', async (jobId, meta) => queue?.add(eng().jobGcode(String(jobId)), meta))
   handle('queue:remove', async (id) => queue?.remove(id))
@@ -356,6 +364,8 @@ function registerIpc(exportsDir: string) {
   })
   handle('printers:status', async (id) => printerStatus(String(id)))
   handle('printers:snapshot', async (id) => printerSnapshot(String(id)))
+  handle('printers:objects', async (id) => printerObjects(String(id)))
+  handle('printers:exclude', async (id, name) => excludeObject(String(id), String(name).slice(0, 200)))
   handle('printers:send', async (req) => {
     const r = req as SendRequest
     if (!r || typeof r.printerId !== 'string' || typeof r.jobId !== 'string') throw new Error('Incomplete request.')

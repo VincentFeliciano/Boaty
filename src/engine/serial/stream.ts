@@ -1,7 +1,8 @@
 // Streams G-code to a Marlin-compatible printer over a serial port, one acknowledged line at a
 // time with line numbers and checksums. Pure (Web Streams only), so tests can drive it with a
 // simulated printer.
-import { classify, isRecoverableError, numbered, SAFE_STOP, sendableLines, type Reply, type Temps } from './marlin.ts'
+import { classify, isRecoverableError, numbered, SAFE_STOP, type Reply, type Temps } from './marlin.ts'
+import { freshState, labelObjects, track, withoutObject, type PrintObject } from './objects.ts'
 
 export interface SerialLike {
   open(options: { baudRate: number; bufferSize?: number }): Promise<void>
@@ -13,6 +14,8 @@ export interface SerialLike {
 export interface StreamControl {
   paused: boolean
   cancelled: boolean
+  /** Objects to stop printing (indexes from onObjects); the stream takes them from here. */
+  skip?: number[]
 }
 
 export interface StreamEvents {
@@ -20,6 +23,10 @@ export interface StreamEvents {
   onProgress?(sent: number, total: number): void
   onTemps?(t: Temps): void
   onMessage?(text: string): void
+  /** The labelled objects in the file, for skipping one mid-print. */
+  onObjects?(objects: PrintObject[]): void
+  /** An object is no longer being printed. */
+  onSkipped?(index: number): void
 }
 
 export interface StreamOptions {
@@ -93,8 +100,11 @@ export async function streamGcode(port: SerialLike, gcode: string, opts: StreamO
 
     await sleep(opts.bootDelayMs ?? 2500)
     replies.length = 0
-    const lines = sendableLines(gcode)
+    let g = labelObjects(gcode)
+    let lines = g.lines
+    const state = freshState()
     ev.onStart?.(lines.length)
+    if (g.objects.length > 1) ev.onObjects?.(g.objects)
     const silence = opts.silenceTimeoutMs ?? 120_000
 
     // history: line number -> index into `lines` (-1 is the M110 that starts numbering).
@@ -103,6 +113,13 @@ export async function streamGcode(port: SerialLike, gcode: string, opts: StreamO
     while (i < lines.length && !ctl.cancelled) {
       while (ctl.paused && !ctl.cancelled) await sleep(100)
       if (ctl.cancelled) break
+      while (ctl.skip?.length) {
+        const obj = ctl.skip.shift()!
+        if (i < 0 || obj < 0 || obj >= g.objects.length) continue
+        g = withoutObject(g, i, obj, state)
+        lines = g.lines
+        ev.onSkipped?.(obj)
+      }
       history.set(n, i)
       if (history.size > 400) history.delete(n - 400)
       await send(i < 0 ? 'M110 N0' : lines[i]!)
@@ -125,6 +142,7 @@ export async function streamGcode(port: SerialLike, gcode: string, opts: StreamO
         if (r.kind === 'start') throw new Error('The printer restarted during the print.')
         if (r.kind === 'ok') {
           if (resendFrom === null) {
+            if (i >= 0) track(state, lines[i]!)
             n++
             i++
             ev.onProgress?.(Math.max(0, i), lines.length)
