@@ -61,8 +61,12 @@ export interface ResinIsland {
   radiusPx: number
 }
 
-/** Islands smaller than this (mm², and never under 3 pixels) are sampling specks, far below what cures on its own. */
-const MIN_ISLAND_MM2 = 0.005
+/**
+ * Islands smaller than this (mm², and never under 3 pixels) are left out: under about 0.17 mm across,
+ * a speck can't pull the print off the film, and if it doesn't cure nothing visible is lost.
+ * Support tips (0.3 mm and up) are well above it.
+ */
+const MIN_ISLAND_MM2 = 0.03
 const MAX_ISLANDS = 1000
 
 export interface ResinOutput {
