@@ -316,9 +316,9 @@
           <ul>
             {#each r.islands.slice(0, 60) as isl, i}
               <li>
-                <button class:on={resin.island === i} onclick={() => pickIsland(i)} title="Show this island">
+                <button class:on={resin.island === i} onclick={() => pickIsland(i)} title="Show this island ({isl.z.toFixed(2)} mm above the plate)">
                   <span class="mono">Layer {isl.layer + 1}</span>
-                  <span class="mono dim2">{isl.z.toFixed(2)} mm up · {isl.areaMm2 < 0.1 ? isl.areaMm2.toFixed(3) : isl.areaMm2.toFixed(1)} mm²</span>
+                  <span class="mono dim2">{isl.z.toFixed(2)} mm · {isl.areaMm2 < 0.1 ? isl.areaMm2.toFixed(3) : isl.areaMm2.toFixed(1)} mm²</span>
                   <Icon name="target" size={12} />
                 </button>
               </li>
@@ -757,6 +757,16 @@
   .islands li button.on {
     box-shadow: inset 0 0 0 1px rgba(255, 61, 242, 0.6);
   }
+  /* One line per island: the height and area shrink with an ellipsis instead of wrapping "mm²". */
+  .islands li button span {
+    white-space: nowrap;
+  }
+  .islands li button span.dim2 {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .dim2 {
     flex: 1;
     color: var(--faint);
@@ -784,7 +794,8 @@
     flex-direction: column;
     gap: 8px;
   }
-  .note {
+  /* The engine line in the footer, not the support and hollowing notes above. */
+  .foot .note {
     margin: 0;
     font-size: 10px;
     color: var(--faint);
