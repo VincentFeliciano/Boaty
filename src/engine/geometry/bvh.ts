@@ -177,9 +177,36 @@ function segTri(ax: number, ay: number, az: number, bx: number, by: number, bz: 
   return t > 1e-6 && t < 1 - 1e-6
 }
 
+/** How far triangle i's corners reach to each side of triangle j's plane (mm): [most below, most above]. */
+function planeReach(p: ArrayLike<number>, i: number, j: number): [number, number] {
+  const a = i * 9, b = j * 9
+  const ux = p[b + 3]! - p[b]!, uy = p[b + 4]! - p[b + 1]!, uz = p[b + 5]! - p[b + 2]!
+  const vx = p[b + 6]! - p[b]!, vy = p[b + 7]! - p[b + 1]!, vz = p[b + 8]! - p[b + 2]!
+  let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+  const len = Math.hypot(nx, ny, nz)
+  if (len < 1e-18) return [0, 0]
+  nx /= len
+  ny /= len
+  nz /= len
+  let lo = 0, hi = 0
+  for (let k = 0; k < 3; k++) {
+    const d = (p[a + k * 3]! - p[b]!) * nx + (p[a + k * 3 + 1]! - p[b + 1]!) * ny + (p[a + k * 3 + 2]! - p[b + 2]!) * nz
+    lo = Math.min(lo, d)
+    hi = Math.max(hi, d)
+  }
+  return [lo, hi]
+}
+
+/** Crossings shallower than this (mm) are surfaces touching, as at T-junctions and slivers, not passing through. */
+export const CROSS_TOLERANCE = 0.01
+
 /** Whether triangles i and j (in p) cross each other. Touching along shared corners does not count. */
 export function trisCross(p: ArrayLike<number>, i: number, j: number) {
   const a = i * 9, b = j * 9
+  // Each must reach clearly through the other's plane: both sides by more than the tolerance.
+  const [lo1, hi1] = planeReach(p, i, j)
+  const [lo2, hi2] = planeReach(p, j, i)
+  if (Math.min(-lo1, hi1) <= CROSS_TOLERANCE && Math.min(-lo2, hi2) <= CROSS_TOLERANCE) return false
   for (let k = 0; k < 3; k++) {
     const s = a + k * 3, e = a + ((k + 1) % 3) * 3
     if (segTri(p[s]!, p[s + 1]!, p[s + 2]!, p[e]!, p[e + 1]!, p[e + 2]!, p, b)) return true

@@ -7,6 +7,8 @@ import { TriBVH, trisCross } from './bvh.ts'
 export const MAX_INTERSECT_TRIS = 1_500_000
 /** Thin walls are sampled on at most this many triangles. */
 const MAX_THIN_SAMPLES = 200_000
+/** Gaps narrower than this (mm) are surfaces lying on each other, not a wall. */
+const MIN_WALL_SEEN = 0.01
 
 export interface IntersectionResult {
   /** Triangles that cross another triangle of the same part. */
@@ -89,8 +91,9 @@ export function findThinWalls(p: Float32Array, good: Uint8Array, comp: Int32Arra
     const cy = (p[o + 1]! + p[o + 4]! + p[o + 7]!) / 3
     const cz = (p[o + 2]! + p[o + 5]! + p[o + 8]!) / 3
     const hit = bvh.raycast(cx - nx * 1e-4, cy - ny * 1e-4, cz - nz * 1e-4, -nx, -ny, -nz, minWall, t)
-    // Another body passing through this one is not a wall of it.
-    if (!hit || comp[hit.tri] !== comp[t]) continue
+    // Another body passing through this one is not a wall of it; and surfaces touching (slivers,
+    // T-junctions) are not a wall at all.
+    if (!hit || comp[hit.tri] !== comp[t] || hit.t < MIN_WALL_SEEN) continue
     // Only an opposite wall counts (its outside faces back towards us), not a neighbour at an angle.
     const q = hit.tri * 9
     const ax = p[q + 3]! - p[q]!, ay = p[q + 4]! - p[q + 1]!, az = p[q + 5]! - p[q + 2]!
