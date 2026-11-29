@@ -692,6 +692,8 @@ Shape {
     }
     const sliceDemo = new URLSearchParams(location.search).get('demo') ?? (window as unknown as { __demoSlice?: string }).__demoSlice
     if (!sliceDemo) return
+    // A resin run before this one leaves the panel in resin mode (it is remembered).
+    setSliceMode('fdm')
     ws.layout = 'workspace'
     ws.sidebarTab = 'slice'
     if (!(await until(() => !!sl.engine, 10_000))) throw new Error('no engine state')
