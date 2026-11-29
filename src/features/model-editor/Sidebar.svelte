@@ -7,6 +7,7 @@
   import SlicePanel from '../slicing/SlicePanel.svelte'
   import PlatePanel from './PlatePanel.svelte'
   import ModifyPanel from './ModifyPanel.svelte'
+  import HeatmapControl from './HeatmapControl.svelte'
   import { setOverride, sl } from '../slicing/store.svelte'
   import type { Issue } from '../../engine/geometry/printCheck'
   import { MARK_STYLE } from '../../engine/three/viewer'
@@ -214,6 +215,7 @@
             </dl>
           {/if}
         </section>
+        <HeatmapControl />
 
         <section>
           <h3 class="hud-label">File</h3>

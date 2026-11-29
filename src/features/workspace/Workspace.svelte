@@ -6,6 +6,7 @@
   import ToolOptions from './ToolOptions.svelte'
   import { initSlicing, openGcodeFile, sl } from '../slicing/store.svelte'
   import { onResinPick } from '../slicing/resinPick.svelte'
+  import { pictureToModel } from '../model-editor/picture.svelte'
   import { Viewer, type Tool, type ViewPreset } from '../../engine/three/viewer'
   import { fmtInt, fmtNum } from '../../app/format'
   import { openSample } from '../../app/demo.svelte'
@@ -285,6 +286,7 @@
             <button class="primary" onclick={openFromDialog}><Icon name="open" size={15} />Open model</button>
             <button class="ghost" onclick={openSample}>Load sample</button>
             <button class="ghost" title="Preview a G-code file from any slicer" onclick={openGcodeFile}>Open G-code</button>
+            <button class="ghost" title="Make a lithophane, relief or logo from a picture or SVG" onclick={pictureToModel}>Picture to model</button>
           </div>
         </div>
       {/if}

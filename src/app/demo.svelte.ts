@@ -773,6 +773,62 @@ Shape {
       await until(() => BED.x !== 0, 60_000)
       console.log(`fil: ${sl.settings.machine} / ${sl.settings.process} / ${sl.settings.filament} bed=${BED.x}x${BED.y}x${BED.z}`)
     } else chooseMachine(sliceDemo)
+    const heatTool = (window as unknown as { __demoTool?: string }).__demoTool
+    if (heatTool === 'heat-overhang' || heatTool === 'heat-thickness') {
+      ws.layout = 'workspace'
+      ws.sidebarTab = 'model'
+      const { heat, setHeat } = await import('../features/workspace/heatmap.svelte')
+      setHeat(heatTool === 'heat-overhang' ? 'overhang' : 'thickness')
+      await until(() => !heat.busy, 60_000)
+      await new Promise((r) => setTimeout(r, 300))
+      document.querySelector('.sidebar .scroll .legend')?.scrollIntoView({ block: 'center' })
+      console.log(`heat ${heat.mode}: problem=${heat.problemPct.toFixed(2)}% worst=${heat.worst.toFixed(2)} error=${heat.error}`)
+      return
+    }
+    if (heatTool === 'picture' || heatTool === 'logo') {
+      ws.layout = 'workspace'
+      ws.sidebarTab = 'model'
+      const { picture, makeRelief, makeLogo } = await import('../features/model-editor/picture.svelte')
+      const { rasterFromRGBA, hasTransparency } = await import('../engine/geometry/image')
+      const c = new OffscreenCanvas(400, 300)
+      const g = c.getContext('2d')!
+      if (heatTool === 'picture') {
+        const grad = g.createLinearGradient(0, 0, 400, 0)
+        grad.addColorStop(0, '#000')
+        grad.addColorStop(1, '#fff')
+        g.fillStyle = grad
+        g.fillRect(0, 0, 400, 300)
+        g.fillStyle = '#fff'
+        g.beginPath()
+        g.arc(200, 150, 80, 0, Math.PI * 2)
+        g.fill()
+      } else {
+        g.fillStyle = '#123'
+        g.beginPath()
+        for (let k = 0; k < 10; k++) {
+          const r = k % 2 ? 50 : 130
+          const a = (k * Math.PI) / 5 - Math.PI / 2
+          g.lineTo(200 + r * Math.cos(a), 150 + r * Math.sin(a))
+        }
+        g.fill()
+      }
+      const raster = rasterFromRGBA(g.getImageData(0, 0, 400, 300).data, 400, 300)
+      picture.current = { name: heatTool === 'picture' ? 'gradient' : 'star', raster, thumb: '', svg: false, clear: hasTransparency(raster) }
+      picture.open = true
+      const before = ws.models.length
+      if (heatTool === 'picture') await makeRelief({ mode: 'lithophane', widthMm: 80, minMm: 0.8, maxMm: 3, border: 3 })
+      else {
+        // A flat-topped block to raise the logo from.
+        await addShape('box', 50)
+        await until(() => !ws.working, 30_000)
+        await makeLogo({ heightMm: 30, depth: 2, threshold: 0.5, invert: false, mode: 'emboss', place: 'top' })
+        await until(() => !ws.working, 60_000)
+      }
+      await until(() => !!ws.report && !ws.checking, 30_000).catch(() => {})
+      console.log(`picture ${heatTool}: models ${before}->${ws.models.length} active=${ws.models.find((m) => m.id === ws.activeId)?.name} verdict=${ws.report?.verdict} tris=${ws.report?.stats.triangles} watertight=${ws.report?.stats.watertight} vol=${ws.report?.stats.volumeCm3} error=${picture.error} note=${ws.fixNote}`)
+      document.querySelector('.pic')?.scrollIntoView({ block: 'center' })
+      return
+    }
     if ((window as unknown as { __demoTool?: string }).__demoTool === 'calib') {
       for (const [kind, prm] of [['temperature', { from: 215, to: 195, step: 5 }], ['flow', { from: 0.9, to: 1.1, step: 0.05 }], ['retraction', { from: 1, to: 5, step: 1 }], ['pressure-advance', { from: 0, to: 0.08, step: 0.02 }]] as const) {
         await openCalibration(kind, prm)

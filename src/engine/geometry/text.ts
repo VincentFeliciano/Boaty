@@ -18,9 +18,11 @@ export interface TextOptions {
   depth: number
   place: TextPlace
   mode: TextMode
+  /** Outlines to use instead of text (mm, centred, y up): a traced logo or picture. */
+  outlines?: Pt[][]
 }
 
-type Pt = [number, number]
+export type Pt = [number, number]
 
 /** Closed outlines of `text` in mm (y up, baseline at 0, centred on x). */
 export function textOutlines(opts: Pick<TextOptions, 'text' | 'font' | 'bold' | 'size'>): Pt[][] {
@@ -56,7 +58,7 @@ export function textOutlines(opts: Pick<TextOptions, 'text' | 'font' | 'bold' | 
 }
 
 /** Iso-contours of a grey image at `iso`, as closed loops with sub-pixel corners. */
-function marchingSquares(at: (x: number, y: number) => number, w: number, h: number, iso: number): Pt[][] {
+export function marchingSquares(at: (x: number, y: number) => number, w: number, h: number, iso: number): Pt[][] {
   // Each cell-edge crossing gets a key; segments join keys, and every key ends up with two links.
   const links = new Map<string, string[]>()
   const pts = new Map<string, Pt>()
@@ -125,7 +127,7 @@ function extrudeText(wasm: Wasm, loops: Pt[][], height: number): ManifoldT {
   raw.delete()
   if (cs.isEmpty()) {
     cs.delete()
-    throw new CsgError('Nothing to write: the text came out empty.')
+    throw new CsgError('Nothing to make: the shape came out empty.')
   }
   const m = wasm.Manifold.extrude(cs, height)
   cs.delete()
@@ -155,9 +157,9 @@ function surfaceAt(p: Float32Array, place: TextPlace, a: number, b: number): num
  * solid (or for 'separate', the text on its own, standing on the plate next to the model).
  */
 export function writeText(wasm: Wasm, solid: Float32Array, opts: TextOptions): Float32Array {
-  if (!opts.text.trim()) throw new CsgError('Type some text first.')
-  const loops = textOutlines(opts)
-  if (!loops.length) throw new CsgError("That font didn't draw anything for this text.")
+  if (!opts.outlines && !opts.text.trim()) throw new CsgError('Type some text first.')
+  const loops = opts.outlines ?? textOutlines(opts)
+  if (!loops.length) throw new CsgError(opts.outlines ? 'Nothing to trace in that picture: try the other threshold or Invert.' : "That font didn't draw anything for this text.")
   // Text box in its own plane.
   let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity
   for (const l of loops)
@@ -197,8 +199,9 @@ export function writeText(wasm: Wasm, solid: Float32Array, opts: TextOptions): F
     const h = surfaceAt(solid, opts.place, ca + du * halfU * 0.9, cb + dv * halfV * 0.9)
     if (h !== null) hits.push(h)
   }
-  if (!hits.length) throw new CsgError(opts.place === 'top' ? 'The text would hang off the model. Make it smaller.' : 'The text would hang off the front of the model. Make it smaller.')
-  if (hits.length < 7) throw new CsgError('The text is wider than that face of the model. Make it smaller or shorter.')
+  const what = opts.outlines ? 'The picture' : 'The text'
+  if (!hits.length) throw new CsgError(opts.place === 'top' ? `${what} would hang off the model. Make it smaller.` : `${what} would hang off the front of the model. Make it smaller.`)
+  if (hits.length < 7) throw new CsgError(`${what} is wider than that face of the model. Make it smaller${opts.outlines ? ', or add it as its own part' : ' or shorter'}.`)
   const sink = 0.4
   let length: number, start: number
   if (opts.place === 'top') {
@@ -232,5 +235,15 @@ export function writeText(wasm: Wasm, solid: Float32Array, opts: TextOptions): F
     return toTriangles(r)
   } finally {
     for (const o of own) o.delete()
+  }
+}
+
+/** Outlines extruded `height` mm up from the plate, as a solid of its own. */
+export function extrudeOutlines(wasm: Wasm, loops: Pt[][], height: number): Float32Array {
+  const m = extrudeText(wasm, loops, height)
+  try {
+    return toTriangles(m)
+  } finally {
+    m.delete()
   }
 }

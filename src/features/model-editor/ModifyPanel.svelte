@@ -18,6 +18,8 @@
     undoEdit,
     ws,
   } from '../workspace/store.svelte'
+  import PicturePanel from './PicturePanel.svelte'
+  import { picture } from './picture.svelte'
 
   type Axis = 'x' | 'y' | 'z'
   let cutOpen = $state(false)
@@ -169,6 +171,7 @@
 
   <div class="row2">
     <button class="ghost" class:on={textOpen} disabled={busy} title="Raise text from, or cut it into, the model; or add it as its own part" onclick={() => (textOpen = !textOpen)}><Icon name="pencil" size={13} />Text…</button>
+    <button class="ghost" class:on={picture.open} disabled={busy} title="Lithophanes, reliefs, and logos traced from a picture or SVG" onclick={() => (picture.open = !picture.open)}><Icon name="palette" size={13} />Picture…</button>
     <div class="shape">
       <select bind:value={shape} aria-label="Shape">
         <option value="box">Box</option>
@@ -183,6 +186,10 @@
       <button class="icon-btn" disabled={busy} title="Add this shape to the plate" aria-label="Add shape" onclick={() => addShape(shape, shapeSize)}><Icon name="plus" size={13} /></button>
     </div>
   </div>
+
+  {#if picture.open}
+    <PicturePanel />
+  {/if}
 
   {#if textOpen}
     <div class="cut">
@@ -304,6 +311,9 @@
   }
   .row2 {
     grid-template-columns: 1fr 1fr;
+  }
+  .row2 .shape {
+    grid-column: 1 / -1;
   }
   .ghost {
     justify-content: center;

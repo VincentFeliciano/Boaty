@@ -878,17 +878,20 @@ export interface TextRequest {
   depth: number
   place: 'top' | 'front'
   mode: 'emboss' | 'engrave' | 'separate'
+  /** Traced outlines (mm) to use instead of the text, which then only names them. */
+  outlines?: [number, number][][]
 }
 
 /** Raises text from, or cuts it into, the top or front of the selected part; or adds it as its own part. */
 export function writeTextOnPart(req: TextRequest) {
-  const label = req.mode === 'emboss' ? 'Emboss text' : req.mode === 'engrave' ? 'Engrave text' : 'Add text'
+  const what = req.outlines ? 'picture' : 'text'
+  const label = req.mode === 'emboss' ? `Emboss ${what}` : req.mode === 'engrave' ? `Engrave ${what}` : `Add ${what}`
   return edit(label, async (doc) => {
     const part = doc.sel
     const [out] = await runCsg({ op: 'text', solid: tris(part), options: req })
     const quoted = `“${req.text.length > 24 ? req.text.slice(0, 24) + '…' : req.text}”`
     if (req.mode === 'separate') {
-      const t = partFromTriangles(out!, `Text ${quoted}`, materialOf(part))
+      const t = partFromTriangles(out!, `${req.outlines ? 'Picture' : 'Text'} ${quoted}`, materialOf(part))
       replaceParts(doc, [], [t], label)
       placeOnBed(t)
       afterPlateChange(doc)
