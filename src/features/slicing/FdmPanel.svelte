@@ -761,12 +761,13 @@
         </section>
       {/if}
 
-      {#if sl.error}<p class="err pad">{sl.error}</p>{/if}
     {/if}
   </div>
 
   {#if engine?.source}
     <footer class="foot">
+      <!-- Next to the Slice button: at the end of the settings list it was out of sight. -->
+      {#if sl.error && !sl.slicing}<p class="err foot-err" role="alert">{sl.error}</p>{/if}
       {#if sl.slicing}
         <button class="primary wide" onclick={cancelSlice}><span class="spinner"></span>Slicing… {fmtTime(elapsed)} · Cancel</button>
       {:else}
@@ -795,6 +796,11 @@
 {/if}
 
 <style>
+  .foot .foot-err {
+    margin: 0 0 8px;
+    max-height: 96px;
+    overflow-y: auto;
+  }
   .all-plates {
     margin-top: 6px;
     height: 30px;
