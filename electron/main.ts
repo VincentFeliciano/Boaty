@@ -1,10 +1,11 @@
-import { app, BrowserWindow, ipcMain, Menu, session, shell, type Input } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type Input } from 'electron'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isSearchType, type NewBookmark, type NewLibraryModel, type SaveRequest, type SlicerHandoff } from '../src/types/ipc'
 import { BrowserManager } from './browser-manager'
 import { migrateUserData, NEW_NAME } from './rename-migration'
+import { applyStorage, chooseStorageRoot, moveStorage, storageInfo } from './storage'
 import { installSignInHeaders, plainChromeUserAgent } from './user-agent'
 import { ModelsManager } from './models'
 import { checkForUpdates, downloadUpdate, getUpdateState, installUpdate, setupUpdater } from './updater'
@@ -32,6 +33,8 @@ if (!app.isPackaged && process.env['BOATY_TEST_APPDATA'] && process.env['BOATY_T
 }
 // Birdy was renamed Boaty: move the old data folder over before anything reads it.
 migrateUserData()
+// Everything lives on F:\Boaty (or a chosen folder), not the C: drive.
+applyStorage()
 // Shared and service workers take their user agent from here, not from the session. Left alone they
 // would announce "Boaty/x Electron/x" while the page says plain Chrome, a mismatch bot checks catch.
 app.userAgentFallback = plainChromeUserAgent(app.userAgentFallback)
@@ -42,6 +45,8 @@ if (process.argv.some((x) => x.startsWith('--screenshot='))) {
   app.commandLine.appendSwitch('disable-background-timer-throttling')
 }
 if (!app.requestSingleInstanceLock()) app.quit()
+// Only the one running Boaty moves the data over (from C:, or a previously chosen folder).
+else moveStorage()
 
 let win: BrowserWindow | null = null
 let browser: BrowserManager | null = null
@@ -213,6 +218,13 @@ function registerIpc(exportsDir: string) {
     return { models: d.models, library: d.library, exports: d.exports, downloads: d.downloads, gcode: eng().gcodeFolder() }
   }
   handle('app:folders', async () => appFolders())
+  handle('app:storage', async () => storageInfo())
+  handle('app:choose-storage', async () => {
+    if (!win) return { ok: false }
+    const res = await dialog.showOpenDialog(win, { title: 'Choose where Boaty keeps everything', properties: ['openDirectory', 'createDirectory'] })
+    if (res.canceled || !res.filePaths[0]) return { ok: false, canceled: true }
+    return chooseStorageRoot(res.filePaths[0])
+  })
   on('app:open-folder', (which) => {
     const dir = (appFolders() as Record<string, string | null>)[String(which)]
     if (dir && existsSync(dir)) void shell.openPath(dir)

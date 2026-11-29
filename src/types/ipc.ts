@@ -473,6 +473,10 @@ export interface Api {
     folders(): Promise<AppFolders>
     /** Opens one of those folders in Explorer. */
     openFolder(which: AppFolderKey): void
+    /** Where Boaty keeps everything (null when the F: drive isn't there and Windows' folders are used). */
+    storage(): Promise<{ root: string | null; fallback: boolean }>
+    /** Picks a new folder for everything, used (and moved to) from the next start. */
+    chooseStorage(): Promise<{ ok: boolean; canceled?: boolean; error?: string }>
   }
 }
 

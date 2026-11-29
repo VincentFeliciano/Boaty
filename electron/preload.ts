@@ -167,6 +167,8 @@ const api: Api = {
     onShortcut: (cb) => on('app:shortcut', cb),
     folders: () => ipcRenderer.invoke('app:folders'),
     openFolder: (which) => ipcRenderer.send('app:open-folder', which),
+    storage: () => ipcRenderer.invoke('app:storage'),
+    chooseStorage: () => ipcRenderer.invoke('app:choose-storage'),
   },
 }
 

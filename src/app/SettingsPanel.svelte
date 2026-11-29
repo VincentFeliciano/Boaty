@@ -46,8 +46,17 @@
     { key: 'downloads', label: 'Downloads', hint: 'Files downloaded from websites' },
   ]
 
+  let storage = $state<{ root: string | null; fallback: boolean } | null>(null)
+  let storageNote = $state('')
   async function refreshFolders() {
     folders = await window.api.app.folders().catch(() => null)
+    storage = await window.api.app.storage().catch(() => null)
+  }
+  async function pickStorage() {
+    const failed = { ok: false, error: "Couldn't change the folder." } as { ok: boolean; canceled?: boolean; error?: string }
+    const res = await window.api.app.chooseStorage().catch(() => failed)
+    if (res.canceled) return
+    storageNote = res.ok ? 'Restart Boaty to move everything to the new folder.' : (res.error ?? failed.error!)
   }
   onMount(() => {
     void refreshFolders()
@@ -130,7 +139,7 @@
         {:else if section === 'slicing'}
           <h3 class="hud-label">Where G-code is saved</h3>
           <div class="row">
-            <span class="path mono" title={sl.gcodeFolder ?? ''}>{sl.gcodeFolder ?? 'Asks each time (starts in Documents\\Boaty\\Exports)'}</span>
+            <span class="path mono" title={sl.gcodeFolder ?? ''}>{sl.gcodeFolder ?? `Asks each time (starts in ${folders?.exports ?? 'the Exports folder'})`}</span>
           </div>
           <div class="btns">
             <button class="ghost" onclick={pickGcode}><Icon name="usb" size={13} />{sl.gcodeFolder ? 'Change folder' : 'Choose a folder (e.g. USB stick)'}</button>
@@ -159,6 +168,15 @@
             {/if}
           </p>
         {:else if section === 'folders'}
+          <div class="folder">
+            <div>
+              <div class="fl">Everything</div>
+              <div class="hint">{storage?.fallback ? "The F: drive isn't available, so Windows' own folders are used" : 'Settings, printers, the slicing engine, scratch files and all the folders below'}</div>
+              <div class="path mono" title={storage?.root ?? ''}>{storage?.root ?? (storage ? "Windows' folders" : '…')}</div>
+              {#if storageNote}<div class="hint">{storageNote}</div>{/if}
+            </div>
+            <button class="ghost" onclick={pickStorage}><Icon name="folder" size={13} />Change…</button>
+          </div>
           {#each FOLDER_ROWS as f}
             <div class="folder">
               <div>
