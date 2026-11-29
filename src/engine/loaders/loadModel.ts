@@ -68,10 +68,15 @@ export async function parseModel(file: ModelFile): Promise<ParsedModel> {
   let root: THREE.Object3D
   const warnings: string[] = []
   switch (file.format) {
-    case 'stl':
-      warnings.push(...stlWarnings(buf))
-      root = meshFromGeometry(new STLLoader().parse(buf))
+    case 'stl': {
+      // A file shorter than a binary header can only be ASCII; three.js would read past its end.
+      const short = buf.byteLength < 84
+      if (short && !/^\s*solid/.test(new TextDecoder().decode(buf))) throw new Error('The STL file is shorter than a valid header.')
+      if (!short) warnings.push(...stlWarnings(buf))
+      // (Padded with spaces: three.js still looks at byte 80 before deciding it is text.)
+      root = meshFromGeometry(new STLLoader().parse(short ? new TextEncoder().encode(new TextDecoder().decode(buf).padEnd(100, ' ')).buffer : buf))
       break
+    }
     case 'ply': {
       const geo = new PLYLoader().parse(buf)
       // The loader skips "tristrips" surfaces (older scans): read them so they open as solids.
