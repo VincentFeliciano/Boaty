@@ -221,6 +221,8 @@
     {/if}
   </section>
 
+  <!-- An opened G-code file is shown as it is: layer actions belong to the model's own slices. -->
+  {#if !sl.external}
   <section>
     <h3 class="hud-label row-head">At a layer <span class="dim">colour changes, pauses</span></h3>
     {#each actions as a, i}
@@ -253,6 +255,7 @@
     <button class="ghost small" disabled={!(newZ ?? previewZ)} onclick={addAction}><Icon name="plus" size={12} />Add{previewZ && newZ === null ? ` at ${previewZ.toFixed(2)} mm` : ''}</button>
     <p class="hint small">Tip: slice, drag the layer slider to the layer where the new colour should start, then press Add. Filament changes use M600, which most Marlin and Klipper printers understand.</p>
   </section>
+  {/if}
 {/if}
 
 <style>

@@ -38,6 +38,8 @@
   let host: HTMLDivElement
 
   const model = $derived(activeModel())
+  /** An opened G-code file is on show: the open model's name, check and size don't describe it. */
+  const gcodeView = $derived(sl.external && sl.preview.on)
 
   // Paint shows on the model; switching tools redraws it (only the layer being painted while painting).
   $effect(() => {
@@ -184,10 +186,10 @@
       <div class="hud top-left mono">
         <span class="hud-tag">VIEWPORT</span>
         <span>{ws.projection === 'perspective' ? 'PERSP' : 'ORTHO'}</span>
-        {#if model}<span class="hud-name">{model.name}</span>{/if}
+        {#if gcodeView}<span class="hud-name">{sl.result?.gcodeName ?? 'G-code'}</span><span class="hud-tag">G-CODE</span>{:else if model}<span class="hud-name">{model.name}</span>{/if}
       </div>
 
-      {#if model}
+      {#if model && !gcodeView}
         <button
           class="verdict-hud mono {ws.checking ? 'checking' : (ws.report?.verdict ?? 'checking')}"
           title="Open the print check"
@@ -262,7 +264,7 @@
       </div>
       <ToolOptions />
 
-      {#if ws.stats}
+      {#if ws.stats && !gcodeView}
         <div class="hud bottom-left mono">
           <span class="hud-tag">DIM</span>
           <span><i class="ax-x">X</i>{fmtNum(ws.stats.size.x)}</span>
