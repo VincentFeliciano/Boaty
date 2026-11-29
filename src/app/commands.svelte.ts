@@ -33,7 +33,7 @@ import {
   ws,
 } from '../features/workspace/store.svelte'
 
-export const ui = $state({ tour: false, palette: false, shortcuts: false, settings: false, libraryTab: null as null | 'models' | 'bookmarks' | 'history' | 'about' })
+export const ui = $state({ tour: false, palette: false, shortcuts: false, settings: false, libraryTab: null as null | 'models' | 'bookmarks' | 'history' | 'workshop' | 'about' })
 
 const TOUR_KEY = 'birdy.tourDone'
 

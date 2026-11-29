@@ -17,6 +17,9 @@ import { addLayerAction, layerActionsOf } from '../features/slicing/store.svelte
 import { buildProject, openProjectBytes } from './project.svelte'
 import { openCalibration } from '../features/slicing/calibrate.svelte'
 import { COLOR_MODES, openGcodeFile, setColorMode, setOverride } from '../features/slicing/store.svelte'
+import { addToQueue, choosePrinter, sendToPrinter } from '../features/slicing/store.svelte'
+import { activeSpool, addSpool, dueMaintenance, watchStatus, workshop } from '../features/workshop/workshop.svelte'
+import { history as historyState } from '../features/history/history.svelte'
 
 /** Builds a small printable sample (a torus knot, ~70 mm) as a real binary STL and opens it. */
 export async function openSample() {
@@ -873,6 +876,34 @@ Shape {
       setColorMode('feature')
       setPreviewLayer(Math.round(sl.preview.layers * 0.7))
       await new Promise((r) => setTimeout(r, 400))
+    }
+    if (demoTool === 'workshop') {
+      const spool = addSpool({ name: 'Demo PLA', material: 'PLA', color: '#f5c400', totalG: 1000, price: 20 })
+      const wport = Number((window as unknown as { __demoPrinters?: string }).__demoPrinters)
+      const list = await window.api.printers.save({ name: 'Mock OctoPrint', kind: 'octoprint', url: `127.0.0.1:${wport}`, secret: 'octo-test-key' })
+      sl.printers = list
+      const mock = list.find((x) => x.name === 'Mock OctoPrint')!
+      choosePrinter(mock.id)
+      sl.startPrint = true
+      await sendToPrinter()
+      await new Promise((r) => setTimeout(r, 500))
+      console.log(`workshop send: ${sl.sendResult?.ok}:${sl.sendResult?.detail} spool used=${activeSpool()?.usedG} (slice ${sl.result?.summary?.filamentG} g) id=${spool.id === workshop.activeSpool}`)
+      await addToQueue()
+      await addToQueue()
+      await new Promise((r) => setTimeout(r, 300))
+      console.log(`workshop queue: ${workshop.queue.length} entries: ${workshop.queue.map((q) => `${q.name}/${q.fileName}/${q.size}`).join(', ')}`)
+      watchStatus(mock, { state: 'printing', detail: 'Printing', file: 'x.gcode', progress: 0.5, elapsed: 10, remaining: 10, hotend: 205, hotendTarget: 205, bed: 60, bedTarget: 60, camera: false })
+      watchStatus(mock, { state: 'done', detail: 'Done', file: 'x.gcode', progress: 1, elapsed: 20, remaining: 0, hotend: 205, hotendTarget: 0, bed: 60, bedTarget: 0, camera: false })
+      await new Promise((r) => setTimeout(r, 500))
+      console.log(`workshop event: ${workshop.events[0]?.text} | outcome=${historyState.entries.find((e) => e.printer === 'Mock OctoPrint')?.outcome} due=${dueMaintenance().length}`)
+      const first = workshop.queue[0]!
+      const r = await window.api.queue.send(first.id, mock.id, false)
+      await new Promise((r2) => setTimeout(r2, 300))
+      console.log(`workshop queue send: ${r.ok}:${r.detail} left=${workshop.queue.length}`)
+      await window.api.printers.remove(mock.id)
+      ui.libraryTab = 'workshop'
+      ws.layout = 'library'
+      await new Promise((r2) => setTimeout(r2, 600))
     }
     if (demoTool === 'move' || demoTool === 'scale' || demoTool === 'rotate') {
       ws.layout = 'workspace'

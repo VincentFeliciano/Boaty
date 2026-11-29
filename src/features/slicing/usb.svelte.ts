@@ -1,5 +1,6 @@
 import type { Temps } from '../../engine/serial/marlin'
 import { streamGcode, type StreamControl } from '../../engine/serial/stream'
+import { usbFinished } from '../workshop/workshop.svelte'
 
 /**
  * Prints over a USB cable: streams G-code to Marlin-compatible firmware line by line.
@@ -67,6 +68,7 @@ export async function startUsbPrint(getGcode: () => Promise<Uint8Array>, name: s
     if (outcome.kind === 'done') Object.assign(usb, { status: 'done', message: 'All G-code sent. The printer finishes the last moves on its own.' })
     else if (outcome.kind === 'cancelled') Object.assign(usb, { status: 'idle', message: 'Print stopped. Heaters are off.' })
     else Object.assign(usb, { status: 'error', message: outcome.message })
+    if (outcome.kind !== 'cancelled') usbFinished(name, outcome.kind === 'done', usb.message)
   } catch (err) {
     Object.assign(usb, { status: 'error', message: (err as Error).message })
   }

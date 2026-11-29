@@ -10,9 +10,11 @@
   import type { CheckVerdict } from '../../types/ipc'
   import HistoryList from '../history/HistoryList.svelte'
   import { history } from '../history/history.svelte'
+  import WorkshopPanel from '../workshop/WorkshopPanel.svelte'
+  import { dueMaintenance, workshop } from '../workshop/workshop.svelte'
 
   const api = window.api
-  type Tab = 'models' | 'bookmarks' | 'history' | 'about'
+  type Tab = 'models' | 'bookmarks' | 'history' | 'workshop' | 'about'
   let tab = $state<Tab>('models')
   $effect(() => {
     if (ui.libraryTab) {
@@ -169,9 +171,12 @@
         <button role="tab" aria-selected={tab === 'history'} class:on={tab === 'history'} onclick={() => (tab = 'history')}>
           Print history <span class="mono">{history.entries.length}</span>
         </button>
+        <button role="tab" aria-selected={tab === 'workshop'} class:on={tab === 'workshop'} onclick={() => (tab = 'workshop')} title="Print queue, spools, maintenance and notifications">
+          Workshop {#if workshop.queue.length || dueMaintenance().length}<span class="mono">{workshop.queue.length}{dueMaintenance().length ? ` · ${dueMaintenance().length} due` : ''}</span>{/if}
+        </button>
         <button role="tab" aria-selected={tab === 'about'} class:on={tab === 'about'} onclick={() => (tab = 'about')}>About &amp; credits</button>
       </div>
-      {#if tab !== 'about'}
+      {#if tab !== 'about' && tab !== 'workshop'}
         <input class="search" bind:value={query} placeholder="Filter by name" aria-label="Filter library" />
       {/if}
     </header>
@@ -231,6 +236,8 @@
         {/if}
       {:else if tab === 'history'}
         <HistoryList {query} />
+      {:else if tab === 'workshop'}
+        <WorkshopPanel />
       {:else}
         <div class="about">
           <div class="about-logo"><Logo size={72} glow={2} /></div>

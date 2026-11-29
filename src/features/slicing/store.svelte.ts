@@ -20,6 +20,7 @@ import { fitsMachine, saneOverrides } from '../../../electron/slicing/presets'
 import { parseGcodeInWorker } from '../../engine/gcode/runParse'
 import { printCost } from '../../app/costs.svelte'
 import { recordPrint } from '../history/history.svelte'
+import { useFilament } from '../workshop/workshop.svelte'
 import { activeModel, exportActive, getViewer, onModelChange, plateForSlicing, setBed, ws } from '../workspace/store.svelte'
 import { startUsbPrint } from './usb.svelte'
 import { resin } from './resin.svelte'
@@ -635,6 +636,25 @@ function fdmHistory(how: 'saved' | 'sent' | 'usb', printer: string, path?: strin
     cost: printCost('fdm', s?.filamentG ?? null, s?.printSeconds ?? null)?.total ?? null,
     settings: parts.filter(Boolean).join(' · '),
   })
+  useFilament(s?.filamentG ?? null)
+}
+
+/** Puts the current slice in the print queue, to send later (after the bed is cleared). */
+export async function addToQueue() {
+  const id = sl.result?.jobId
+  if (!id) return
+  const s = sl.result?.summary
+  try {
+    const e = await window.api.queue.add(id, {
+      name: sl.external ? (sl.result?.gcodeName ?? 'print') : (activeModel()?.name ?? sl.result?.gcodeName ?? 'print'),
+      fileName: sl.result?.gcodeName ?? 'print.gcode',
+      seconds: s?.printSeconds ?? null,
+      grams: s?.filamentG ?? null,
+    })
+    ws.notice = { text: `Added ${e.name} to the print queue (Library → Workshop).` }
+  } catch (err) {
+    sl.error = `Couldn’t add it to the queue: ${cleanError(err)}`
+  }
 }
 
 /**

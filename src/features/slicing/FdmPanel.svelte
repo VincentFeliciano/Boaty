@@ -9,6 +9,7 @@
   import PartSettings from './PartSettings.svelte'
   import Calibration from './Calibration.svelte'
   import SliceCompare from './SliceCompare.svelte'
+  import { activeSpool, spoolLeft } from '../workshop/workshop.svelte'
   import { sliceAllPlates, slicingAll } from '../../app/project.svelte'
   import { ws } from '../workspace/store.svelte'
   import PricesEditor from '../../components/PricesEditor.svelte'
@@ -26,6 +27,7 @@
     installEngine,
     loadCatalog,
     machineRef,
+    addToQueue,
     openGcodeFile,
     openPrinterEditor,
     saveGcode,
@@ -53,6 +55,7 @@
   const machine = $derived(catalog ? machineRef() : undefined)
   const o = $derived(sl.settings.overrides)
   const result = $derived(sl.result?.ok ? sl.result : null)
+  const spool = $derived(activeSpool())
   const summary = $derived(result?.summary)
 
   // Your own printers ("My printers", "Imported") first, then every brand. Printers Boaty adds to a
@@ -643,6 +646,12 @@
             </div>
           </div>
           <SliceCompare />
+          {#if spool}
+            {@const left = spoolLeft(spool)}
+            <p class="hint small" class:warn-text={summary.filamentG !== null && summary.filamentG > left}>
+              Spool: {spool.name} · {left.toFixed(0)} g left{summary.filamentG !== null && summary.filamentG > left ? ` — not enough for this print (${summary.filamentG.toFixed(0)} g)` : ''}
+            </p>
+          {/if}
           {#if (summary.printSeconds ?? 0) > DAY}
             <div class="long-print" role="alert">
               <p class="warn-line">
@@ -678,6 +687,7 @@
             {#if sl.gcodeFolder}Saves to <span class="mono" title={sl.gcodeFolder}>{sl.gcodeFolder}</span> ·{/if}
             <button class="link" onclick={chooseGcodeFolder}>{sl.gcodeFolder ? 'Change folder' : 'Choose a folder (e.g. USB stick)'}</button>
             · <button class="link" onclick={() => saveGcode(true)}>Save as…</button>
+            · <button class="link" title="Line it up to print later, after the current print" onclick={addToQueue}>Add to queue</button>
           </p>
         </section>
 
@@ -1221,5 +1231,8 @@
     font-size: 10px;
     color: var(--faint);
     text-align: center;
+  }
+  .warn-text {
+    color: var(--accent);
   }
 </style>

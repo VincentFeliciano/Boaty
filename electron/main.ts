@@ -15,6 +15,7 @@ import { openModelDialog, readDroppedModel, reopenSaved, saveModel, workspaceDir
 import { revealResinFile, saveResinFile } from './resin-save'
 import { openProject, saveProject } from './project-files'
 import { PrintHistory } from './history'
+import { notifyDesktop, notifyPhone, PrintQueue } from './workshop'
 import { assertTrusted, isId, isRect, isShortString, setTrustedUi } from './security'
 import { SlicingEngine } from './slicing/engine'
 import { importCandidates, importSettings } from './slicing/import'
@@ -46,6 +47,7 @@ let browser: BrowserManager | null = null
 let downloads: DownloadManager | null = null
 let models: ModelsManager | null = null
 let history: PrintHistory | null = null
+let queue: PrintQueue | null = null
 let library: Library | null = null
 let engine: SlicingEngine | null = null
 let serialCallback: ((portId: string) => void) | null = null
@@ -144,6 +146,7 @@ function createWindow() {
   })
   models = new ModelsManager(win, dirs.models)
   history = new PrintHistory(win)
+  queue = new PrintQueue(win)
   const modelsRef = models
   downloads = new DownloadManager(win, browserSession, dirs.downloads, (p) => modelsRef.importDownload(p))
   library = new Library(dirs.library, (d) => win?.webContents.send('library:changed', d))
@@ -229,6 +232,14 @@ function registerIpc(exportsDir: string) {
   handle('history:update', async (id, patch) => history?.update(id, patch))
   handle('history:remove', async (id) => history?.remove(id))
   handle('history:reveal', async (id) => history?.reveal(id) ?? false)
+  handle('notify:desktop', async (title, body) => notifyDesktop(win, title, body))
+  handle('notify:phone', async (server, topic, title, body) => notifyPhone(server, topic, title, body))
+  handle('queue:list', async () => queue?.list() ?? [])
+  handle('queue:add', async (jobId, meta) => queue?.add(eng().jobGcode(String(jobId)), meta))
+  handle('queue:remove', async (id) => queue?.remove(id))
+  handle('queue:move', async (id, by) => queue?.move(id, by))
+  handle('queue:assign', async (id, printer) => queue?.assign(id, printer))
+  handle('queue:send', async (id, printerId, start) => queue?.send(id, printerId, start) ?? { ok: false, detail: 'The queue isn’t ready.' })
   handle('files:reopen-saved', async (path) => reopenSaved(path))
 
   handle('library:get', async () => library?.get())

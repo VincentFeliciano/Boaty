@@ -241,6 +241,19 @@ export interface HistoryInput {
   thumbnail?: string
 }
 
+/** A print waiting in the queue (its G-code is kept by Boaty until it is sent). */
+export interface QueueEntry {
+  id: string
+  at: number
+  name: string
+  fileName: string
+  /** Printer name it should go to; '' = any. */
+  printer: string
+  seconds: number | null
+  grams: number | null
+  size: number
+}
+
 export interface HistoryEntry extends HistoryInput {
   id: string
   at: number
@@ -363,6 +376,21 @@ export interface Api {
     /** Shows the saved file in File Explorer; false when it is gone. */
     reveal(id: string): Promise<boolean>
     onChange(cb: (entries: HistoryEntry[]) => void): Unsubscribe
+  }
+  notify: {
+    /** A desktop notification; false when the system doesn't support them. */
+    desktop(title: string, body: string): Promise<boolean>
+    /** A phone notification through ntfy (server '' = ntfy.sh). */
+    phone(server: string, topic: string, title: string, body: string): Promise<{ ok: boolean; detail: string }>
+  }
+  queue: {
+    list(): Promise<QueueEntry[]>
+    add(jobId: string, meta: { name: string; fileName: string; printer?: string; seconds: number | null; grams: number | null }): Promise<QueueEntry>
+    remove(id: string): Promise<void>
+    move(id: string, by: -1 | 1): Promise<void>
+    assign(id: string, printer: string): Promise<void>
+    send(id: string, printerId: string, start: boolean): Promise<SendResult>
+    onChange(cb: (entries: QueueEntry[]) => void): Unsubscribe
   }
   project: {
     /** Save dialog for a Boaty project file. */

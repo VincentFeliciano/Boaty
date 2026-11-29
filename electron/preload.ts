@@ -92,6 +92,19 @@ const api: Api = {
     reveal: (id) => ipcRenderer.invoke('history:reveal', id),
     onChange: (cb) => on('history:changed', cb),
   },
+  notify: {
+    desktop: (title, body) => ipcRenderer.invoke('notify:desktop', title, body),
+    phone: (server, topic, title, body) => ipcRenderer.invoke('notify:phone', server, topic, title, body),
+  },
+  queue: {
+    list: () => ipcRenderer.invoke('queue:list'),
+    add: (jobId, meta) => ipcRenderer.invoke('queue:add', jobId, meta),
+    remove: (id) => ipcRenderer.invoke('queue:remove', id),
+    move: (id, by) => ipcRenderer.invoke('queue:move', id, by),
+    assign: (id, printer) => ipcRenderer.invoke('queue:assign', id, printer),
+    send: (id, printerId, start) => ipcRenderer.invoke('queue:send', id, printerId, start),
+    onChange: (cb) => on('queue:changed', cb),
+  },
   project: {
     save: (req) => ipcRenderer.invoke('project:save', req),
     open: () => ipcRenderer.invoke('project:open'),

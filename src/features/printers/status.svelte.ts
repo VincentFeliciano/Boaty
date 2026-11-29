@@ -1,5 +1,6 @@
 // Live status of the user's network printers, polled while the bar is showing.
 import type { PrinterInfo, PrinterStatus } from '../../types/slicing'
+import { wantsWatching, watchStatus } from '../workshop/workshop.svelte'
 
 const POLL_MS = 5000
 const HIDE_KEY = 'birdy.printerBar.hidden'
@@ -27,10 +28,15 @@ async function tick() {
   try {
     bar.printers = await window.api.printers.list()
     const ids = new Set(networkPrinters().map((p) => p.id))
-    if (!bar.hidden && ids.size) {
+    // Notifications keep polling even with the bar hidden or the window in the background.
+    if ((!bar.hidden || wantsWatching()) && ids.size) {
       const results = await Promise.all([...ids].map(async (id) => [id, await window.api.printers.status(id)] as const))
       const next: Record<string, PrinterStatus> = {}
-      for (const [id, s] of results) next[id] = s
+      for (const [id, s] of results) {
+        next[id] = s
+        const p = bar.printers.find((x) => x.id === id)
+        if (p) watchStatus(p, s)
+      }
       bar.status = next
       if (bar.open && ids.has(bar.open) && next[bar.open]?.camera) {
         bar.snapshots[bar.open] = await window.api.printers.snapshot(bar.open)
@@ -40,7 +46,7 @@ async function tick() {
   } catch {
     // The next poll tries again.
   }
-  if (running) timer = setTimeout(tick, POLL_MS)
+  if (running) timer = setTimeout(tick, document.hidden ? POLL_MS * 3 : POLL_MS)
 }
 
 /** Start polling; returns a stop function. Polls pause while the window is hidden. */
@@ -55,7 +61,7 @@ export function initPrinterBar() {
     if (timer) clearTimeout(timer)
     timer = null
   }
-  const vis = () => (document.hidden ? stop() : start())
+  const vis = () => (document.hidden && !wantsWatching() ? stop() : start())
   document.addEventListener('visibilitychange', vis)
   start()
   return () => {

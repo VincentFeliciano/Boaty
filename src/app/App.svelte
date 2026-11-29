@@ -1,5 +1,6 @@
 <script lang="ts">
   import { initHistory } from '../features/history/history.svelte'
+  import { initWorkshop } from '../features/workshop/workshop.svelte'
   import { onMount } from 'svelte'
   import TopBar from '../features/browser/TopBar.svelte'
   import WebPanel from '../features/browser/WebPanel.svelte'
@@ -119,11 +120,13 @@
     void initUpdates()
     const offModels = initModels()
     const offHistory = initHistory()
+    const offWorkshop = initWorkshop()
     // Give screenshot runs time to opt out before the first-run tour appears.
     const tourTimer = setTimeout(maybeStartTour, 1200)
     const offPrinters = initPrinterBar()
     return () => {
       offHistory()
+      offWorkshop()
       clearTimeout(tourTimer)
       offPrinters()
       offStores()
