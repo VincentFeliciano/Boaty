@@ -114,4 +114,18 @@ r = run(cube())
 assert.ok(Object.values(r.marks ?? {}).every((m) => !m), JSON.stringify(Object.keys(r.marks ?? {})))
 console.log('ok  clean cube has no marks')
 
+// 13. A T-junction closed by a flat sliver (as in 3DBenchy's STL) is still watertight.
+{
+  const s = 20
+  const A = [0, 0, s], B = [s, 0, s], C = [s, s, s], D = [0, s, s], M = [s / 2, 0, s]
+  // Top face split at M on its front edge; the front face keeps the whole edge A-B.
+  const top = [A, M, C, M, B, C, A, C, D, /* sliver */ A, B, M].flat()
+  r = run([...cube(s, 0, 0, 0, 1), ...top])
+  assert.equal(r.stats.openEdges, 0, `open ${r.stats.openEdges}`)
+  assert.equal(r.stats.watertight, true)
+  assert.ok(!codes(r).includes('holes'), codes(r).join(','))
+  assert.ok(codes(r).includes('degenerate'), 'the sliver is still reported')
+}
+console.log('ok  T-junction sliver keeps the mesh closed')
+
 console.log('\nall print-check tests passed')

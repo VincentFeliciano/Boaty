@@ -245,6 +245,21 @@ export function checkPrintability(input: CheckInput): PrintReport {
   const overhangMarks = new Floats()
   const belowMarks = new Floats()
 
+  const addEdges = (a: number, b: number, c: number) => {
+    ds.union(a, b)
+    ds.union(b, c)
+    for (const [u, v] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ]) {
+      const k = u < v ? ekey(u, v) : ekey(v, u)
+      edges.set(k, (edges.get(k) ?? 0) + 1)
+      const dk = ekey(u, v)
+      directed.set(dk, (directed.get(dk) ?? 0) + 1)
+    }
+  }
+
   for (let t = 0; t < triCount; t++) {
     const a = tri[t * 3], b = tri[t * 3 + 1], c = tri[t * 3 + 2]
     if (a < 0 || b < 0 || c < 0) continue
@@ -261,6 +276,9 @@ export function checkPrintability(input: CheckInput): PrintReport {
     if (a === b || b === c || a === c || area2 < 1e-12) {
       degenerate++
       if (degenerateMarks.count < MAX_MARK_FACES * 3) degenerateMarks.push3((ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3)
+      // A flat sliver with three distinct corners still joins its neighbours (CAD exports use them
+      // to close T-junctions), so its edges count when deciding whether the mesh is closed.
+      if (a !== b && b !== c && a !== c) addEdges(a, b, c)
       continue
     }
     goodFace[t] = 1
@@ -277,18 +295,7 @@ export function checkPrintability(input: CheckInput): PrintReport {
     }
     if (faceMinZ < -0.01 && belowMarks.count < MAX_MARK_FACES * 9) belowMarks.pushTri(p, o)
 
-    ds.union(a, b)
-    ds.union(b, c)
-    for (const [u, v] of [
-      [a, b],
-      [b, c],
-      [c, a],
-    ]) {
-      const k = u < v ? ekey(u, v) : ekey(v, u)
-      edges.set(k, (edges.get(k) ?? 0) + 1)
-      const dk = ekey(u, v)
-      directed.set(dk, (directed.get(dk) ?? 0) + 1)
-    }
+    addEdges(a, b, c)
   }
 
   let open = 0
