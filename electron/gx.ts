@@ -13,9 +13,13 @@ const BMP_SIZE = BMP_HEADER + GX_THUMB_W * GX_THUMB_H * 3
 /** Flashforge models that want .gx files (their names as OrcaSlicer's printer_model has them). */
 export function wantsGx(printerModel: string | null | undefined): boolean {
   if (!printerModel || !/flash\s*forge/i.test(printerModel)) return false
-  if (/\b(5M|AD5M|AD5X|Adventurer 5|Creator 5|Guider 3|Guider 4|G4)\b/i.test(printerModel)) return false
+  if (takesPlainGcode(printerModel)) return false
   return /Adventurer [34]|Finder|Guider|Creator|Dreamer|Inventor/i.test(printerModel)
 }
+
+/** Newer Flashforge models (Klipper-based) that take plain .gcode. */
+export const takesPlainGcode = (printerModel: string | null | undefined) =>
+  !!printerModel && /\b(5M|AD5M|AD5X|Adventurer 5|Creator 5|Guider 3|Guider 4|G4)\b/i.test(printerModel)
 
 export interface GxInfo {
   printSeconds: number
