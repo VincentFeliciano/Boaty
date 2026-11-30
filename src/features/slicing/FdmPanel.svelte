@@ -69,7 +69,9 @@
   let vendorPick = $state('')
   const vendor = $derived(vendorPick || (machine ? machine.vendor : ''))
   const machines = $derived(catalog ? catalog.machines.filter((m) => m.vendor === vendor).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : [])
-  const maxNozzle = $derived(machine?.maxNozzle ?? 350)
+  /** The chosen printer is only shown under its own brand, never under another one. */
+  const inBrand = $derived(!!machine && machines.some((m) => m.name === machine.name))
+  const maxNozzle =$derived(machine?.maxNozzle ?? 350)
   const maxBed = $derived(machine?.maxBed ?? 130)
 
   function options(list: PresetRef[] | undefined, selected: string) {
@@ -331,12 +333,12 @@
           </label>
           <label class="field">
             <span>Printer</span>
-            <select value={sl.settings.machine} disabled={!vendor} onchange={(e) => chooseMachine(e.currentTarget.value)}>
+            <select value={inBrand ? sl.settings.machine : ''} disabled={!vendor} onchange={(e) => chooseMachine(e.currentTarget.value)}>
               <option value="" disabled>{machines.length ? 'Choose a printer' : 'Choose a brand first'}</option>
               {#each machines as m}<option value={m.name}>{m.name}</option>{/each}
-              {#if machine && !machines.includes(machine)}<option value={machine.name}>{machine.name}</option>{/if}
             </select>
           </label>
+          {#if machine && !inBrand}<p class="hint small">Choose a {vendor === 'BBL' ? 'Bambu Lab' : vendor} printer. Until you do, Boaty still slices for the {machine.name}.</p>{/if}
           <label class="field">
             <span>Process</span>
             <select value={sl.settings.process} disabled={!machine} onchange={(e) => setPreset('process', e.currentTarget.value)}>

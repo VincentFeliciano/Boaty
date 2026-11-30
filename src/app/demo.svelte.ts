@@ -789,6 +789,19 @@ Shape {
       console.log(`fil: ${sl.settings.machine} / ${sl.settings.process} / ${sl.settings.filament} bed=${BED.x}x${BED.y}x${BED.z}`)
     } else chooseMachine(sliceDemo)
     const heatTool = (window as unknown as { __demoTool?: string }).__demoTool
+    if (heatTool?.startsWith('brand:')) {
+      // Pick a brand in the Slice panel and list what the Printer menu then offers.
+      await until(() => document.querySelectorAll('.field select').length > 1, 30_000)
+      await new Promise((r) => setTimeout(r, 500))
+      const fieldSel = (name: string) => [...document.querySelectorAll('label.field')].find((l) => l.querySelector('span')?.textContent?.trim() === name)?.querySelector('select')
+      const [brandSel, printerSel] = [fieldSel('Brand'), fieldSel('Printer')]
+      brandSel!.value = heatTool.slice(6)
+      brandSel!.dispatchEvent(new Event('change', { bubbles: true }))
+      await new Promise((r) => setTimeout(r, 300))
+      const opts = [...printerSel!.options].map((x) => x.textContent)
+      console.log(`brand ${brandSel!.value}: shown="${printerSel!.selectedOptions[0]?.textContent}" options=${opts.length} megaX=${opts.some((t) => t?.includes('Mega X'))} last=${opts.at(-1)}`)
+      return
+    }
     if (heatTool?.startsWith('quality:')) {
       // Choose a quality preset the way a person would: click its button in the Slice panel.
       // "quality:<preset>:show" stops there (for a screenshot of the panel) instead of slicing.
