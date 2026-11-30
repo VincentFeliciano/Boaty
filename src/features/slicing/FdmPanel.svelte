@@ -3,11 +3,12 @@
   import Icon from '../../components/Icon.svelte'
   import { fmtBytes } from '../../app/format'
   import { isFdmKind } from '../../types/slicing'
-  import type { BrimType, PresetRef, SkirtMode, SliceOverrides, SupportMode } from '../../types/slicing'
+  import type { PresetRef, SliceOverrides, SupportMode } from '../../types/slicing'
   import { fitsMachine, OVERRIDE_LIMITS, overrideProblem } from '../../../electron/slicing/presets'
   import PrinterManager from './PrinterManager.svelte'
   import PartSettings from './PartSettings.svelte'
   import QualityPanel from './QualityPanel.svelte'
+  import AdhesionPanel from './AdhesionPanel.svelte'
   import Calibration from './Calibration.svelte'
   import SliceCompare from './SliceCompare.svelte'
   import { activeSpool, spoolLeft } from '../workshop/workshop.svelte'
@@ -89,7 +90,6 @@
   const elapsed = $derived(sl.slicing ? Math.max(0, Math.round((now - sl.sliceStarted) / 1000)) : 0)
   const hasOverrides = $derived(Object.keys(o).length > 0)
   const extraCount = $derived(Object.keys(o.extra ?? {}).length)
-  const brimType = $derived<BrimType | undefined>(o.brimType ?? (o.brim === undefined ? undefined : o.brim ? 'outer' : 'none'))
   /** Settings in "Fine tune each move": counted so a set one is never hidden in a closed fold-out. */
   const FINE: (keyof SliceOverrides)[] = [
     'speedOuterWall', 'speedInnerWall', 'speedInfill', 'speedTop', 'speedBridge', 'speedGapFill', 'speedSmallPerimeter', 'speedFirstLayerTravel',
@@ -158,10 +158,6 @@
     return v ? `${v} (preset)` : 'preset'
   }
   type NumKey = { [K in keyof SliceOverrides]-?: NonNullable<SliceOverrides[K]> extends number ? K : never }[keyof SliceOverrides]
-  function setBrim(t: BrimType | undefined) {
-    setOverride('brim', undefined)
-    setOverride('brimType', t)
-  }
 
   const num = (e: Event) => {
     const v = (e.currentTarget as HTMLInputElement).value.trim()
@@ -376,6 +372,7 @@
 
       {#if catalog && machine}
         <QualityPanel {presetVals} />
+        <AdhesionPanel {presetVals} />
         <section>
           <h3 class="hud-label row-head">
             Adjust
@@ -424,10 +421,6 @@
             <label class="field" title="Overhangs flatter than this angle, measured from the horizontal, get supports">
               <span>Support below <i>°</i></span>
               <input type="number" min="0" max="90" step="5" placeholder="preset" disabled={o.supports === 'off'} value={o.supportAngle ?? ''} onchange={(e) => setNum('supportAngle', e)} />
-            </label>
-            <label class="field" title="Layers of raft printed under the model">
-              <span>Raft <i>layers</i></span>
-              <input type="number" min="0" max="20" step="1" placeholder="preset" value={o.raftLayers ?? ''} onchange={(e) => setNum('raftLayers', e)} />
             </label>
             <label class="field">
               <span>Nozzle <i>°C</i></span>
@@ -537,50 +530,6 @@
               {@render nf('minSpeed', 'Slowest allowed', 'mm/s', 1, 100, 1, 'Cooling never slows printing below this')}
             </div>
           </details>
-          <h4 class="sub-head">Brim and skirt</h4>
-          <div class="grid2">
-            <label class="field">
-              <span>Brim</span>
-              <select value={brimType ?? ''} onchange={(e) => setBrim((e.currentTarget.value || undefined) as BrimType | undefined)}>
-                <option value="">Preset</option>
-                <option value="none">None</option>
-                <option value="outer">Outside</option>
-                <option value="inner">Inside holes</option>
-                <option value="both">Outside and inside</option>
-                <option value="auto">Auto</option>
-                <option value="ears">Mouse ears (corners)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Brim width <i>mm</i></span>
-              <input type="number" min="1" max="30" step="1" placeholder="preset" disabled={brimType === 'none'} value={o.brimWidth ?? ''} onchange={(e) => setNum('brimWidth', e)} />
-            </label>
-            <label class="field" title="Space between the brim and the model; a small gap makes the brim easier to peel off">
-              <span>Brim gap <i>mm</i></span>
-              <input type="number" min="0" max="2" step="0.05" placeholder="preset" disabled={brimType === 'none'} value={o.brimGap ?? ''} onchange={(e) => setNum('brimGap', e)} />
-            </label>
-            <label class="field" title="A skirt is a loop around the model that primes the nozzle. A draft shield is a skirt as tall as the model that keeps drafts off ABS and ASA.">
-              <span>Skirt</span>
-              <select value={o.skirt ?? ''} onchange={(e) => setOverride('skirt', (e.currentTarget.value || undefined) as SkirtMode | undefined)}>
-                <option value="">Preset</option>
-                <option value="off">None</option>
-                <option value="skirt">Skirt</option>
-                <option value="shield">Draft shield (full height)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Skirt loops</span>
-              <input type="number" min="1" max="20" step="1" placeholder="1" disabled={!o.skirt || o.skirt === 'off'} value={o.skirtLoops ?? ''} onchange={(e) => setNum('skirtLoops', e)} />
-            </label>
-            <label class="field">
-              <span>Skirt distance <i>mm</i></span>
-              <input type="number" min="0" max="60" step="0.5" placeholder="preset" disabled={o.skirt === 'off'} value={o.skirtDistance ?? ''} onchange={(e) => setNum('skirtDistance', e)} />
-            </label>
-            <label class="field">
-              <span>Skirt height <i>layers</i></span>
-              <input type="number" min="1" max="100" step="1" placeholder="preset" disabled={o.skirt === 'off' || o.skirt === 'shield'} value={o.skirtHeight ?? ''} onchange={(e) => setNum('skirtHeight', e)} />
-            </label>
-          </div>
           <h4 class="sub-head">Fans</h4>
           <div class="grid2">
             <label class="field" title="The part-cooling fan blows on the plastic as it leaves the nozzle. Turn it off for ABS, ASA, PC or nylon.">

@@ -18,6 +18,7 @@ import type {
 import type { GcodePreview } from '../../engine/gcode/parseGcode'
 import { fitsMachine, saneOverrides } from '../../../electron/slicing/presets'
 import { withQuality, type QualityContext, type QualityId } from '../../../electron/slicing/quality'
+import { withAdhesion, type AdhesionContext, type AdhesionId } from '../../../electron/slicing/adhesion'
 import { parseGcodeInWorker } from '../../engine/gcode/runParse'
 import { printCost } from '../../app/costs.svelte'
 import { recordPrint } from '../history/history.svelte'
@@ -116,7 +117,10 @@ const FEATURE_COLORS: Record<string, string> = {
   'Bottom surface': '#4d7cff',
   Bridge: '#3ddcff',
   Support: '#3ee08f',
-  'Skirt / brim': '#9aa4b2',
+  // Brims and ears stand out, so you can see they're there before printing.
+  Brim: '#b6f23a',
+  Skirt: '#d4dae3',
+  'Skirt / brim': '#b6f23a',
   'Gap infill': '#f5f5f5',
   Ironing: '#ff8ad8',
   'Prime tower': '#7fd1b9',
@@ -386,6 +390,12 @@ export function applyQuality(id: QualityId, ctx: QualityContext) {
   sl.settings.overrides = overrides
   persist()
   return adaptive
+}
+
+/** Applies a bed adhesion preset (mouse ears, brim, strong grip, raft) over the current settings. */
+export function applyAdhesion(id: AdhesionId, ctx: AdhesionContext) {
+  sl.settings.overrides = withAdhesion($state.snapshot(sl.settings.overrides) as SliceOverrides, id, ctx)
+  persist()
 }
 
 export async function installEngine() {

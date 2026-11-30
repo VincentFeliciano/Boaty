@@ -82,6 +82,8 @@ export type SkirtMode = 'off' | 'skirt' | 'shield'
 export interface SliceOverrides {
   /** The quality preset last chosen (a label only: its settings are in the fields below and `extra`). */
   quality?: 'draft' | 'fine' | 'ultra'
+  /** The bed adhesion preset last chosen (a label only, like `quality`). */
+  adhesion?: 'ears' | 'brim' | 'strong' | 'raft'
   layerHeight?: number
   infill?: number
   walls?: number

@@ -21,6 +21,7 @@ import type {
 } from '../../src/types/slicing'
 import { MAX_MODEL_BYTES, sanitizeFileName, workspaceDirs } from '../file-system'
 import { applyLayerActions, bedFromSettings, buildJobPreset, customPreset, parseCatalogLog, parseConfigBlock, pickFilament, pickProcess, stripConfChecksum, summarizeGcode, validLayerActions, withConfChecksum } from './presets'
+import { brimWidthFix } from './adhesion'
 import { BUILTIN_PRESETS, BUILTIN_REV } from './builtins'
 import { bedPolygon, buildProject3mf, maxFilament, validObjects, wantsPaintedSupportOnly } from './threemf'
 import { flashforgeMismatch, gcodeFlavorOf, gcodePreview, gxInfoFromGcode, printerModelOf, toGx, wantsGx } from '../gx'
@@ -417,19 +418,21 @@ export class SlicingEngine {
     let klipper = false
     if (req.objects?.length && !objects) return { ok: false, error: 'The plate couldn’t be prepared for slicing.' }
     let modelFile: string
+    // What the chosen presets set, before Boaty's changes.
+    let resolved: Record<string, string> = {}
+    try {
+      resolved = await this.resolve({ machine: s.machine, process: s.process, filament: s.filament })
+    } catch {
+      /* the engine reports anything wrong with the presets itself */
+    }
+    presetSupports = resolved.enable_support === '1'
+    klipper = resolved.gcode_flavor === 'klipper'
     if (objects) {
       // The plate goes over as a project (keeping positions, paint, modifiers and per-part
-      // settings), centred on the printer's bed.
+      // settings), centred on the printer's bed; the bed origin if the bed is unknown.
       let center: [number, number] = [0, 0]
-      try {
-        const resolved = await this.resolve({ machine: s.machine, process: s.process, filament: s.filament })
-        presetSupports = resolved.enable_support === '1'
-        klipper = resolved.gcode_flavor === 'klipper'
-        const bed = bedPolygon(resolved)
-        if (bed) center = bed
-      } catch {
-        /* fall back to the bed origin; the engine reports anything off the bed */
-      }
+      const bed = bedPolygon(resolved)
+      if (bed) center = bed
       modelFile = join(dir, `${stem}.3mf`)
       await writeFile(modelFile, buildProject3mf(objects, center))
     } else {
@@ -442,6 +445,8 @@ export class SlicingEngine {
     const machineJson = await readImported('machine', s.machine)
     // A printer without a heated bed never gets a bed temperature.
     let overrides = machineJson?.birdy_heated_bed === false ? { ...s.overrides, bedTemp: 0 } : (s.overrides ?? {})
+    // A chosen brim is never 0 mm wide (many printer presets ship with a width of 0).
+    overrides = brimWidthFix(overrides, resolved)
     // Painted "support here" (or an enforcer part) with supports off: support only where painted.
     if (objects && wantsPaintedSupportOnly(objects, overrides, presetSupports)) overrides = { ...overrides, extra: { ...overrides.extra, enable_support: '1', support_type: 'tree(manual)' } }
     // Klipper printers get object labels it understands, so one object can be skipped mid-print.

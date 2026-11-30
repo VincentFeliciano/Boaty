@@ -4,14 +4,14 @@ import { ACCENTS, applyAccent, applyCustomAccent, theme } from './theme.svelte'
 import { exportModel } from '../engine/exporters/exportModel'
 import { printCost } from './costs.svelte'
 import { commands, search, startTour, ui } from './commands.svelte'
-import { isFdmKind } from '../types/slicing'
+import { isFdmKind, type SliceOverrides } from '../types/slicing'
 import { setFavsOnly, setQuery, toggleFav } from '../features/models/store.svelte'
 import { browser as browserState } from '../stores/browser.svelte'
 import { bar, refreshPrinters, setBarHidden, togglePrinter } from '../features/printers/status.svelte'
 import { addShape, setTool, setSizeUnit, scaleBy, moveBy, rotateBy, undo, redo, setUniform, setDimension, writeTextOnPart, setPartColor, alignParts, splitToFit, combineParts, cutPart, hollowPart, rebuildPart, simplifyPart, smoothPart, undoEdit, arrangePlate, autoOrient, settleModel, setIsolate, splitIntoParts, checkNow, getViewer, duplicatePart, exportActive, focusMark, openModelFile, repairActive, selectPart, setXForm, ws } from '../features/workspace/store.svelte'
 import { choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel, setSetting as setResinSetting } from '../features/slicing/resin.svelte'
 import { draw as drawPicks, pick, startPick, stopPick } from '../features/slicing/resinPick.svelte'
-import { chooseGcodeFolder, chooseMachine, folderLabel, importFrom, installEngine, loadCatalog, openPrinterEditor, restartPlayback, saveGcode, seekPlayback, setPlaySpeed, setPreset, setPreviewLayer, sl, slice, togglePlayback } from '../features/slicing/store.svelte'
+import { chooseGcodeFolder, chooseMachine, clearOverrides, folderLabel, importFrom, installEngine, loadCatalog, openPrinterEditor, restartPlayback, saveGcode, seekPlayback, setPlaySpeed, setPreset, setPreviewLayer, sl, slice, togglePlayback } from '../features/slicing/store.svelte'
 import { BED, addModifier, closeModel, plateForSlicing } from '../features/workspace/store.svelte'
 import { paintOverhangs } from '../features/workspace/paint.svelte'
 import { addLayerAction, layerActionsOf } from '../features/slicing/store.svelte'
@@ -800,6 +800,39 @@ Shape {
       await new Promise((r) => setTimeout(r, 300))
       const opts = [...printerSel!.options].map((x) => x.textContent)
       console.log(`brand ${brandSel!.value}: shown="${printerSel!.selectedOptions[0]?.textContent}" options=${opts.length} megaX=${opts.some((t) => t?.includes('Mega X'))} last=${opts.at(-1)}`)
+      return
+    }
+    if (heatTool?.startsWith('adhesion:')) {
+      // "adhesion:<overrides JSON>": slice with these settings and report the brim and skirt in the G-code.
+      // "preset" clicks that Bed adhesion button; "show" stops there for a screenshot.
+      await until(() => BED.x !== 0 && !!document.querySelector('.adhesion .presets'), 60_000)
+      clearOverrides()
+      await new Promise((r) => setTimeout(r, 1500)) // the preset's values load
+      const rv = await window.api.engine.resolve({ machine: sl.settings.machine, process: sl.settings.process || undefined, filament: sl.settings.filament || undefined })
+      console.log(`adhesion resolved: filament_type=${rv.filament_type} brim_width=${rv.brim_width} keys=${Object.keys(rv).length}`)
+      await new Promise((r) => setTimeout(r, 500)) // the panel has them too
+      const { preset, show, ...rest } = JSON.parse(heatTool.slice(9)) as Record<string, unknown>
+      if (preset) [...document.querySelectorAll<HTMLButtonElement>('.adhesion .presets button')].find((b) => b.textContent?.trim().startsWith(String(preset)))?.click()
+      for (const [k, v] of Object.entries(rest)) setOverride(k as keyof SliceOverrides, v as never)
+      await new Promise((r) => setTimeout(r, 200))
+      console.log(`adhesion set: ${JSON.stringify($state.snapshot(sl.settings.overrides))} suggest=${document.querySelector('.adhesion .suggest')?.textContent?.trim()} tagged=${document.querySelector('.adhesion .tag')?.parentElement?.textContent?.trim()}`)
+      if (show) {
+        document.querySelector('.adhesion')?.scrollIntoView({ block: 'start' })
+        const more = document.querySelector<HTMLDetailsElement>('.adhesion details')
+        if (more && show === 'more') more.open = true
+        return
+      }
+      await slice()
+      if (sl.error || !sl.result?.jobId) return console.log(`adhesion: FAILED ${sl.error}`)
+      const g = new TextDecoder().decode(await window.api.engine.readGcode(sl.result.jobId))
+      const cfg = (k: string) => g.match(new RegExp(`^; ${k} = (.*)$`, 'm'))?.[1]
+      const types = [...g.matchAll(/^;TYPE:(.*)$/gm)].map((m) => m[1]!)
+      const count = (t: string) => types.filter((x) => x === t).length
+      // How far the first layer reaches, to see the brim's size.
+      const first = g.slice(0, g.search(/^;LAYER_CHANGE[\s\S]*?^;LAYER_CHANGE/m) > 0 ? g.indexOf(';LAYER_CHANGE', g.indexOf(';LAYER_CHANGE') + 1) : g.length)
+      const xs = [...first.matchAll(/^G1 X([\d.-]+) Y([\d.-]+).* E/gm)].map((m) => [+m[1]!, +m[2]!])
+      const ext = xs.length ? `${(Math.max(...xs.map((p) => p[0]!)) - Math.min(...xs.map((p) => p[0]!))).toFixed(1)}x${(Math.max(...xs.map((p) => p[1]!)) - Math.min(...xs.map((p) => p[1]!))).toFixed(1)}` : '?'
+      console.log(`adhesion: brim_type=${cfg('brim_type')} brim_width=${cfg('brim_width')} gap=${cfg('brim_object_gap')} ears=${cfg('brim_ears_max_angle')}/${cfg('brim_ears_detection_length')} skirt_loops=${cfg('skirt_loops')} skirt_distance=${cfg('skirt_distance')} raft=${cfg('raft_layers')} fanOff=${cfg('close_fan_the_first_x_layers')} w1=${cfg('initial_layer_line_width')} v1=${cfg('initial_layer_speed')} shield=${cfg('draft_shield')} | Brim=${count('Brim')} Skirt=${count('Skirt')} types=${[...new Set(types)].join(',')} firstLayer=${ext}`)
       return
     }
     if (heatTool?.startsWith('quality:')) {

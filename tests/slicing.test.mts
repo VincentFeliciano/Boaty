@@ -424,6 +424,9 @@ test('gcode: Cura markers and feature names', () => {
   assert.equal(p.features[p.featureOf[1]!], 'Top surface')
   assert.equal(normalizeFeature('support material interface'), 'Support')
   assert.equal(normalizeFeature('Custom'), 'Custom')
+  assert.equal(normalizeFeature('Brim'), 'Brim')
+  assert.equal(normalizeFeature('Skirt'), 'Skirt')
+  assert.equal(normalizeFeature('SKIRT/BRIM'), 'Skirt / brim')
 })
 
 test('gcode: speed, flow, fan, temperature, layer time and travel order per move', () => {
