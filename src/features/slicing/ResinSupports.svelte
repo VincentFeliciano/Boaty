@@ -1,12 +1,13 @@
 <script lang="ts">
   // Resin supports and rafts: presets, saved set-ups, and every setting behind them.
+  import ResinCard from './ResinCard.svelte'
   import Icon from '../../components/Icon.svelte'
   import { PATTERNS, WEAVES, type OrganicPattern, type Weave } from '../../engine/resin/organic'
   import { FILLS, type WebFill } from '../../engine/resin/web'
   import { RAFT_TYPES, type RaftType } from '../../engine/resin/rafts'
   import { SUPPORT_PRESETS, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
   import { activeModel, ws } from '../workspace/store.svelte'
-  import { applySupportPreset, applySupportProfile, clearIslandSupports, deleteSupportProfile, resetSupports, resin, saveSupportProfile, setSupport, supportPresetOf } from './resin.svelte'
+  import { addSupports, removeSupports, toggleSupportView, applySupportPreset, applySupportProfile, clearIslandSupports, deleteSupportProfile, resetSupports, resin, saveSupportProfile, setSupport, supportPresetOf } from './resin.svelte'
   import { automaticSupports, clearPicks, editSupports, pick, startPick, stopPick, undoPick, type PickKind } from './resinPick.svelte'
 
   const sup = $derived(resin.supports)
@@ -25,6 +26,13 @@
     if (el.value.trim() !== '' && Number.isFinite(v) && v >= min && v <= max) setSupport(key, v)
     else el.value = String(resin.supports[key])
   }
+  /** The supports on show: just added, or in the sliced file. */
+  const now = $derived(resin.built ?? resin.result?.support ?? null)
+  const busy = $derived(resin.building || resin.slicing || resin.orient.busy || !!resin.auto)
+  const any = $derived(sup.enabled || placed.support > 0 || placed.only || resin.islandSupports > 0)
+  const done = $derived(!!now && (sup.enabled || placed.only))
+  const spent = $derived(sup.lift <= 0 ? 'flat on the plate' : RAFT_TYPES[sup.raftType].label)
+  const STYLES = { pins: 'Pins', tree: 'Trees', organic: 'Organic lattice' }
   function save() {
     saveSupportProfile(name)
     name = ''
@@ -41,32 +49,78 @@
   <label class="check" {title}><input type="checkbox" checked={sup[key]} onchange={(e) => setSupport(key, e.currentTarget.checked)} />{label}</label>
 {/snippet}
 
-<section>
-  <h3 class="hud-label row-head">Supports &amp; raft <button class="link" onclick={resetSupports}>Reset</button></h3>
-  <label class="check">
-    <input type="checkbox" checked={sup.enabled} onchange={(e) => setSupport('enabled', e.currentTarget.checked)} />
-    Add supports <span class="dim">(leave off for pre-supported models)</span>
-  </label>
-  {#if sup.enabled}
+<ResinCard title="Supports" note={now ? `${now.count} added` : any ? 'on' : 'off'}>
+  <button class="add" disabled={!activeModel() || busy || done} onclick={() => addSupports(placed.only)} title="Adds supports wherever the model needs them, and shows them in 3D">
+    {#if resin.building}<span class="spinner"></span>Adding supports {Math.round(resin.progress * 100)}%{:else}<Icon name={done ? 'check' : 'plus'} size={15} />{done ? 'Supports added' : resin.outdated && (sup.enabled || placed.only) ? 'Update supports' : 'Add supports'}{/if}
+  </button>
+  {#if now && any}
+    <p class="state"><b>{now.count}</b> supports{now.onModel ? ` · ${now.onModel} standing on the model` : ''}{now.fixes ? ` · ${now.fixes} under islands` : ''}{now.missed ? ` · ${now.missed} spots had no room` : ''}</p>
+    <label class="check"><input type="checkbox" checked={resin.showSupports} onchange={(e) => toggleSupportView(e.currentTarget.checked)} />Show in 3D</label>
+  {:else if any && resin.outdated}
+    <p class="hint">Something changed. Update to see the new supports, or just slice: they are made again either way.</p>
+  {:else if sup.enabled}
+    <p class="hint">Supports are on. Add them now to see them first, or just slice: they are included.</p>
+  {:else if placed.support}
+    <p class="hint">Only the {placed.support} placed by hand will be used. <button class="link" onclick={() => addSupports(true)}>Show them</button></p>
+  {:else}
+    <p class="hint">None now: the model is sliced as it is, which is right for models with supports already on them.</p>
+  {/if}
+    {#if resin.islandSupports}
+      <p class="hint small">{resin.islandSupports} extra support{resin.islandSupports === 1 ? '' : 's'} under islands. <button class="link" onclick={clearIslandSupports}>Remove</button></p>
+    {/if}
+  {#if any}
+    <button class="ghost wide" disabled={busy} onclick={removeSupports}><Icon name="trash" size={12} />Remove all supports</button>
+  {/if}
+  <span class="cap">Strength</span>
     <div class="presets" role="radiogroup" aria-label="Support strength">
       {#each Object.entries(SUPPORT_PRESETS) as [id, p]}
         <button class="unit" class:on={preset === id} role="radio" aria-checked={preset === id} onclick={() => applySupportPreset(id as SupportPreset)}>{p.label}</button>
       {/each}
     </div>
-    <div class="row">
-      <select aria-label="Support set-up" value={resin.supportProfile} onchange={(e) => applySupportProfile(e.currentTarget.value)}>
-        <option value="">{Object.keys(resin.supportProfiles).length ? 'Saved set-ups…' : 'No saved set-ups'}</option>
-        {#each Object.keys(resin.supportProfiles).sort() as n}<option value={n}>{n}</option>{/each}
+</ResinCard>
+
+<ResinCard title="Add or edit by hand" note={placed.support ? `${placed.support} placed` : ''} fold="hand" open>
+  {#if now && !placed.only}
+    <button class="ghost wide" onclick={editSupports} title="Take over the supports on show and change them one by one">Edit these {now.count} one by one</button>
+  {/if}
+  <div class="row tools">
+    <button class="ghost mini-btn" class:on={picking('support')} disabled={!activeModel()} onclick={() => toggle('support')} title="Click to add, drag to move, click a ring to remove">{picking('support') ? 'Done' : placed.only ? 'Add / move' : 'Add one'}</button>
+    <button class="ghost mini-btn" class:on={picking('paint')} disabled={!activeModel()} onclick={() => toggle('paint')} title="Paint an area: supports go under it at the set spacing">{picking('paint') ? 'Done' : 'Paint area'}</button>
+    <button class="ghost mini-btn" class:on={picking('rub')} disabled={!placed.support} onclick={() => toggle('rub')} title="Rub out supports">{picking('rub') ? 'Done' : 'Rub out'}</button>
+    <button class="ghost mini-btn" class:on={picking('block')} disabled={!activeModel()} onclick={() => toggle('block')} title="Mark details automatic supports must stay off">{picking('block') ? 'Done' : 'Keep off'}</button>
+    {#if pick.undo}<button class="ghost mini-btn undo" onclick={undoPick}><Icon name="undo" size={12} />Undo</button>{/if}
+  </div>
+  {#if picking('support') || picking('paint')}
+    <label class="field">
+      <span>Size of new supports</span>
+      <select value={String(pick.size)} onchange={(e) => (pick.size = Number(e.currentTarget.value))}>
+        <option value="0.6">Fine (60%)</option>
+        <option value="1">Normal</option>
+        <option value="1.5">Strong (150%)</option>
+        <option value="2.2">Anchor (220%)</option>
       </select>
-      {#if resin.supportProfile}
-        <button class="ghost mini-btn" title="Save these settings over {resin.supportProfile}" onclick={() => saveSupportProfile(resin.supportProfile)}>Update</button>
-        <button class="ghost mini-btn" aria-label="Delete set-up" title="Delete {resin.supportProfile}" onclick={() => deleteSupportProfile(resin.supportProfile)}><Icon name="trash" size={12} /></button>
-      {/if}
-    </div>
-    <div class="row">
-      <input type="text" maxlength="60" placeholder="Save this set-up as…" bind:value={name} onkeydown={(e) => e.key === 'Enter' && save()} />
-      <button class="ghost mini-btn" disabled={!name.trim()} onclick={save}>Save</button>
-    </div>
+    </label>
+  {/if}
+  {#if placed.only}
+    <p class="hint small">{placed.support} supports, edited by hand. <button class="link" onclick={automaticSupports}>Back to automatic</button></p>
+  {:else if placed.support}
+    <p class="hint small">{placed.support} placed by hand <button class="link" onclick={() => clearPicks('support')}>Clear</button></p>
+  {/if}
+  {#if placed.block}<p class="hint small">{placed.block} spots kept clear <button class="link" onclick={() => clearPicks('block')}>Clear</button></p>{/if}
+  {#if picking('support')}<p class="hint small">Click the model to add a support, drag a ring to move it, click a ring to take it away. Amber rings are stronger, blue ones finer.</p>{/if}
+  {#if picking('paint')}<p class="hint small">Drag over an overhang: supports go under it, {Math.max(0.6, sup.spacing)} mm apart.</p>{/if}
+  {#if picking('rub') || picking('paint')}
+    <label class="field"><span>Brush radius <i>mm</i></span><input type="number" min="0.5" max="20" step="0.5" value={pick.blockR} onchange={(e) => { const v = Number(e.currentTarget.value); if (v >= 0.5 && v <= 20) pick.blockR = v }} /></label>
+  {/if}
+  {#if picking('block')}
+    <p class="hint small">Click faces and details that must stay free of automatic supports. Supports you place yourself, and ones that clear an island, still go there.</p>
+    <label class="field"><span>Keep clear around it <i>mm</i></span><input type="number" min="0.5" max="20" step="0.5" value={pick.blockR} onchange={(e) => { const v = Number(e.currentTarget.value); if (v >= 0.5 && v <= 20) pick.blockR = v }} /></label>
+  {/if}
+</ResinCard>
+
+<h4 class="group">Settings <button class="link" onclick={resetSupports}>Reset all</button></h4>
+
+<ResinCard title="Style" note={STYLES[sup.style]} fold="style" open>
     <div class="grid2">
       <label class="field" title="Organic: a smooth web of rounded cells, or flowing posts woven into each other. Pins stand alone. Trees share trunks: fewer feet, less resin, less to clean up.">
         <span>Style</span>
@@ -103,14 +157,16 @@
           </select>
         </label>
       {/if}
+    </div>
+</ResinCard>
+
+<ResinCard title="Size and spacing" note="{sup.tip} mm tips, {sup.spacing} mm apart" fold="size">
+    <div class="grid2">
       {@render field('spacing', 'Spacing', 'mm', 1, 10, 0.5, 'Distance between supports under flat areas. Closer holds better.')}
       {@render field('tip', 'Tip size', 'mm', 0.1, 1.5, 0.05, 'Width where the support touches the model. Smaller leaves smaller marks.')}
       {@render field('angle', 'Support below', '°', 10, 80, 5, 'Surfaces flatter than this get supports')}
-      {@render field('lift', 'Lift off plate', 'mm, 0 = flat', 0, 30, 0.5, 'How far the model is raised. 0 prints it straight on the plate, with supports only under overhangs.')}
       {@render field('shaft', 'Post', 'mm, 0 = auto', 0, 3, 0.1, '0 sizes each post by its height')}
     </div>
-    <details class="more">
-      <summary>Tips, posts and placement</summary>
       <div class="grid2">
         <label class="field" title="A ball tip breaks off more cleanly; a cone is the usual shape">
           <span>Tip shape</span>
@@ -123,6 +179,9 @@
         {@render field('tipLength', 'Tip length', 'mm', 0.5, 8, 0.1)}
         {@render field('foot', 'Foot', 'mm, 0 = auto', 0, 12, 0.5, 'Width of the foot on the raft')}
       </div>
+</ResinCard>
+
+<ResinCard title="Placement" fold="place">
       {@render check('follow', 'Tips square to the surface', 'Tips meet slopes head on, for cleaner marks and a better hold')}
       {@render check('avoid', 'Lean around the model', 'Posts lean out to reach the plate instead of standing on the model')}
       {@render check('onModel', 'Allow standing on the model', 'Where the plate can’t be reached. Off leaves those spots without a support.')}
@@ -131,8 +190,10 @@
       {#if sup.style === 'organic' && sup.pattern !== 'woven'}{@render check('webFewer', 'Fewer contact points', 'A quarter more room between contact points. Lowest points, edges and islands are still supported. Turn off for heavy or flat parts.')}{/if}
       {#if sup.style !== 'organic'}{@render check('brace', 'Cross-brace tall supports', 'Zigzag bars between tall neighbours stop them swaying')}{/if}
       {@render check('autoIslands', 'Clear islands automatically', 'Looks for spots that start in mid-air and adds a support under each, until none are left')}
-    </details>
-    <h4 class="sub-head">Raft</h4>
+</ResinCard>
+
+<ResinCard title="Raft and lift" note={sup.lift > 0 ? `${sup.lift} mm, ${spent}` : spent} fold="raft">
+      {@render field('lift', 'Lift off plate', 'mm, 0 = flat', 0, 30, 0.5, 'How far the model is raised. 0 prints it straight on the plate, with supports only under overhangs.')}
     {#if sup.lift <= 0}
       <p class="hint small">Flat on the plate: each support stands on its own foot.</p>
     {:else}
@@ -151,79 +212,85 @@
         {#if lattice && sup.raftType !== 'beams'}{@render field('raftCell', 'Cell size', 'mm', 1.5, 25, 0.5, 'Distance between bars (or holes)')}{/if}
       </div>
     {/if}
-    {#if resin.islandSupports}
-      <p class="hint small">{resin.islandSupports} extra support{resin.islandSupports === 1 ? '' : 's'} under islands. <button class="link" onclick={clearIslandSupports}>Remove</button></p>
-    {/if}
-  {/if}
-  <h4 class="sub-head">By hand</h4>
-  {#if resin.result?.support && !placed.only}
-    <button class="ghost wide" onclick={editSupports} title="Take over the {resin.result.support.count} supports of this slice and change them one by one">Edit these {resin.result.support.count} supports</button>
-  {/if}
-  <div class="row tools">
-    <button class="ghost mini-btn" class:on={picking('support')} disabled={!activeModel()} onclick={() => toggle('support')} title="Click to add, drag to move, click a ring to remove">{picking('support') ? 'Done' : placed.only ? 'Add / move' : 'Place'}</button>
-    <button class="ghost mini-btn" class:on={picking('paint')} disabled={!activeModel()} onclick={() => toggle('paint')} title="Paint an area: supports go under it at the set spacing">{picking('paint') ? 'Done' : 'Paint'}</button>
-    <button class="ghost mini-btn" class:on={picking('rub')} disabled={!placed.support} onclick={() => toggle('rub')} title="Rub out supports">{picking('rub') ? 'Done' : 'Rub out'}</button>
-    <button class="ghost mini-btn" class:on={picking('block')} disabled={!activeModel()} onclick={() => toggle('block')} title="Mark details automatic supports must stay off">{picking('block') ? 'Done' : 'Keep off'}</button>
-    <button class="ghost mini-btn" disabled={!pick.undo} aria-label="Undo" title="Undo" onclick={undoPick}><Icon name="undo" size={12} /></button>
-  </div>
-  {#if picking('support') || picking('paint')}
-    <label class="field">
-      <span>Size of new supports</span>
-      <select value={String(pick.size)} onchange={(e) => (pick.size = Number(e.currentTarget.value))}>
-        <option value="0.6">Fine (60%)</option>
-        <option value="1">Normal</option>
-        <option value="1.5">Strong (150%)</option>
-        <option value="2.2">Anchor (220%)</option>
+</ResinCard>
+
+<ResinCard title="Saved set-ups" note={resin.supportProfile} fold="setups">
+    <div class="row">
+      <select aria-label="Support set-up" value={resin.supportProfile} onchange={(e) => applySupportProfile(e.currentTarget.value)}>
+        <option value="">{Object.keys(resin.supportProfiles).length ? 'Saved set-ups…' : 'No saved set-ups'}</option>
+        {#each Object.keys(resin.supportProfiles).sort() as n}<option value={n}>{n}</option>{/each}
       </select>
-    </label>
-  {/if}
-  {#if placed.only}
-    <p class="hint small">{placed.support} supports, edited by hand. <button class="link" onclick={automaticSupports}>Back to automatic</button></p>
-  {:else if placed.support}
-    <p class="hint small">{placed.support} placed by hand <button class="link" onclick={() => clearPicks('support')}>Clear</button></p>
-  {/if}
-  {#if placed.block}<p class="hint small">{placed.block} spots kept clear <button class="link" onclick={() => clearPicks('block')}>Clear</button></p>{/if}
-  {#if picking('support')}<p class="hint small">Click the model to add a support, drag a ring to move it, click a ring to take it away. Amber rings are stronger, blue ones finer.</p>{/if}
-  {#if picking('paint')}<p class="hint small">Drag over an overhang: supports go under it, {Math.max(0.6, sup.spacing)} mm apart.</p>{/if}
-  {#if picking('rub') || picking('paint')}
-    <label class="field"><span>Brush radius <i>mm</i></span><input type="number" min="0.5" max="20" step="0.5" value={pick.blockR} onchange={(e) => { const v = Number(e.currentTarget.value); if (v >= 0.5 && v <= 20) pick.blockR = v }} /></label>
-  {/if}
-  {#if picking('block')}
-    <p class="hint small">Click faces and details that must stay free of automatic supports. Supports you place yourself, and ones that clear an island, still go there.</p>
-    <label class="field"><span>Keep clear around it <i>mm</i></span><input type="number" min="0.5" max="20" step="0.5" value={pick.blockR} onchange={(e) => { const v = Number(e.currentTarget.value); if (v >= 0.5 && v <= 20) pick.blockR = v }} /></label>
-  {/if}
-</section>
+      {#if resin.supportProfile}
+        <button class="ghost mini-btn" title="Save these settings over {resin.supportProfile}" onclick={() => saveSupportProfile(resin.supportProfile)}>Update</button>
+        <button class="ghost mini-btn" aria-label="Delete set-up" title="Delete {resin.supportProfile}" onclick={() => deleteSupportProfile(resin.supportProfile)}><Icon name="trash" size={12} /></button>
+      {/if}
+    </div>
+    <div class="row">
+      <input type="text" maxlength="60" placeholder="Save this set-up as…" bind:value={name} onkeydown={(e) => e.key === 'Enter' && save()} />
+      <button class="ghost mini-btn" disabled={!name.trim()} onclick={save}>Save</button>
+    </div>
+</ResinCard>
 
 <style>
-  section {
-    padding: 12px 0;
-    border-bottom: 1px solid var(--border);
-  }
-  h3 {
-    margin: 0 0 8px;
-  }
-  .row-head {
+  .add {
     display: flex;
     align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    height: 36px;
+    margin-bottom: 8px;
+    border: 1px solid var(--accent);
+    border-radius: var(--r-md);
+    background: rgba(var(--accent-rgb), 0.14);
+    color: var(--accent);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
   }
-  .row-head .link {
-    margin-left: auto;
+  .add:hover:not(:disabled) {
+    background: rgba(var(--accent-rgb), 0.24);
+    box-shadow: var(--glow-sm);
   }
-  .sub-head {
-    margin: 12px 0 6px;
+  .add:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .state {
+    margin: 0 0 4px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+  .state b {
+    color: var(--text);
+  }
+  .cap {
+    display: block;
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .group {
+    display: flex;
+    align-items: baseline;
+    margin: 18px 2px 0;
     font-size: 11px;
     font-weight: 600;
     color: var(--muted);
     text-transform: uppercase;
     letter-spacing: 0.08em;
   }
+  .group .link {
+    margin-left: auto;
+    text-transform: none;
+    letter-spacing: 0;
+  }
   .hint {
     margin: 4px 0 8px;
     font-size: 11px;
     line-height: 1.4;
-    color: var(--faint);
-  }
-  .dim {
     color: var(--faint);
   }
   .link {
@@ -247,10 +314,18 @@
     white-space: nowrap;
   }
   .tools {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .tools .undo {
+    grid-column: 1 / -1;
+  }
+  .tools .mini-btn {
+    justify-content: center;
   }
   .wide {
     width: 100%;
+    justify-content: center;
     margin-bottom: 8px;
   }
   .mini-btn.on {
@@ -330,14 +405,5 @@
   input:focus {
     border-color: var(--neon-line);
     box-shadow: var(--glow-sm);
-  }
-  .more {
-    margin: 2px 0 6px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .more summary {
-    cursor: pointer;
-    padding: 4px 0;
   }
 </style>

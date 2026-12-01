@@ -59,7 +59,7 @@ export function undoPick() {
   changed()
 }
 function changed() {
-  if (resin.result) clearResult()
+  if (resin.result || resin.built) clearResult()
   draw()
 }
 function drop() {
@@ -101,9 +101,9 @@ export function startPick(kind: PickKind) {
   draw()
 }
 
-/** Takes over the supports of the last slice, to edit one by one. */
+/** Takes over the supports on show, to edit one by one. */
 export function editSupports() {
-  const spots = resin.result?.support?.spots
+  const spots = (resin.built ?? resin.result?.support)?.spots
   if (!spots) return
   if (pick.modelId !== ws.activeId) {
     drop()
@@ -166,7 +166,7 @@ export function onResinPick(kind: 'down' | 'move' | 'up' | 'hover', hit: Surface
       if (!drag.moved && gap(d, p) < 0.4) return
       drag.moved = true
       pick.supports[drag.i] = { ...p, k: d.k }
-      if (resin.result) clearResult()
+      if (resin.result || resin.built) clearResult()
       soon()
     } else if (stroke) brush(p)
     return
@@ -211,7 +211,7 @@ function brush(p: Spot) {
       }
     if (!added) return
   }
-  if (resin.result) clearResult()
+  if (resin.result || resin.built) clearResult()
   soon()
 }
 

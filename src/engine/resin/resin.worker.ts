@@ -1,6 +1,6 @@
 import { exposureTest } from './exposureTest'
 import type { ResinPrinter, ResinSettings } from './printers'
-import { sliceSupported } from './pipeline'
+import { sliceSupported, supportsWithoutIslands } from './pipeline'
 import { measureResin, rankResin, type OrientJob, type ResinOrient } from './orient'
 import type { HollowSettings, ResinOutput } from './slice'
 import { planVents, type Vec, type Vent } from './vents'
@@ -8,7 +8,7 @@ import type { SupportSettings } from './supports'
 
 export interface ResinWorkerJob {
   /** 'test' builds the exposure test print instead of slicing a model. */
-  kind?: 'slice' | 'test' | 'orient' | 'vents'
+  kind?: 'slice' | 'test' | 'orient' | 'vents' | 'supports'
   /** For 'orient': what to aim for and with which triangles. */
   orient?: OrientJob
   /** Binary STL of the model as placed in the workspace (not used for the test print). */
@@ -30,6 +30,12 @@ export interface ResinWorkerOutput extends ResinOutput {
   /** Supports Boaty added: how many, how many stand on the model, the lift, and their triangles for the 3D view. */
   support?: { count: number; onModel: number; missed: number; lift: number; preview: Float32Array; spots: Float32Array }
   islandFixes?: number
+}
+
+/** Supports on their own, before slicing. */
+export interface SupportsResult {
+  support: NonNullable<ResinWorkerOutput['support']>
+  islandFixes: number
 }
 
 export interface OrientResult {
@@ -77,6 +83,14 @@ self.onmessage = (e: MessageEvent<ResinWorkerJob>) => {
       return
     }
     let last = 0
+    if (job.kind === 'supports' && job.supports) {
+      const { gen, fixes } = supportsWithoutIslands(stlTriangles(job.stl), job.supports, job.settings.layerHeight, job.settings, (done) => {
+        if (done - last >= 0.01) self.postMessage({ progress: (last = done) })
+      })
+      const result: SupportsResult = { support: { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports, spots: gen.spots }, islandFixes: fixes }
+      self.postMessage({ result }, { transfer: [gen.supports.buffer as ArrayBuffer] })
+      return
+    }
     const { support: gen, ...sliced } = sliceSupported({ ...job, cups: true }, stlTriangles(job.stl), job.supports, (done) => {
       if (done - last >= 0.01 || done === 1) {
         last = done

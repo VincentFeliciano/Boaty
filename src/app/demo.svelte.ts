@@ -9,7 +9,7 @@ import { setFavsOnly, setQuery, toggleFav } from '../features/models/store.svelt
 import { browser as browserState } from '../stores/browser.svelte'
 import { bar, refreshPrinters, setBarHidden, togglePrinter } from '../features/printers/status.svelte'
 import { activeParts, addShape, setTool, setSizeUnit, scaleBy, moveBy, rotateBy, undo, redo, setUniform, setDimension, writeTextOnPart, setPartColor, alignParts, splitToFit, combineParts, cutPart, hollowPart, rebuildPart, simplifyPart, smoothPart, undoEdit, arrangePlate, autoOrient, settleModel, setIsolate, splitIntoParts, checkNow, getViewer, duplicatePart, exportActive, focusMark, openModelFile, repairActive, selectPart, setXForm, ws } from '../features/workspace/store.svelte'
-import { autoPrepare, drainCups, pickOrientation, resetSupports, zoomLayer, dabLayers, undoLayerEdit, clickIsland, deleteIsland, choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel, setSetting as setResinSetting } from '../features/slicing/resin.svelte'
+import { addSupports, goStep, removeSupports, type ResinStep, autoPrepare, drainCups, pickOrientation, resetSupports, zoomLayer, dabLayers, undoLayerEdit, clickIsland, deleteIsland, choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel, setSetting as setResinSetting } from '../features/slicing/resin.svelte'
 import { draw as drawPicks, pick, startPick, stopPick, editSupports, automaticSupports, onResinPick, undoPick } from '../features/slicing/resinPick.svelte'
 import { chooseGcodeFolder, chooseMachine, clearOverrides, folderLabel, importFrom, installEngine, loadCatalog, openPrinterEditor, restartPlayback, saveGcode, seekPlayback, setPlaySpeed, setPreset, setPreviewLayer, sl, slice, togglePlayback } from '../features/slicing/store.svelte'
 import { BED, addModifier, closeModel, plateForSlicing } from '../features/workspace/store.svelte'
@@ -80,6 +80,49 @@ async function showResinEdit(what: string) {
   resetSupports()
   setHollow('enabled', false)
   setSupport('enabled', true)
+  goStep(what === 'batch' || what === 'layers' || what === 'run' ? 'print' : what === 'bands' ? 'setup' : 'supports')
+  if (what.startsWith('step-')) {
+    setSupport('enabled', false)
+    const [, step, how] = what.split('-')
+    goStep(step as ResinStep)
+    if (how === 'add') {
+      await addSupports()
+      const built = resin.built?.count
+      setSupport('tip', 0.5)
+      const after = `${resin.built} outdated=${resin.outdated}`
+      await addSupports()
+      console.log(`resin add: ${built} changed=${after} again=${resin.built?.count} error=${resin.error}`)
+    }
+    if (how === 'slice') {
+      await addSupports()
+      const built = resin.built?.count
+      await sliceResinModel()
+      console.log(`resin add then slice: built=${built} sliced=${resin.result?.support?.count}`)
+    }
+    if (how === 'hand') {
+      await addSupports()
+      const spot = [...resin.built!.spots.slice(80, 83)]
+      removeSupports()
+      const s = { ...pick }
+      startPick('support')
+      pick.supports.push({ x: spot[0]!, y: spot[1]!, z: spot[2]!, k: 1 })
+      stopPick()
+      await addSupports(true)
+      const one = resin.built?.count
+      await addSupports()
+      const all = resin.built?.count
+      removeSupports()
+      console.log(`resin hand: was=${s.supports.length} one=${one} all=${all} removed=${resin.built} on=${resin.supports.enabled} placed=${pick.supports.length}`)
+    }
+    if (how === 'low') {
+      await wait(200)
+      document.querySelectorAll<HTMLDetailsElement>('.sidebar details').forEach((d) => (d.open = true))
+      await wait(200)
+      const sc = document.querySelector('.sidebar .scroll')!
+      sc.scrollTop = (what.endsWith('2') ? 1 : 0.45) * sc.scrollHeight
+    }
+    return wait(500)
+  }
   if (what === 'web') {
     setSupport('style', 'organic')
     await wait(200)
@@ -814,6 +857,9 @@ Shape {
         for (const [k, v] of Object.entries(set ? (JSON.parse(set) as object) : {})) setSupport(k as never, v as never)
         setHollow('enabled', false)
         await autoPrepare()
+        console.log(`resin auto supports: built=${resin.built?.count} fixes=${resin.built?.fixes} error=${resin.error}`)
+        await sliceResinModel()
+        goStep('print')
         const a = resin.result
         console.log(`resin auto: error=${resin.error ?? resin.orient.error} picked=${resin.orient.picked} of ${resin.orient.choices.length} before=${JSON.stringify(resin.orient.now && { o: Math.round(resin.orient.now.overhang), s: resin.orient.now.starts, p: Math.round(resin.orient.now.peak), h: Math.round(resin.orient.now.height) })} best=${JSON.stringify(resin.orient.choices.slice(0, 1).map((c) => ({ o: Math.round(c.overhang), s: c.starts, p: Math.round(c.peak), h: Math.round(c.height), fits: c.fits })))}`)
         console.log(`resin auto result: ${JSON.stringify({ support: a?.support && { count: a.support.count, onModel: a.support.onModel, missed: a.support.missed }, islands: a?.islandCount, where: a?.islands.slice(0, 3), cups: a?.cups.length, ml: a && +(a.volumeMm3 / 1000).toFixed(1), score: a?.check?.score, findings: a?.check?.findings.map((f) => f.text) })} in ${Math.round(performance.now() - t0)} ms`)

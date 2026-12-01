@@ -1,5 +1,6 @@
 <script lang="ts">
   // Recipes and batch slicing for resin.
+  import ResinCard from './ResinCard.svelte'
   import Icon from '../../components/Icon.svelte'
   import { ORIENT_GOALS, type OrientGoal } from '../../engine/resin/orient'
   import { activeModel } from '../workspace/store.svelte'
@@ -8,7 +9,7 @@
 
   let name = $state('')
   let input = $state<HTMLInputElement>()
-  const busy = $derived(batch.running || resin.slicing || resin.orient.busy || !!resin.auto)
+  const busy = $derived(batch.running || resin.slicing || resin.building || resin.orient.busy || !!resin.auto)
   const left = $derived(batch.items.filter((i) => i.state === 'waiting' || i.state === 'failed').length)
   function save() {
     saveRecipe(name)
@@ -16,9 +17,7 @@
   }
 </script>
 
-<section>
-  <details>
-    <summary class="hud-label">Recipes &amp; batch</summary>
+<ResinCard title="Many files at once" note="recipes and batch" fold="batch">
     <p class="hint">A recipe is a saved way of getting models ready. Run it on this model, or on many files at once.</p>
     <div class="row">
       <select aria-label="Recipe" value={batch.name} disabled={busy} onchange={(e) => pickRecipe(e.currentTarget.value)}>
@@ -52,7 +51,7 @@
       <input type="text" maxlength="60" placeholder="Save this recipe as…" bind:value={name} onkeydown={(e) => e.key === 'Enter' && save()} />
       <button class="ghost mini" disabled={!name.trim()} onclick={save}>Save</button>
     </div>
-    <button class="ghost wide" disabled={!activeModel() || busy} onclick={runRecipe}>Run on this model</button>
+    <button class="ghost wide" disabled={!activeModel() || busy} onclick={runRecipe} title="Gets the open model ready as the recipe says, and slices it">Run recipe on this model</button>
     <input bind:this={input} type="file" multiple hidden accept=".stl,.obj,.3mf,.ply,.glb,.gltf" onchange={(e) => { addFiles(e.currentTarget.files); e.currentTarget.value = '' }} />
     <div class="row">
       <button class="ghost wide" disabled={batch.running} onclick={() => input?.click()}><Icon name="plus" size={12} />Add files</button>
@@ -74,17 +73,9 @@
         <button class="primary wide" disabled={!left || busy} onclick={runBatch}>Slice {left} file{left === 1 ? '' : 's'} into a folder…</button>
       {/if}
     {/if}
-  </details>
-</section>
+</ResinCard>
 
 <style>
-  section {
-    padding: 12px 0;
-    border-bottom: 1px solid var(--border);
-  }
-  summary {
-    cursor: pointer;
-  }
   .hint {
     margin: 8px 0;
     font-size: 11px;
@@ -104,6 +95,7 @@
   }
   .wide {
     width: 100%;
+    justify-content: center;
     margin-top: 4px;
   }
   .row .wide {

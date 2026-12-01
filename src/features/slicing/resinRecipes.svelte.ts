@@ -2,7 +2,7 @@
 import { formatFromName } from '../../types/ipc'
 import { activate, closeModel, openDroppedFile, setLayoutWorkspace, ws } from '../workspace/store.svelte'
 import type { OrientGoal } from '../../engine/resin/orient'
-import { applyProfile, applySupportProfile, autoPrepare, cancelResinSlice, clearResult, orientForResin, resin, resinFile, setHollow, setOrientGoal, setSupport, sliceResinModel } from './resin.svelte'
+import { applyProfile, applySupportProfile, cancelResinSlice, clearResult, orientForResin, resin, resinFile, setHollow, setOrientGoal, setSupport, sliceResinModel } from './resin.svelte'
 
 export interface Recipe {
   orient: boolean
@@ -75,11 +75,10 @@ function apply(r: Recipe) {
 export async function runRecipe() {
   const r = $state.snapshot(batch.recipe)
   apply(r)
-  if (r.orient && r.supports) await autoPrepare()
-  else {
-    if (r.orient) await orientForResin()
-    if (!resin.orient.error) await sliceResinModel()
-  }
+  if (r.orient) await orientForResin()
+  if (resin.orient.error) return
+  if (r.orient && r.supports && !resin.supports.autoIslands) setSupport('autoIslands', true)
+  await sliceResinModel()
 }
 
 export function addFiles(list: FileList | null) {

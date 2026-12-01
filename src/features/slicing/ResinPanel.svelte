@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { sl } from './store.svelte'
   import Icon from '../../components/Icon.svelte'
+  import ResinCard from './ResinCard.svelte'
   import ResinOrient from './ResinOrient.svelte'
   import ResinSupports from './ResinSupports.svelte'
   import ResinLayers from './ResinLayers.svelte'
@@ -34,6 +35,8 @@
     supportIslands,
     deleteIsland,
     sliceResinModel,
+    goStep,
+    type ResinStep,
   } from './resin.svelte'
   import { clearPicks, pick, startPick, stopPick, type PickKind } from './resinPick.svelte'
 
@@ -67,8 +70,23 @@
 
   // A result belongs to the model it was sliced from.
   $effect(() => {
-    if (r && r.modelId !== ws.activeId) clearResult()
+    if ((r && r.modelId !== ws.activeId) || (resin.built && resin.built.modelId !== ws.activeId)) clearResult()
   })
+
+  const STEPS: [ResinStep, string][] = [
+    ['setup', 'Setup'],
+    ['model', 'Model'],
+    ['supports', 'Supports'],
+    ['print', 'Print'],
+  ]
+  async function slice() {
+    await sliceResinModel()
+    if (resin.result) goStep('print')
+  }
+  async function testPrint() {
+    await makeExposureTest()
+    if (resin.result) goStep('print')
+  }
 
   const num = (e: Event) => Number((e.currentTarget as HTMLInputElement).value)
   function setNum<K extends keyof ResinSettings>(key: K, e: Event, min: number, max: number) {
@@ -87,16 +105,22 @@
     return h ? `${h}h ${m}m` : `${m}m`
   }
   const pct = (n: number) => `${Math.round(n * 100)}%`
-  const placed = $derived(pick.modelId === ws.activeId ? { drain: pick.drains.length } : { drain: 0 })
+  const placed = $derived(pick.modelId === ws.activeId ? { drain: pick.drains.length, support: pick.supports.length } : { drain: 0, support: 0 })
   const togglePick = (k: PickKind) => (pick.kind === k && ws.tool === 'pin' ? stopPick() : startPick(k))
 </script>
 
+<div class="steps" role="tablist" aria-label="Resin steps">
+  {#each STEPS as [id, label], i}
+    <button role="tab" aria-selected={resin.step === id} class:on={resin.step === id} onclick={() => goStep(id)}><i>{i + 1}</i>{label}</button>
+  {/each}
+</div>
+
 <div class="scroll">
-  <section>
-    <h3 class="hud-label">Resin printer</h3>
+  {#if resin.step === 'setup'}
+    <p class="lead">Your printer and resin. Set once, then move on.</p>
+    <ResinCard title="Printer" note={printer.name} fold="printer" open>
     <label class="field">
-      <span>Printer</span>
-      <select value={resin.printerId} onchange={(e) => choosePrinter(e.currentTarget.value)}>
+      <select aria-label="Printer" value={resin.printerId} onchange={(e) => choosePrinter(e.currentTarget.value)}>
         {#each RESIN_PRINTERS as p}<option value={p.id}>{p.name}</option>{/each}
         <option value="custom">Custom (type the screen specs)</option>
       </select>
@@ -120,17 +144,10 @@
       </label>
     {/if}
     <p class="hint small">Writes {RESIN_FORMATS[formatOf(printer)].label} files. Check that the screen resolution matches your printer’s; it won’t open a file made for a different screen.</p>
-  </section>
+    </ResinCard>
 
-  <ResinOrient />
-  <ResinBatch />
-
-  <section>
-    <h3 class="hud-label row-head">
-      Exposure
-      <span class="dim">from your resin’s bottle or test print</span>
-      <button class="link" onclick={resetSettings}>Reset</button>
-    </h3>
+    <ResinCard title="Resin and exposure" note={resin.profile}>
+      <p class="hint small gap">Take these from your resin’s bottle or a test print.</p>
     <div class="profiles">
       <select aria-label="Resin profile" value={resin.profile} onchange={(e) => applyProfile(e.currentTarget.value)}>
         <option value="">{Object.keys(resin.profiles).length ? 'Resin profile…' : 'No saved resin profiles'}</option>
@@ -150,18 +167,27 @@
       <label class="field"><span>Exposure <i>s</i></span><input type="number" min="0.1" max="60" step="0.1" value={s.exposure} onchange={(e) => setNum('exposure', e, 0.1, 60)} /></label>
       <label class="field"><span>Bottom exposure <i>s</i></span><input type="number" min="1" max="200" step="1" value={s.bottomExposure} onchange={(e) => setNum('bottomExposure', e, 1, 200)} /></label>
       <label class="field"><span>Bottom layers</span><input type="number" min="1" max="50" step="1" value={s.bottomLayers} onchange={(e) => setNum('bottomLayers', e, 1, 50)} /></label>
+    </div>
+      <p class="right"><button class="link" onclick={resetSettings}>Reset all print settings</button></p>
+    </ResinCard>
+
+    <ResinCard title="New resin?" note="exposure test print" fold="test">
+    <p class="hint">
+      Print the exposure test: five small pieces side by side, from 60% to 140% of the exposure above. Pick the one with crisp pins and open holes,
+      then use its time.
+    </p>
+    <button class="ghost wide test-btn" disabled={resin.slicing} onclick={testPrint}><Icon name="target" size={14} />Make exposure test print</button>
+    </ResinCard>
+
+    <ResinCard title="Lift and waits" note="{s.liftDistance} mm at {s.liftSpeed} mm/min" fold="lift">
+    <div class="grid2">
       <label class="field"><span>Lift <i>mm</i></span><input type="number" min="1" max="20" step="0.5" value={s.liftDistance} onchange={(e) => setNum('liftDistance', e, 1, 20)} /></label>
       <label class="field"><span>Lift speed <i>mm/min</i></span><input type="number" min="10" max="600" step="5" value={s.liftSpeed} onchange={(e) => setNum('liftSpeed', e, 10, 600)} /></label>
       <label class="field"><span>Bottom lift <i>mm</i></span><input type="number" min="1" max="20" step="0.5" value={s.bottomLiftDistance} onchange={(e) => setNum('bottomLiftDistance', e, 1, 20)} /></label>
       <label class="field"><span>Bottom lift speed <i>mm/min</i></span><input type="number" min="10" max="600" step="5" value={s.bottomLiftSpeed} onchange={(e) => setNum('bottomLiftSpeed', e, 10, 600)} /></label>
       <label class="field"><span>Retract speed <i>mm/min</i></span><input type="number" min="10" max="600" step="5" value={s.retractSpeed} onchange={(e) => setNum('retractSpeed', e, 10, 600)} /></label>
       <label class="field"><span>Light-off wait <i>s</i></span><input type="number" min="0" max="30" step="0.1" value={s.lightOff} onchange={(e) => setNum('lightOff', e, 0, 30)} /></label>
-      <label class="field" title="Layers after the bottom ones whose exposure steps down evenly to the normal exposure"><span>Transition layers</span><input type="number" min="0" max="50" step="1" value={s.transitionLayers} onchange={(e) => setNum('transitionLayers', e, 0, 50)} /></label>
-      <label class="field" title="UV light power for normal layers: 255 is full power"><span>Light power <i>1–255</i></span><input type="number" min="1" max="255" step="1" value={s.lightPwm} onchange={(e) => setNum('lightPwm', e, 1, 255)} /></label>
-      <label class="field" title="UV light power for the bottom layers"><span>Bottom light power <i>1–255</i></span><input type="number" min="1" max="255" step="1" value={s.bottomLightPwm} onchange={(e) => setNum('bottomLightPwm', e, 1, 255)} /></label>
     </div>
-    <details class="more">
-      <summary>Two-stage lift and waits</summary>
       <p class="hint small">Lift slowly off the film, then fast; come back fast, then slowly for the last part. 0 mm turns a second stage off.</p>
       <div class="grid2">
         <label class="field"><span>Second lift <i>mm</i></span><input type="number" min="0" max="20" step="0.5" value={s.lift2Distance} onchange={(e) => setNum('lift2Distance', e, 0, 20)} /></label>
@@ -172,7 +198,14 @@
         <label class="field"><span>Wait after lift <i>s</i></span><input type="number" min="0" max="30" step="0.1" value={s.restAfterLift} onchange={(e) => setNum('restAfterLift', e, 0, 30)} /></label>
         <label class="field"><span>Wait after retract <i>s</i></span><input type="number" min="0" max="30" step="0.1" value={s.restAfterRetract} onchange={(e) => setNum('restAfterRetract', e, 0, 30)} /></label>
       </div>
-    </details>
+    </ResinCard>
+
+    <ResinCard title="Light and edges" note={s.antialias ? 'smooth edges' : ''} fold="light">
+    <div class="grid2">
+      <label class="field" title="Layers after the bottom ones whose exposure steps down evenly to the normal exposure"><span>Transition layers</span><input type="number" min="0" max="50" step="1" value={s.transitionLayers} onchange={(e) => setNum('transitionLayers', e, 0, 50)} /></label>
+      <label class="field" title="UV light power for normal layers: 255 is full power"><span>Light power <i>1–255</i></span><input type="number" min="1" max="255" step="1" value={s.lightPwm} onchange={(e) => setNum('lightPwm', e, 1, 255)} /></label>
+      <label class="field" title="UV light power for the bottom layers"><span>Bottom light power <i>1–255</i></span><input type="number" min="1" max="255" step="1" value={s.bottomLightPwm} onchange={(e) => setNum('bottomLightPwm', e, 1, 255)} /></label>
+    </div>
     <label class="check">
       <input type="checkbox" checked={s.antialias} onchange={(e) => setSetting('antialias', e.currentTarget.checked)} />
       Smooth edges (anti-aliasing)
@@ -189,8 +222,13 @@
       <label class="field" title="Extra on the bottom layers only. Their long exposure makes them bulge (elephant foot): try −0.1"><span>Bottom layers XY <i>mm</i></span><input type="number" min="-0.5" max="0.3" step="0.01" value={s.bottomXyComp ?? 0} onchange={(e) => setNum('bottomXyComp', e, -0.5, 0.3)} /></label>
       <label class="field" title="Softens every edge over this many pixels into grey, which hides layer-image pixel steps on most resins"><span>Edge blur <i>px</i></span><input type="number" min="0" max="4" step="1" value={s.blur} onchange={(e) => setNum('blur', e, 0, 4)} /></label>
     </div>
-    <details class="more">
-      <summary>Different settings on some layers</summary>
+    <label class="check">
+      <input type="checkbox" checked={s.mirror} onchange={(e) => setSetting('mirror', e.currentTarget.checked)} />
+      Mirror layer images
+    </label>
+    </ResinCard>
+
+    <ResinCard title="Different settings on some layers" note={s.bands?.length || s.slowArea ? 'on' : ''} fold="bands">
       <p class="hint small">Exposure between two heights, for example longer on thin pins or shorter on fine text.</p>
       {#each s.bands ?? [] as b, i}
         <div class="band">
@@ -205,21 +243,16 @@
         <label class="field"><span>Slow lift <i>mm/min</i></span><input type="number" min="5" max="300" step="5" value={s.slowSpeed ?? 30} disabled={!s.slowArea} onchange={(e) => setNum('slowSpeed', e, 5, 300)} /></label>
       </div>
       <p class="hint small">These use the printer’s per-layer settings. Some older firmware ignores them.</p>
-    </details>
-    <label class="check">
-      <input type="checkbox" checked={s.mirror} onchange={(e) => setSetting('mirror', e.currentTarget.checked)} />
-      Mirror layer images
-    </label>
-  </section>
-
-  <ResinSupports />
-
-  <section>
-    <h3 class="hud-label">Hollowing</h3>
+    </ResinCard>
+  {:else if resin.step === 'model'}
+    <p class="lead">Turn the model the right way up, and hollow it to save resin.</p>
+    <ResinOrient />
+    <ResinCard title="Hollowing" note={hol.enabled ? `${hol.wall} mm walls` : 'off'} fold="hollow" open>
     <label class="check">
       <input type="checkbox" checked={hol.enabled} onchange={(e) => setHollow('enabled', e.currentTarget.checked)} />
-      Hollow the model <span class="dim">(saves resin on big solid parts)</span>
+      Hollow the model
     </label>
+    <p class="hint small gap">Saves resin on big solid parts.</p>
     {#if hol.enabled}
       <div class="grid2">
         <label class="field"><span>{hol.wallTop ? 'Wall at the bottom' : 'Wall'} <i>mm</i></span><input type="number" min="0.8" max="10" step="0.1" value={hol.wall} onchange={(e) => setHol('wall', e, 0.8, 10)} /></label>
@@ -259,20 +292,13 @@
         {/if}
       {/if}
     {/if}
-  </section>
-
-  <section>
-    <h3 class="hud-label">New resin?</h3>
-    <p class="hint">
-      Print the exposure test: five small pieces side by side, from 60% to 140% of the exposure above. Pick the one with crisp pins and open holes,
-      then use its time.
-    </p>
-    <button class="ghost wide test-btn" disabled={resin.slicing} onclick={makeExposureTest}><Icon name="target" size={14} />Make exposure test print</button>
-  </section>
-
-  {#if r}
-    <section>
-      <h3 class="hud-label row-head">{r.test ? 'Exposure test' : 'Sliced'} <span class="dim">{r.printer.name}</span></h3>
+    </ResinCard>
+  {:else if resin.step === 'supports'}
+    <p class="lead">Hold up whatever would start in mid-air. Already supported? Skip this.</p>
+    <ResinSupports />
+  {:else}
+    {#if r}
+      <ResinCard title={r.test ? 'Exposure test' : 'Sliced'} note={r.printer.name}>
       {#if r.test}
         <ol class="levels">
           {#each r.test as t, i}<li><span class="mono">{'•'.repeat(i + 1)}</span><b class="mono">{t} s</b></li>{/each}
@@ -306,8 +332,11 @@
           <p class="hint small">Nothing was thick enough to hollow with {resin.hollow.wall} mm walls, so it prints solid.</p>
         {/if}
       {/if}
-      <ResinCheck />
       <PricesEditor kind="resin" />
+      </ResinCard>
+      {#if !r.test}
+        <ResinCard title="Will it print?">
+      <ResinCheck />
       {#if r.test}
         <!-- The test print has no islands to check. -->
       {:else if r.islandCount}
@@ -332,8 +361,13 @@
           <button class="ghost test-btn wide" onclick={supportIslands} title="Put a support under each island and slice again">Add supports to islands</button>
         </div>
       {/if}
+        </ResinCard>
+      {/if}
+      <ResinCard title="Layers" note={`${r.layers} layers`} fold="layers" open>
       <ResinLayers />
-      <button class="primary wide" disabled={resin.saving} onclick={saveResin}>
+      </ResinCard>
+      <ResinCard title="Save">
+      <button class="ghost wide" disabled={resin.saving} onclick={saveResin}>
         {#if resin.saving}<span class="spinner"></span>{:else}<Icon name="save" size={15} />{/if}Save .{RESIN_FORMATS[formatOf(r.printer)].ext} file
       </button>
       <p class="hint small mono">{r.name}.{RESIN_FORMATS[formatOf(r.printer)].ext} · {fmtBytes(r.bytes)}</p>
@@ -345,11 +379,9 @@
       {/if}
       {#if resin.saveError}<p class="err">{resin.saveError}</p>{/if}
 
-      <div class="send">
-        <h3 class="hud-label row-head">
-          Send over Wi-Fi
-          <button class="link" onclick={() => (sl.managePrinters = true)}>{wifi.length ? 'Printers' : 'Add printer'}</button>
-        </h3>
+      </ResinCard>
+      <ResinCard title="Send over Wi-Fi" fold="send" open>
+        <p class="right"><button class="link" onclick={() => (sl.managePrinters = true)}>{wifi.length ? 'Printers' : 'Add printer'}</button></p>
         {#if wifi.length && sendTo}
           {#if wifi.length > 1}
             <label class="field">
@@ -371,20 +403,33 @@
         {:else}
           <p class="hint small">Elegoo printers on your network (Saturn 4 / Mars 5 series) can take the file straight from here. Add one with its address from the printer’s screen.</p>
         {/if}
-      </div>
-    </section>
+      </ResinCard>
+    {:else}
+      <p class="lead">Nothing sliced yet. Press Slice below: the print time, resin, checks and layers show up here, with Save and Send.</p>
+      <ResinCard title="What will be sliced">
+        <ul class="sum">
+          <li><span>Printer</span><button class="link" onclick={() => goStep('setup')}>{printer.name}</button></li>
+          <li><span>Resin</span><button class="link" onclick={() => goStep('setup')}>{resin.profile || `${s.layerHeight} mm, ${s.exposure} s`}</button></li>
+          <li><span>Hollow</span><button class="link" onclick={() => goStep('model')}>{hol.enabled ? `${hol.wall} mm walls` : 'No'}</button></li>
+          <li><span>Supports</span><button class="link" onclick={() => goStep('supports')}>{resin.built ? resin.built.count : resin.supports.enabled ? 'Yes' : placed.support ? `${placed.support} by hand` : 'No'}</button></li>
+        </ul>
+      </ResinCard>
+    {/if}
+    <ResinBatch />
   {/if}
-
-  {#if resin.error}<p class="err pad">{resin.error}</p>{/if}
 </div>
 
 <footer class="foot">
-  {#if resin.slicing}
+  {#if resin.error}<p class="err pad">{resin.error}</p>{/if}
+  {#if resin.building}
+    <div class="bar"><span style:width={pct(resin.progress)}></span></div>
+    <button class="ghost wide" onclick={cancelResinSlice}><span class="spinner"></span>Adding supports {pct(resin.progress)} · Cancel</button>
+  {:else if resin.slicing}
     <div class="bar"><span style:width={pct(resin.progress)}></span></div>
     <button class="primary wide" onclick={cancelResinSlice}><span class="spinner"></span>Slicing {pct(resin.progress)} · Cancel</button>
   {:else}
-    <button class="primary wide" disabled={!activeModel()} onclick={sliceResinModel}>
-      <Icon name="layers" size={15} />{r ? 'Slice again' : 'Slice for resin'}
+    <button class="primary wide" disabled={!activeModel() || resin.orient.busy} onclick={slice}>
+      <Icon name="layers" size={15} />{r ? 'Slice again' : 'Slice'}
     </button>
   {/if}
   <p class="note">Boaty’s own resin slicer · Elegoo .goo, Chitubox .ctb and Anycubic Photon Workshop files</p>
@@ -419,10 +464,69 @@
     font: inherit;
     font-size: 11px;
   }
-  .send {
-    margin-top: 14px;
-    padding-top: 10px;
-    border-top: 1px solid var(--border);
+  .steps {
+    flex: none;
+    display: flex;
+    margin: 8px 12px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .steps button {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 34px;
+    padding: 0 2px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .steps i {
+    font-style: normal;
+    font-size: 10px;
+    color: var(--faint);
+  }
+  .steps button:hover {
+    color: var(--text);
+  }
+  .steps button.on,
+  .steps button.on i {
+    color: var(--accent);
+  }
+  .steps button.on {
+    border-bottom-color: var(--accent);
+  }
+  .hint.gap {
+    margin: 0 0 8px;
+  }
+  .lead {
+    margin: 12px 2px 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+  .right {
+    margin: 0 0 6px;
+    text-align: right;
+  }
+  .sum {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 12px;
+  }
+  .sum li {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px 0;
+    color: var(--muted);
   }
   .check {
     display: flex;
@@ -437,33 +541,6 @@
     min-height: 0;
     overflow-y: auto;
     padding: 0 12px;
-  }
-  section {
-    padding: 12px 0;
-    border-bottom: 1px solid var(--border);
-  }
-  section:last-child {
-    border-bottom: 0;
-  }
-  h3 {
-    margin: 0 0 8px;
-  }
-  .row-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .row-head .link {
-    margin-left: auto;
-  }
-  .dim {
-    color: var(--faint);
-    font-weight: 400;
-    letter-spacing: 0.05em;
-    text-transform: none;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .hint {
     margin: 6px 0 0;
@@ -485,8 +562,8 @@
     font-size: 12px;
     color: var(--ok);
   }
-  .pad {
-    padding: 0 0 12px;
+  .foot .pad {
+    margin: 0;
   }
   .wide {
     width: 100%;
@@ -650,18 +727,6 @@
     height: 22px;
     margin-left: auto;
     font-size: 11px;
-  }
-  .more {
-    margin: 0 0 8px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .more summary {
-    cursor: pointer;
-    margin-bottom: 6px;
-  }
-  .more summary:hover {
-    color: var(--text);
   }
   .wide {
     width: 100%;

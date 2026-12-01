@@ -1,13 +1,18 @@
 <script lang="ts">
   // Get a model ready for resin: one click, or choose between the best ways up.
+  import ResinCard from './ResinCard.svelte'
   import Icon from '../../components/Icon.svelte'
   import { ORIENT_GOALS, type CleanSide, type OrientGoal } from '../../engine/resin/orient'
   import { activeModel } from '../workspace/store.svelte'
-  import { autoPrepare, orientForResin, pickOrientation, resin, setOrientGoal } from './resin.svelte'
+  import { autoPrepare, goStep, orientForResin, pickOrientation, resin, setOrientGoal } from './resin.svelte'
 
   const o = $derived(resin.orient)
-  const busy = $derived(o.busy || resin.slicing || !!resin.auto)
+  const busy = $derived(o.busy || resin.slicing || resin.building || !!resin.auto)
   const cm2 = (a: number) => (a / 100).toFixed(a < 1000 ? 1 : 0)
+  async function prepare() {
+    await autoPrepare()
+    if (resin.built) goStep('supports')
+  }
   const SIDES: [CleanSide, string][] = [
     ['none', 'No preference'],
     ['front', 'Front'],
@@ -19,11 +24,14 @@
   ]
 </script>
 
-<section>
-  <h3 class="hud-label">Get it ready</h3>
-  <button class="primary wide" disabled={!activeModel() || busy} onclick={autoPrepare} title="Turns the model the best way up, adds supports, clears islands and slices">
-    {#if resin.auto}<span class="spinner"></span>{resin.auto}{:else}<Icon name="layers" size={15} />Orient, support and slice{/if}
+<ResinCard title="Quick start">
+  <p class="hint">Does both steps below for you: turns the model the best way up, then adds supports.</p>
+  <button class="ghost wide" disabled={!activeModel() || busy} onclick={prepare}>
+    {#if resin.auto}<span class="spinner"></span>{resin.auto}{:else}<Icon name="star" size={14} />Orient and add supports{/if}
   </button>
+</ResinCard>
+
+<ResinCard title="Which way up">
   <div class="grid2">
     <label class="field">
       <span>Best way up for</span>
@@ -40,7 +48,7 @@
   </div>
   <p class="hint small">{ORIENT_GOALS[o.goal].what}</p>
   <button class="ghost wide" disabled={!activeModel() || busy} onclick={orientForResin}>
-    {#if o.busy}<span class="spinner"></span>Trying over 250 ways up…{:else}<Icon name="rotate" size={14} />Auto-orient only{/if}
+    {#if o.busy}<span class="spinner"></span>Trying over 250 ways up…{:else}<Icon name="rotate" size={14} />Auto-orient{/if}
   </button>
   {#if o.error}<p class="err">{o.error}</p>{/if}
   {#if o.choices.length && o.now}
@@ -61,22 +69,13 @@
     </table>
     {#if !o.choices[0]!.fits}<p class="err">It doesn’t fit this printer any way up. Scale it down or cut it.</p>{/if}
   {/if}
-</section>
+</ResinCard>
 
 <style>
-  section {
-    padding: 12px 0;
-    border-bottom: 1px solid var(--border);
-  }
-  h3 {
-    margin: 0 0 8px;
-  }
   .wide {
     width: 100%;
+    justify-content: center;
     margin-bottom: 10px;
-  }
-  .primary.wide {
-    height: 36px;
   }
   .grid2 {
     display: grid;
