@@ -1,4 +1,4 @@
-import { BIG_PREVIEW, decodeLayer, SMALL_PREVIEW } from '../../engine/resin/goo'
+import { BIG_PREVIEW, decodeLayer, setGooPreviews, SMALL_PREVIEW } from '../../engine/resin/goo'
 import { DEFAULT_RESIN, withResinDefaults, formatOf, RESIN_FORMATS, RESIN_PRINTERS, type ResinPrinter, type ResinSettings } from '../../engine/resin/printers'
 import { gooToCtb } from '../../engine/resin/ctb'
 import { gooToAnycubic, isAnycubic } from '../../engine/resin/anycubic'
@@ -49,7 +49,7 @@ export interface ResinResult {
   islandCount: number
   /** For the exposure test print: each piece's exposure, left to right. */
   test?: number[]
-  support?: { count: number; onModel: number; missed: number; lift: number; fixes: number; spots: Float32Array; tip: number }
+  support?: { count: number; onModel: number; missed: number; lift: number; fixes: number; spots: Float32Array; tip: number; load: number }
   /** Middle of the print and its bottom, in the model's coordinates. */
   origin: { cx: number; cy: number; minZ: number }
   mirror: boolean
@@ -75,6 +75,7 @@ export interface BuiltSupports {
   lift: number
   fixes: number
   spots: Float32Array
+  load: number
 }
 
 export const resin = $state({
@@ -95,7 +96,11 @@ export const resin = $state({
   progress: 0,
   error: null as string | null,
   result: null as ResinResult | null,
+  /** The picture the printer shows for this file. */
+  thumb: null as string | null,
   saving: false,
+  /** Share of the file written so far; null before the writing starts. */
+  saved: null as number | null,
   savedPath: null as string | null,
   saveError: null as string | null,
   layer: 0,
@@ -563,7 +568,7 @@ export async function addSupports(keep = false) {
     const out = await runResin({ kind: 'supports', stl, printer: $state.snapshot(resinPrinter()), settings: $state.snapshot(resin.settings), softwareVersion: '', supports }, (p) => (resin.progress = p))
     if (ws.activeId !== modelId) return
     const g = out.support
-    resin.built = { modelId, count: g.count, onModel: g.onModel, missed: g.missed, lift: g.lift, fixes: out.islandFixes, spots: g.spots }
+    resin.built = { modelId, count: g.count, onModel: g.onModel, missed: g.missed, lift: g.lift, fixes: out.islandFixes, spots: g.spots, load: g.load }
     resin.outdated = false
     resin.showSupports = true
     supportPreview = { triangles: g.preview, lift: g.lift }
@@ -632,6 +637,7 @@ export function clearResult() {
   resin.island = -1
   getViewer()?.setIslands(null, null)
   resin.result = null
+  resin.thumb = null
   resin.savedPath = null
   resin.saveError = null
   resin.layerUrl = null
@@ -643,26 +649,18 @@ export function clearResult() {
   layerView = null
 }
 
-/** The 3D view as the small and large thumbnails printers show on their screen. */
-async function previews(): Promise<{ small?: Uint8ClampedArray; big?: Uint8ClampedArray }> {
-  const url = getViewer()?.snapshot(720)
-  if (!url) return {}
-  const img = new Image()
-  img.src = url
-  try {
-    await img.decode()
-  } catch {
-    return {}
-  }
+/** The print, with its supports, as the small and large pictures printers show on their screen. */
+function previews(supports: Float32Array | null, lift: number): { small?: Uint8ClampedArray; big?: Uint8ClampedArray } {
+  const pic = getViewer()?.portrait(supports, BIG_PREVIEW * 2, lift)
+  if (!pic) return {}
+  resin.thumb = pic.toDataURL('image/webp', 0.85)
   const draw = (size: number) => {
     const c = document.createElement('canvas')
     c.width = c.height = size
     const g = c.getContext('2d')
     if (!g) return undefined
-    g.fillStyle = '#0b0c0f'
-    g.fillRect(0, 0, size, size)
-    const k = Math.min(size / img.width, size / img.height)
-    g.drawImage(img, (size - img.width * k) / 2, (size - img.height * k) / 2, img.width * k, img.height * k)
+    g.imageSmoothingQuality = 'high'
+    g.drawImage(pic, 0, 0, size, size)
     return g.getImageData(0, 0, size, size).data
   }
   return { small: draw(SMALL_PREVIEW), big: draw(BIG_PREVIEW) }
@@ -684,16 +682,12 @@ export async function sliceResinModel() {
   const at = getViewer()?.modelMatrix() ?? null
   const manual = manualPoints()
   try {
-    const pv = await previews()
-    lastPreviews = pv
     const out = await runResin(
       {
         stl,
         printer,
         settings,
         softwareVersion: updates.state?.current ?? 'dev',
-        smallPreview: pv.small,
-        bigPreview: pv.big,
         supports: supportJob(),
         vents: vents && vents.modelId === ws.activeId ? vents.list : undefined,
         hollow: resin.hollow.enabled
@@ -703,6 +697,9 @@ export async function sliceResinModel() {
       (p) => (resin.progress = p),
     )
     parts = out.parts
+    // The picture is taken now that the supports are known.
+    lastPreviews = previews(out.support?.preview ?? null, out.support?.lift ?? 0)
+    setGooPreviews(parts[0]!, lastPreviews.small, lastPreviews.big)
     resin.result = {
       layers: out.layers,
       printSeconds: out.printSeconds,
@@ -715,7 +712,7 @@ export async function sliceResinModel() {
       name: model.name.replace(/\.[^.]+$/, ''),
       islands: out.islands,
       islandCount: out.islandCount,
-      support: out.support ? { count: out.support.count, onModel: out.support.onModel, missed: out.support.missed, lift: out.support.lift, fixes: out.islandFixes ?? 0, spots: out.support.spots, tip: resin.supports.tip } : undefined,
+      support: out.support ? { count: out.support.count, onModel: out.support.onModel, missed: out.support.missed, lift: out.support.lift, fixes: out.islandFixes ?? 0, spots: out.support.spots, tip: resin.supports.tip, load: out.support.load } : undefined,
       origin: out.origin,
       mirror: settings.mirror,
       layerHeight: settings.layerHeight,
@@ -798,7 +795,9 @@ export async function saveResin() {
   const r = resin.result
   if (!parts || !r) return
   resin.saving = true
+  resin.saved = null
   resin.saveError = null
+  const stop = window.api.resin.onSaveProgress((done) => (resin.saved = done))
   try {
     await nextFrame()
     const file = printFile(r, parts)
@@ -823,6 +822,7 @@ export async function saveResin() {
   } catch (err) {
     resin.saveError = (err as Error).message
   } finally {
+    stop()
     resin.saving = false
   }
 }
@@ -857,7 +857,7 @@ function recheck() {
     bottomLayers: r.bottomLayers,
     layerHeight: r.layerHeight,
     height: r.size.z,
-    supports: r.support ? { count: r.support.count, missed: r.support.missed, tip: r.support.tip } : undefined,
+    supports: r.support ? { count: r.support.count, missed: r.support.missed, load: r.support.load } : undefined,
   })
 }
 

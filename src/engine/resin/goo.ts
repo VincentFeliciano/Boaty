@@ -9,6 +9,8 @@ export const GOO_ENDING = new Uint8Array([0x00, 0x00, 0x00, ...MAGIC])
 export const GOO_HEADER_SIZE = 0x2fb95
 export const SMALL_PREVIEW = 116
 export const BIG_PREVIEW = 290
+/** Where the small preview starts; the big one follows it. */
+const SMALL_AT = 194
 
 /** Growable byte buffer. */
 class Bytes {
@@ -303,6 +305,21 @@ export function decodeLayer(data: Uint8Array, run: (length: number, value: numbe
     run(length, value)
     last = value
   }
+}
+
+/** Puts previews into a header that is already written. */
+export function setGooPreviews(header: Uint8Array, small?: Uint8ClampedArray, big?: Uint8ClampedArray) {
+  const view = new DataView(header.buffer, header.byteOffset, header.byteLength)
+  const write = (at: number, rgba: Uint8ClampedArray | undefined, size: number) => {
+    let o = at
+    if (rgba)
+      rgb565(rgba, size, (v) => {
+        view.setUint16(o, v)
+        o += 2
+      })
+  }
+  write(SMALL_AT, small, SMALL_PREVIEW)
+  write(SMALL_AT + SMALL_PREVIEW * SMALL_PREVIEW * 2 + 2, big, BIG_PREVIEW)
 }
 
 /** Finds layer images in a finished file (for preview and tests). */

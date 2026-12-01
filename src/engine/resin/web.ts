@@ -1,16 +1,19 @@
 // The Voronoi web: an open foam of rounded cells under a model. Tips share strands on the way down,
-// strands are as thick as what they carry needs, and only links that stiffen it are kept, so it holds
-// firmly with little resin.
+// strands are as thick as what they carry needs, joints sit where they cost least, and braces go only
+// where a strand would stand free for too long. Every strand carries a tip or braces one that does.
 
-import type { P3, Strand } from './organic.ts'
+import { buckleRadius } from './loads.ts'
+import { postStrand, type Bead, type P3, type Strand } from './organic.ts'
 
 /** Where a support's tip ends, and how thick it is there. */
 export interface WebTip extends P3 {
   r: number
   /** Radius where it touches the model. */
   tr: number
+  /** The hardest pull on it (N). */
+  pull: number
 }
-/** How much of the foam is kept besides what carries a tip. */
+/** How closely what carries a tip is braced. */
 export type WebFill = 'lean' | 'balanced' | 'full'
 export const FILLS: Record<WebFill, string> = { lean: 'Least resin', balanced: 'Balanced', full: 'Full web' }
 
@@ -23,6 +26,8 @@ export interface WebOptions {
   raft: number
   /** Whether a straight bar fits without touching the model. */
   clear: (a: P3, b: P3, r: number) => boolean
+  /** How wide a foot is for a post of radius r. */
+  flare: (r: number) => number
   /** Whether a post fits from the raft up to z. */
   column: (x: number, y: number, z: number, r: number) => boolean
 }
@@ -42,7 +47,7 @@ const MOST = 2600
 /** How far a seed may stray from its place, as a share of the lattice cube. */
 const STRAY = 0.2
 /** Joining a strand that can take one more tip as it is costs this much of a new strand. */
-const SHARED = 0.2
+const SHARED = 0.08
 /** Strands are this much stronger than all the tips they carry, so it's always a tip that lets go. */
 const STRONGER = 1.3
 /** The flattest a strand may lie and still carry something (sine). */
@@ -112,6 +117,9 @@ interface Node extends P3 {
   down: number
   /** Contact area of the tips that stand on it, as r² summed. */
   load: number
+  /** How many tips that is, and how hard they pull together (N). */
+  count: number
+  pull: number
 }
 
 const steep = (a: P3, b: P3) => (a.z - b.z) / (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) || 1)
@@ -214,7 +222,7 @@ export function voronoiWeb(tips: WebTip[], o: WebOptions): Web {
     const list = spots.get(key)
     if (list) list.push(nodes.length)
     else spots.set(key, [nodes.length])
-    nodes.push({ x, y, z, to: new Set(), stands: false, foot: false, kept: false, down: -1, load: 0 })
+    nodes.push({ x, y, z, to: new Set(), stands: false, foot: false, kept: false, down: -1, load: 0, count: 0, pull: 0 })
     return nodes.length - 1
   }
   const around: Omit<Seed, 'p'>[] = []
@@ -314,106 +322,353 @@ export function voronoiWeb(tips: WebTip[], o: WebOptions): Web {
     }
   }
   const on = new Int32Array(tips.length).fill(-1)
-  // Highest first: they have the furthest to go, so the rest can join them.
-  const queue = tips.map((_, i) => i).sort((m, n) => tips[n]!.z - tips[m]!.z)
-  const BATCH = Math.max(1, Math.ceil(tips.length / 150))
-  queue.forEach((q, turn) => {
-    if (turn % BATCH === 0) plan()
+  const weigh = (q: number, by: number) => {
+    for (let i = on[q]!; i >= 0; i = nodes[i]!.down) {
+      const n = nodes[i]!
+      n.load = by > 0 ? n.load + tips[q]!.tr ** 2 : n.load - tips[q]!.tr ** 2
+      n.count += by
+      n.pull += by * tips[q]!.pull
+      n.kept = n.count > 0
+      if (!n.kept) n.load = n.pull = 0
+    }
+  }
+  const join = (q: number) => {
     const t = tips[q]!
     const found: { i: number; c: number }[] = []
     for (let gx = -2; gx <= 2; gx++)
       for (let gy = -2; gy <= 2; gy++)
         for (const i of near.get(square(Math.floor(t.x / cell) + gx, Math.floor(t.y / cell) + gy)) ?? []) {
           const n = nodes[i]!
-          const dz = t.z - n.z, d = Math.hypot(t.x - n.x, t.y - n.y)
-          // Never flatter than about 48°, and short enough to stay stiff.
-          if (dz < Math.max(0.6, d * 1.1) || dz > cell * 2.2) continue
-          found.push({ i, c: Math.hypot(d, dz) * 1.25 + cost[i]! })
+          if (!fitsTip(n, t) || t.z - n.z > cell * 2.2) continue
+          found.push({ i, c: dist(n, t) * 1.25 + cost[i]! })
         }
     found.sort((m, n) => m.c - n.c)
     for (const f of found.slice(0, 14)) {
-      if (!Number.isFinite(f.c) || !o.clear(nodes[f.i]!, t, t.r * 0.8)) continue
+      if (!Number.isFinite(f.c) || !reaches(f.i, q)) continue
       on[q] = f.i
-      for (let i = f.i; i >= 0; i = nodes[i]!.down) {
-        nodes[i]!.kept = true
-        nodes[i]!.load += t.tr * t.tr
-      }
+      weigh(q, 1)
       break
     }
-  })
-  // ---- Links that stiffen it ----
-  if (o.fill === 'full') for (const n of nodes) n.kept = n.stands
-
-  else if (o.fill === 'balanced') {
-    // First the neighbours of what carries, then whatever joins two of those.
-    for (let round = 0; round < 3; round++) {
-      const now = nodes.map((n) => n.kept)
-      for (const n of nodes) if (n.stands && !n.kept && [...n.to].filter((j) => now[j]).length >= (round ? 2 : 1)) n.kept = true
-    }
   }
-  // Kept ones need something kept below; none may hang loose.
-  for (let again = true; again; ) {
-    again = false
-    for (const i of order) {
+  const seen = new Map<number, boolean>()
+  /** Whether nothing is in the way between a node and a tip. */
+  const reaches = (i: number, q: number) => {
+    const k = i * 8192 + q
+    let ok = seen.get(k)
+    if (ok === undefined) seen.set(k, (ok = o.clear(nodes[i]!, tips[q]!, tips[q]!.r * 0.8)))
+    return ok
+  }
+  // Highest first: they have the furthest to go, so the rest can join them.
+  const queue = tips.map((_, i) => i).sort((m, n) => tips[n]!.z - tips[m]!.z)
+  const BATCH = Math.max(1, Math.ceil(tips.length / 150))
+  queue.forEach((q, turn) => {
+    if (turn % BATCH === 0) plan()
+    join(q)
+  })
+  // Then each looks again for a cheaper way, now that it can see everyone else's.
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = false
+    queue.forEach((q, turn) => {
+      const was = on[q]!
+      if (was >= 0) weigh(q, -1)
+      on[q] = -1
+      if (turn % BATCH === 0) plan()
+      join(q)
+      // No worse off than before.
+      if (on[q]! < 0 && was >= 0) {
+        on[q] = was
+        weigh(q, 1)
+      }
+      moved ||= on[q] !== was
+    })
+    if (!moved) break
+  }
+  // ---- Joints slide to where the strands that meet there need the least resin ----
+  const kids = new Map<number, Set<number>>()
+  const held = new Map<number, Set<number>>()
+  const within = (map: Map<number, Set<number>>, i: number) => map.get(i) ?? map.set(i, new Set()).get(i)!
+  nodes.forEach((n, i) => {
+    if (n.kept && n.down >= 0) within(kids, n.down).add(i)
+  })
+  on.forEach((i, q) => {
+    if (i >= 0) within(held, i).add(q)
+  })
+  const slim = (o.strand * 0.9) ** 2
+  const flat = (hi: P3, lo: P3) => 1 + 2 * Math.max(0, 0.65 - steep(hi, lo))
+  /** Resin of everything that meets at node i, were it at `p`. */
+  const resin = (i: number, p: P3) => {
+    const n = nodes[i]!
+    let sum = area(n.load) * (n.down < 0 ? p.z - o.raft : dist(p, nodes[n.down]!) * flat(p, nodes[n.down]!))
+    for (const c of kids.get(i) ?? []) sum += area(nodes[c]!.load) * dist(nodes[c]!, p) * flat(nodes[c]!, p)
+    for (const q of held.get(i) ?? []) sum += slim * dist(tips[q]!, p)
+    return sum
+  }
+  const CARRIES = 0.5
+  const fine = (hi: P3, lo: P3, was: number) => steep(hi, lo) >= Math.min(CARRIES, was) - 1e-6
+  const allowed = (i: number, p: P3) => {
+    const n = nodes[i]!
+    if (p.z < Math.min(bottom, n.z)) return false
+    if (n.down >= 0 && !fine(p, nodes[n.down]!, steep(n, nodes[n.down]!))) return false
+    for (const c of kids.get(i) ?? []) if (!fine(nodes[c]!, p, steep(nodes[c]!, n))) return false
+    for (const q of held.get(i) ?? []) if (!fitsTip(p, tips[q]!)) return false
+    if (n.down < 0 ? !o.column(p.x, p.y, p.z, o.strand * 1.6) : !o.clear(p, nodes[n.down]!, Math.sqrt(area(n.load)))) return false
+    for (const c of kids.get(i) ?? []) if (!o.clear(p, nodes[c]!, Math.sqrt(area(nodes[c]!.load)))) return false
+    for (const q of held.get(i) ?? []) if (!o.clear(p, tips[q]!, tips[q]!.r * 0.8)) return false
+    return true
+  }
+  /** Where the pulls of the strands at node i balance (one Weiszfeld step). */
+  const balance = (i: number): P3 => {
+    const n = nodes[i]!
+    let x = 0, y = 0, z = 0, w = 0
+    const pull = (p: P3, a: number) => {
+      const k = a / Math.max(0.2, dist(n, p))
+      x += p.x * k
+      y += p.y * k
+      z += p.z * k
+      w += k
+    }
+    if (n.down >= 0) pull(nodes[n.down]!, area(n.load))
+    else pull({ x: n.x, y: n.y, z: o.raft }, area(n.load))
+    // A foot goes along sideways for free.
+    const fx = n.down < 0 ? area(n.load) / Math.max(0.2, n.z - o.raft) : 0
+    for (const c of kids.get(i) ?? []) pull(nodes[c]!, area(nodes[c]!.load))
+    for (const q of held.get(i) ?? []) pull(tips[q]!, slim)
+    return w - fx > 1e-9 ? { x: (x - n.x * fx) / (w - fx), y: (y - n.y * fx) / (w - fx), z: z / w } : { x: n.x, y: n.y, z: z / w }
+  }
+  const kept = order.filter((i) => nodes[i]!.kept)
+  let still = new Set<number>()
+  for (let sweep = 0; sweep < 14; sweep++) {
+    const calm = new Set<number>()
+    let far = 0
+    for (const i of kept) {
       const n = nodes[i]!
-      if (!n.kept || n.load > 0) continue
-      const links = [...n.to].filter((j) => nodes[j]!.kept)
-      n.down = -1
-      for (const j of links) if (steep(n, nodes[j]!) > CARRY && (n.down < 0 || steep(n, nodes[j]!) > steep(n, nodes[n.down]!))) n.down = j
-      if (links.length < 2 || (n.down < 0 && !n.foot)) {
-        n.kept = false
-        again = true
+      if (!n.kept) continue
+      const around = [...(kids.get(i) ?? []), ...(n.down >= 0 ? [n.down] : [])]
+      if (still.has(i) && around.every((j) => still.has(j))) {
+        calm.add(i)
+        continue
+      }
+      const to = balance(i)
+      const now = resin(i, n)
+      let step = 1
+      let went = 0
+      for (; step > 0.2; step /= 2) {
+        const p = { x: n.x + (to.x - n.x) * step, y: n.y + (to.y - n.y) * step, z: n.z + (to.z - n.z) * step }
+        if (dist(n, p) < 0.04) break
+        if (resin(i, p) > now - 1e-4 || !allowed(i, p)) continue
+        went = dist(n, p)
+        Object.assign(n, p)
+        break
+      }
+      if (went < 0.04) calm.add(i)
+      far = Math.max(far, went)
+      // Two joints in one place become one.
+      const d = nodes[n.down]
+      if (d && dist(n, d) < o.strand * 2.2) {
+        const c = [...(kids.get(i) ?? [])], h = [...(held.get(i) ?? [])]
+        if (c.every((k) => fine(nodes[k]!, d, CARRY) && o.clear(nodes[k]!, d, Math.sqrt(area(nodes[k]!.load)))) && h.every((q) => fitsTip(d, tips[q]!) && o.clear(d, tips[q]!, tips[q]!.r * 0.8))) {
+          for (const k of c) {
+            nodes[k]!.down = n.down
+            within(kids, n.down).add(k)
+          }
+          for (const q of h) {
+            on[q] = n.down
+            within(held, n.down).add(q)
+          }
+          kids.get(n.down)!.delete(i)
+          calm.delete(n.down)
+          n.kept = false
+        }
       }
     }
+    still = calm
+    if (far < 0.04) break
   }
-  // ---- Strands ----
+  // ---- Braces: only between strands that carry, and only where one would stand free for too long ----
   const thick = (load: number) => Math.sqrt(area(load))
+  const links: { i: number; j: number }[] = []
+  const tied = new Map<number, number[]>()
+  const span = cell * 3.6
+  /** Spots a brace can end at: joints, and places along strands between them. */
+  interface Spot extends P3 {
+    /** The joint, or the upper end of the strand it is on. */
+    i: number
+    at: boolean
+  }
+  const places = new Map<number, Spot[]>()
+  const put = (q: Spot) => {
+    const k = square(Math.floor(q.x / span), Math.floor(q.y / span))
+    const list = places.get(k)
+    if (list) list.push(q)
+    else places.set(k, [q])
+  }
+  const bear = order.filter((i) => nodes[i]!.kept).sort((m, n) => nodes[m]!.z - nodes[n]!.z)
+  for (const i of bear) {
+    const n = nodes[i]!
+    put({ x: n.x, y: n.y, z: n.z, i, at: true })
+    const d = n.down < 0 ? null : nodes[n.down]!
+    if (!d) continue
+    const parts = Math.floor(dist(n, d) / (cell * 0.3))
+    for (let k = 1; k < parts; k++) put({ x: n.x + ((d.x - n.x) * k) / parts, y: n.y + ((d.y - n.y) * k) / parts, z: n.z + ((d.z - n.z) * k) / parts, i, at: false })
+  }
+  /** Splits the strand below node i at p, making a joint there. */
+  const split = (i: number, p: P3) => {
+    const n = nodes[i]!
+    const m = nodes.length
+    nodes.push({ x: p.x, y: p.y, z: p.z, to: new Set(), stands: true, foot: false, kept: true, down: n.down, load: n.load, count: n.count, pull: n.pull })
+    within(kids, n.down).delete(i)
+    within(kids, n.down).add(m)
+    within(kids, m).add(i)
+    n.down = m
+    bear.push(m)
+    return m
+  }
+  /** How many times its own width a strand may stand free before it wants a brace, and at all. */
+  const [slender, most] = o.fill === 'lean' ? [18, 32] : o.fill === 'balanced' ? [9, 24] : [5, 20]
+  const ends = (i: number) => [...(kids.get(i) ?? []), ...(tied.get(i) ?? []), ...(nodes[i]!.down >= 0 ? [nodes[i]!.down] : [])]
+  const brace = (i: number) => {
+    const n = nodes[i]!
+    let best: Spot | null = null, least = Infinity
+    for (let gx = -1; gx <= 1; gx++)
+      for (let gy = -1; gy <= 1; gy++)
+        for (const q of places.get(square(Math.floor(n.x / span) + gx, Math.floor(n.y / span) + gy)) ?? []) {
+          const m = nodes[q.i]!
+          if (q.i === i || n.down === q.i || m.down === i) continue
+          // A strand split since is found by its new joint.
+          if (!q.at && (m.down < 0 || q.z <= nodes[m.down]!.z + cell * 0.1)) continue
+          const d = dist(n, q)
+          // Even a brace must rise steeply enough to print.
+          if (d > span || d < cell * 0.6 || Math.abs(n.z - q.z) < d * 0.5) continue
+          const c = d * (Math.abs(n.z - q.z) < d * 0.6 ? 1.2 : 1) * (tied.has(q.i) && q.at ? 1 : 0.95)
+          if (c >= least) continue
+          // Alongside a strand that is there already it would close nothing.
+          if (ends(i).some((k) => cosine(n, q, nodes[k]!) > 0.8)) continue
+          if (q.at ? ends(q.i).some((k) => cosine(q, n, nodes[k]!) > 0.8) : cosine(q, n, m) > 0.8 || cosine(q, n, nodes[m.down]!) > 0.8) continue
+          if (n.down < 0 && cosine(n, q, { x: n.x, y: n.y, z: o.raft }) > 0.9) continue
+          if (q.at && m.down < 0 && cosine(q, n, { x: m.x, y: m.y, z: o.raft }) > 0.9) continue
+          if (!o.clear(n.z < q.z ? n : q, n.z < q.z ? q : n, Math.max(o.strand * 0.8, d / 60))) continue
+          least = c
+          best = q
+        }
+    const to = best as Spot | null
+    if (!to) return false
+    const j = to.at ? to.i : split(to.i, to)
+    if (!to.at) put({ ...to, i: j, at: true })
+    links.push({ i, j })
+    tied.set(i, [...(tied.get(i) ?? []), j])
+    tied.set(j, [...(tied.get(j) ?? []), i])
+    return true
+  }
+  const free = new Map<number, number>()
+  for (const i of [...bear]) {
+    const n = nodes[i]!
+    free.set(i, n.down < 0 ? n.z - o.raft : (tied.has(n.down) ? 0 : (free.get(n.down) ?? 0)) + dist(n, nodes[n.down]!))
+    if (tied.has(i)) {
+      if (o.fill === 'full') brace(i)
+    } else if (free.get(i)! > slender * 2 * thick(n.load) && brace(i) && o.fill === 'full') brace(i)
+  }
+  // ---- How thick: for the pull of its tips, and against swaying, for what stands free above it ----
+  bear.sort((m, n) => nodes[n]!.z - nodes[m]!.z)
+  const width = new Map<number, number>()
+  const above = new Map<number, number>()
+  for (const i of bear) {
+    const n = nodes[i]!
+    let up = 0
+    if (!tied.has(i)) {
+      for (const c of kids.get(i) ?? []) up = Math.max(up, above.get(c)!)
+      for (const q of held.get(i) ?? []) up = Math.max(up, dist(n, tips[q]!))
+    }
+    const len = up + (n.down < 0 ? n.z - o.raft : dist(n, nodes[n.down]!))
+    above.set(i, len)
+    let r = thick(n.load)
+    const wide = Math.min(2, Math.max(r, len / (2 * most), buckleRadius(n.pull, len)))
+    for (const t of [wide, (wide + r) / 2]) {
+      if (t <= r) continue
+      if (n.down < 0 ? !o.column(n.x, n.y, n.z, t + 0.2) : !o.clear(n, nodes[n.down]!, t)) continue
+      r = t
+      break
+    }
+    // A strand doesn't thin out on the way down, unless it is braced there.
+    if (!tied.has(i)) for (const c of kids.get(i) ?? []) r = Math.max(r, width.get(c)!)
+    width.set(i, r)
+  }
+  // ---- Strands: each runs on from the raft through its thickest branch up to a tip, as one smooth taper ----
   const strands: Strand[] = []
   const feet: Web['feet'] = []
-  const links: { i: number; j: number; r: number }[] = []
-  nodes.forEach((n, i) => {
-    if (!n.kept) return
-    if (n.down < 0) feet.push({ x: n.x, y: n.y, z: n.z, r: thick(n.load) })
-    for (const j of n.to) {
-      const m = nodes[j]!
-      if (j < i || !m.kept) continue
-      links.push({ i, j, r: n.down === j ? thick(n.load) : m.down === i ? thick(m.load) : o.strand * 0.8 })
+  const up = (i: number): Bead[] => {
+    const out: Bead[] = []
+    for (let at = i; ; ) {
+      const n = nodes[at]!
+      out.push({ x: n.x, y: n.y, z: n.z, r: width.get(at)! })
+      let next = -1
+      for (const c of kids.get(at) ?? []) if (next < 0 || nodes[c]!.load > nodes[next]!.load) next = c
+      for (const c of kids.get(at) ?? []) if (c !== next) strands.push(round([{ x: n.x, y: n.y, z: n.z, r: width.get(c)! }, ...up(c)]))
+      const own = [...(held.get(at) ?? [])].sort((p, q) => tips[q]!.z - tips[p]!.z)
+      const last = next < 0 ? own.shift() : undefined
+      for (const q of own) strands.push(branch(n, tips[q]!, Math.min(width.get(at)!, o.strand * 0.9)))
+      if (last !== undefined) out.push(...branch(n, tips[last]!, Math.min(width.get(at)!, o.strand * 0.95)).slice(1))
+      if (next < 0) return out
+      at = next
     }
-  })
-  // How far strands swell into each node: no more than its slimmest way down allows, so the
-  // underside of a joint never hangs lower than the strand it grows from.
-  const joint = new Float64Array(nodes.length).fill(Infinity)
-  for (const l of links) {
-    const swollen = l.r * (1 + Math.min(0.12, (0.05 * dist(nodes[l.i]!, nodes[l.j]!)) / l.r))
-    const top = nodes[l.i]!.z > nodes[l.j]!.z ? l.i : l.j
-    joint[top] = Math.min(joint[top]!, nodes[top]!.down === l.i || nodes[top]!.down === l.j ? swollen : Infinity)
+  }
+  for (const i of bear) {
+    const n = nodes[i]!
+    if (n.down >= 0) continue
+    const r = width.get(i)!
+    feet.push({ x: n.x, y: n.y, z: n.z, r })
+    strands.push([...postStrand(n, n, o.raft, r, o.flare(r)).slice(0, -1), ...round(up(i))])
   }
   for (const l of links) {
-    const grow = l.r * (1 + Math.min(0.12, (0.05 * dist(nodes[l.i]!, nodes[l.j]!)) / l.r))
-    strands.push(link(nodes[l.i]!, nodes[l.j]!, l.r, Math.max(l.r, Math.min(grow, joint[l.i]!)), Math.max(l.r, Math.min(grow, joint[l.j]!))))
+    const a = nodes[l.i]!, b = nodes[l.j]!
+    strands.push(straight(a, b, Math.min(Math.max(o.strand * 0.8, dist(a, b) / 60), Math.min(width.get(l.i)!, width.get(l.j)!) * 0.95)))
   }
-  tips.forEach((t, q) => {
-    if (on[q]! >= 0) strands.push(branch(nodes[on[q]!]!, t, o.strand * 0.9, joint[on[q]!]!))
-  })
   return { strands, feet, held: Array.from(on, (i) => i >= 0) }
 }
 
-/** A strand between two nodes: slim in the middle, swelling into both. */
-function link(a: P3, b: P3, r: number, ra: number, rb: number): Strand {
-  const n = Math.max(6, Math.ceil(dist(a, b) / 0.5))
+/** The same strand with its corners rounded off. */
+function round(s: Strand): Strand {
+  const out: Strand = [s[0]!]
+  const mix = (a: Bead, b: Bead, t: number): Bead => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, r: a.r + (b.r - a.r) * t })
+  for (let i = 1; i < s.length - 1; i++) {
+    const p = s[i]!, a = s[i - 1]!, b = s[i + 1]!
+    const da = dist(p, a), db = dist(p, b)
+    const cut = Math.min(0.9, da * 0.45, db * 0.45)
+    if (cut < 0.15) {
+      out.push(p)
+      continue
+    }
+    const from = mix(p, a, cut / da), to = mix(p, b, cut / db)
+    out.push(from)
+    for (const t of [0.25, 0.5, 0.75]) out.push(mix(mix(from, p, t), mix(p, to, t), t))
+    out.push(to)
+  }
+  if (s.length > 1) out.push(s[s.length - 1]!)
+  return out
+}
+
+/** How much two ways out of a point go the same way. */
+function cosine(p: P3, a: P3, b: P3) {
+  return ((a.x - p.x) * (b.x - p.x) + (a.y - p.y) * (b.y - p.y) + (a.z - p.z) * (b.z - p.z)) / (dist(a, p) * dist(b, p) || 1)
+}
+
+/** Never flatter than about 48°. */
+const fitsTip = (n: P3, t: P3) => t.z - n.z >= Math.max(0.6, Math.hypot(t.x - n.x, t.y - n.y) * 1.1)
+
+/** A straight brace. */
+function straight(a: P3, b: P3, r: number): Strand {
+  const n = Math.max(2, Math.ceil(dist(a, b)))
   return Array.from({ length: n + 1 }, (_, i) => {
     const t = i / n
-    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, r: r + ((t < 0.5 ? ra : rb) - r) * (2 * t - 1) ** 2 }
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, r }
   })
 }
 
 /** From a node up to a tip, turning to come in from below. */
-function branch(a: P3, t: WebTip, r: number, most: number): Strand {
+function branch(a: P3, t: WebTip, r: number): Strand {
   const n = Math.max(6, Math.ceil(dist(a, t) / 0.5))
-  const swell = Math.max(0, Math.min(0.12, most / r - 1))
   const c = { x: (a.x + t.x * 2) / 3, y: (a.y + t.y * 2) / 3, z: (a.z + t.z) / 2 }
   return Array.from({ length: n + 1 }, (_, i) => {
     const k = i / n, u = 1 - k
-    return { x: u * u * a.x + 2 * u * k * c.x + k * k * t.x, y: u * u * a.y + 2 * u * k * c.y + k * k * t.y, z: u * u * a.z + 2 * u * k * c.z + k * k * t.z, r: Math.max(Math.min(r, t.r), r * (1 - k) + t.r * k) * (1 + swell * u ** 4) }
+    return { x: u * u * a.x + 2 * u * k * c.x + k * k * t.x, y: u * u * a.y + 2 * u * k * c.y + k * k * t.y, z: u * u * a.z + 2 * u * k * c.z + k * k * t.z, r: r * u + t.r * k }
   })
 }

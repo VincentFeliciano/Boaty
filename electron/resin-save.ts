@@ -26,6 +26,42 @@ async function freeName(folder: string, name: string, ext: string) {
   }
 }
 
+/** Pieces are gathered into writes this big: many small ones are slow on a USB stick. */
+const CHUNK = 4 * 1024 * 1024
+
+/** Writes all pieces, in big writes, and tells how far it is. */
+async function writeParts(path: string, parts: Uint8Array[], total: number, progress: (done: number) => void) {
+  const fh = await open(path, 'w')
+  try {
+    const buf = Buffer.allocUnsafe(Math.max(1, Math.min(CHUNK, total)))
+    let fill = 0
+    let done = 0
+    const flush = async () => {
+      for (let o = 0; o < fill; ) {
+        const { bytesWritten } = await fh.write(buf, o, fill - o)
+        if (!bytesWritten) throw new Error('The drive stopped taking data.')
+        o += bytesWritten
+      }
+      done += fill
+      fill = 0
+      progress(done / total)
+    }
+    for (const p of parts)
+      for (let o = 0; o < p.byteLength; ) {
+        const n = Math.min(buf.length - fill, p.byteLength - o)
+        buf.set(p.subarray(o, o + n), fill)
+        fill += n
+        o += n
+        if (fill === buf.length) await flush()
+      }
+    if (fill) await flush()
+    // Really on the drive before it gets its name, so it is safe to take the stick out after "Saved".
+    await fh.sync()
+  } finally {
+    await fh.close()
+  }
+}
+
 /** Saves a sliced resin file (sent in pieces) through a Save dialog, writing atomically. */
 export async function saveResinFile(win: BrowserWindow, req: unknown, exportsDir: string) {
   const r = req as { suggestedName?: unknown; parts?: unknown }
@@ -53,12 +89,9 @@ export async function saveResinFile(win: BrowserWindow, req: unknown, exportsDir
   }
   const tmp = `${target}.partial`
   try {
-    const fh = await open(tmp, 'w')
-    try {
-      for (const p of parts as Uint8Array[]) await fh.write(p)
-    } finally {
-      await fh.close()
-    }
+    await writeParts(tmp, parts as Uint8Array[], total, (done) => {
+      if (!win.isDestroyed()) win.webContents.send('resin:save-progress', done)
+    })
     await rename(tmp, target)
     saved.add(target)
     return { ok: true, path: target }

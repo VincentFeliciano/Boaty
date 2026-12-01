@@ -417,6 +417,8 @@ export interface Api {
     open(): Promise<{ name: string; data: Uint8Array } | null>
   }
   resin: {
+    /** How much of the file being saved is written (0–1). */
+    onSaveProgress(cb: (done: number) => void): () => void
     /** Save dialog for a sliced resin file, sent in pieces. */
     save(req: { suggestedName: string; parts: Uint8Array[]; batch?: boolean }): Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>
     /** Asks for the folder batch slicing saves into (used by `save` with `batch`); null when cancelled. */

@@ -55,6 +55,7 @@
   </button>
   {#if now && any}
     <p class="state"><b>{now.count}</b> supports{now.onModel ? ` · ${now.onModel} standing on the model` : ''}{now.fixes ? ` · ${now.fixes} under islands` : ''}{now.missed ? ` · ${now.missed} spots had no room` : ''}</p>
+    {#if now.load > 0}<p class="state" class:weak={now.load > 1 / 1.5} title="Worked out from the hardest pull of any layer leaving the film, and the weight hanging from the plate. An estimate: resins and films differ.">{now.load > 1 / 1.5 ? 'May be too weak' : 'Strong enough'}: the hardest-pulled tip holds <b>{(1 / now.load).toFixed(1)}×</b> the pull expected{now.load > 1 / 1.5 ? '. Tilt the model, hollow it, or pick a heavier strength' : ''}.</p>{/if}
     <label class="check"><input type="checkbox" checked={resin.showSupports} onchange={(e) => toggleSupportView(e.currentTarget.checked)} />Show in 3D</label>
   {:else if any && resin.outdated}
     <p class="hint">Something changed. Update to see the new supports, or just slice: they are made again either way.</p>
@@ -262,6 +263,9 @@
     font-size: 12px;
     line-height: 1.45;
     color: var(--muted);
+  }
+  .state.weak {
+    color: #f0b429;
   }
   .state b {
     color: var(--text);

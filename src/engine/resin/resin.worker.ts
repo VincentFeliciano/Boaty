@@ -28,7 +28,7 @@ export interface ResinWorkerJob {
 
 export interface ResinWorkerOutput extends ResinOutput {
   /** Supports Boaty added: how many, how many stand on the model, the lift, and their triangles for the 3D view. */
-  support?: { count: number; onModel: number; missed: number; lift: number; preview: Float32Array; spots: Float32Array }
+  support?: { count: number; onModel: number; missed: number; lift: number; preview: Float32Array; spots: Float32Array; load: number }
   islandFixes?: number
 }
 
@@ -87,7 +87,7 @@ self.onmessage = (e: MessageEvent<ResinWorkerJob>) => {
       const { gen, fixes } = supportsWithoutIslands(stlTriangles(job.stl), job.supports, job.settings.layerHeight, job.settings, (done) => {
         if (done - last >= 0.01) self.postMessage({ progress: (last = done) })
       })
-      const result: SupportsResult = { support: { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports, spots: gen.spots }, islandFixes: fixes }
+      const result: SupportsResult = { support: { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports, spots: gen.spots, load: gen.load }, islandFixes: fixes }
       self.postMessage({ result }, { transfer: [gen.supports.buffer as ArrayBuffer] })
       return
     }
@@ -97,7 +97,7 @@ self.onmessage = (e: MessageEvent<ResinWorkerJob>) => {
         self.postMessage({ progress: done })
       }
     })
-    const support = gen ? { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports, spots: gen.spots } : undefined
+    const support = gen ? { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports, spots: gen.spots, load: gen.load } : undefined
     const result: ResinWorkerOutput = { ...sliced, support }
     const transfer = result.parts.map((p) => p.buffer as ArrayBuffer)
     if (support) transfer.push(support.preview.buffer as ArrayBuffer)

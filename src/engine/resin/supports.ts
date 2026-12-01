@@ -4,6 +4,7 @@
 // ones are braced or merged into trees. Everything is closed triangle solids; the slicer merges overlaps.
 
 import { meltStrands, postStrand, weaveStrands, type OrganicPattern, type Strand, type Weave } from './organic.ts'
+import { buckleRadius, SAFETY, sections, tipHolds, tipLoads } from './loads.ts'
 import { voronoiWeb, type WebFill } from './web.ts'
 import { buildRaft, type RaftType } from './rafts.ts'
 
@@ -130,6 +131,8 @@ export interface SupportResult {
   spots: Float32Array
   /** How far the model was raised (mm). */
   lift: number
+  /** The hardest-pulled tip: share of what it holds that the estimated pull takes (0 = not worked out). */
+  load: number
 }
 
 const SIDES = 8
@@ -297,6 +300,8 @@ interface Pin {
   tr: number
   sr: number
   k: number
+  /** The hardest pull on it (N). */
+  pull: number
 }
 interface Post {
   x: number
@@ -406,7 +411,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
       const e = { x: c.x + d.x * len, y: c.y + d.y * len, z: c.z + d.z * len }
       if (d !== DOWN && !barClear(e, c, tr, 0.6)) continue
       ends.push(e)
-      if (columnClear(e.x, e.y, e.z, sr * 0.8)) return { c, e, f: e, base: 0, tr, sr, k }
+      if (columnClear(e.x, e.y, e.z, sr * 0.8)) return { c, e, f: e, base: 0, tr, sr, k, pull: 0 }
     }
     const first = hits[0]
     const straight = ends[ends.length - 1]!
@@ -420,19 +425,19 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
             const a = (q / 16) * Math.PI * 2
             const f = { x: e.x + Math.cos(a) * len, y: e.y + Math.sin(a) * len, z: e.z - len }
             if (apart && pins.some((o) => o.base === 0 && Math.abs(o.f.x - f.x) < apart && Math.abs(o.f.y - f.y) < apart)) continue
-            if (columnClear(f.x, f.y, f.z, sr) && barClear(f, e, sr * 0.8, 0.95)) return { c, e, f, base: 0, tr, sr, k }
+            if (columnClear(f.x, f.y, f.z, sr) && barClear(f, e, sr * 0.8, 0.95)) return { c, e, f, base: 0, tr, sr, k, pull: 0 }
           }
         }
     }
     // Nothing straight below, only beside: a tight fit is better than a spot with no support.
-    if (open) return { c, e: straight, f: straight, base: 0, tr, sr, k }
+    if (open) return { c, e: straight, f: straight, base: 0, tr, sr, k, pull: 0 }
     if (!s.onModel) return null
     let below = 0
     for (const h of hits) if (h.z < c.z - 1e-4 && h.nz > 0) below = Math.max(below, h.z)
     const gap = c.z - below
     if (below <= 0 || gap < (force ? 0.15 : 0.8)) return null
     const e = { x: c.x, y: c.y, z: c.z - Math.min(tipLength, gap * 0.4) }
-    return { c, e, f: e, base: below, tr, sr: Math.min(sr, Math.max(tr, gap * 0.25)), k }
+    return { c, e, f: e, base: below, tr, sr: Math.min(sr, Math.max(tr, gap * 0.25)), k, pull: 0 }
   }
 
   // ---- Where supports go ----
@@ -499,13 +504,15 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   for (let t = 0; t < vid.length; t += 3)
     for (let v = 0; v < 3; v++)
       for (let u = 0; u < 3; u++) if (u !== v) low[vid[t + v]!] = Math.min(low[vid[t + v]!]!, vz[vid[t + u]!]!)
-  for (let i = 0; auto && i < vx.length; i++) {
-    if (low[i]! < vz[i]! - 1e-4) continue
+  // Lowest of all first: the print starts there, and a higher one close by can't hold that.
+  const lows = auto ? vx.map((_, i) => i).filter((i) => low[i]! >= vz[i]! - 1e-4).sort((a, b) => vz[a]! - vz[b]!) : []
+  for (const i of lows) {
     const hits = cols.hits(vx[i]!, vy[i]!)
     // The floor of a cavity is a lowest point too, but there is solid under it: nothing to hold up.
     const at = hits.filter((h) => Math.abs(h.z - vz[i]!) < 0.02)
     if (at.length && at.every((h) => h.nz > 0)) continue
-    add(vx[i]!, vy[i]!, vz[i]!, DOWN, hits)
+    // Even on a spot to keep clear: without it the first layers of the model stick to the film.
+    add(vx[i]!, vy[i]!, vz[i]!, DOWN, hits, !pins.length && !inHole(vx[i]!, vy[i]!))
   }
 
   // 2. Along sharp edges with the model rising on both sides (the bottom edge of a tilted part).
@@ -575,6 +582,89 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     }
   }
 
+  // 6. Strong enough? Peeling each layer off the film, and the weight so far, must not snap a tip.
+  let load = 0, worst = 0
+  if (!flat && pins.length) {
+    const slabs = sections(p)
+    const weigh = () => {
+      // Those standing on the model hold nothing to the plate.
+      const held = pins.filter((q) => q.base === 0)
+      const { most, at } = tipLoads(held.map((q) => ({ ...q.c, tr: q.tr })), slabs)
+      load = 0
+      held.forEach((q, i) => {
+        q.pull = most[i]!
+        const u = q.pull / tipHolds(q.tr)
+        if (u <= load) return
+        load = u
+        worst = at[i]!
+      })
+    }
+    weigh()
+    const lost = noRoom.length
+    if (auto) {
+      // First more tips around those that pull hardest, where there is room between.
+      for (let round = 0; round < 2 && load * SAFETY > 1.6; round++) {
+        const hard = pins.filter((q) => (q.pull / tipHolds(q.tr)) * SAFETY > 1.2)
+        const gap = spacing * (round ? 0.35 : 0.5)
+        const had = pins.length
+        for (const q of hard)
+          for (let a = 0; a < 6; a++) {
+            const x = q.c.x + Math.cos((a * Math.PI) / 3) * gap * 1.15, y = q.c.y + Math.sin((a * Math.PI) / 3) * gap * 1.15
+            if (inHole(x, y)) continue
+            const hits = cols.hits(x, y)
+            for (const h of hits) if (h.nz <= -cosLimit && Math.abs(h.z - q.c.z) < spacing && !blocked(x, y, h.z) && !pins.some((o) => Math.hypot(o.c.x - x, o.c.y - y) < gap && Math.abs(o.c.z - h.z) < spacing)) add(x, y, h.z, { x: h.nx, y: h.ny, z: h.nz }, hits, true)
+          }
+        if (pins.length === had) break
+        weigh()
+      }
+      // Too few overhangs to hang it all from: steeper sides too, the ones that widen the stance most.
+      let spots: { x: number; y: number; h: Hit; hits: Hit[] }[] | null = null
+      for (let round = 0; round < 60 && load * SAFETY > 2.5; round++) {
+        if (!spots) {
+          spots = []
+          const g = Math.max(1, spacing / 2, Math.sqrt(((maxX - minX) * (maxY - minY)) / 6000))
+          for (let y = minY + g / 2; y < maxY; y += g)
+            for (let x = minX + g / 2; x < maxX; x += g) {
+              if (inHole(x, y)) continue
+              const hits = cols.hits(x, y)
+              for (const h of hits) if (h.nz <= -0.12 && !blocked(x, y, h.z) && !inside(x, y, h.z - 0.02)) spots.push({ x, y, h, hits })
+            }
+        }
+        // Only those below the height that pulls too hard help; far from every other one helps most.
+        const found = spots
+          .map((v) => ({ v, d: v.h.z < worst ? Math.min(...pins.map((q) => Math.hypot(q.c.x - v.x, q.c.y - v.y, (q.c.z - v.h.z) / 2))) : 0 }))
+          .filter((k) => k.d > spacing * 0.5)
+          .sort((a, b) => b.d - a.d)
+        if (!found.length) break
+        const had = pins.length
+        let tried = 0
+        for (const { v } of found) {
+          if (tried++ >= 40 || pins.length >= had + 4) break
+          if (pins.slice(had).some((q) => Math.hypot(q.c.x - v.x, q.c.y - v.y) < spacing)) continue
+          add(v.x, v.y, v.h.z, { x: v.h.nx, y: v.h.ny, z: v.h.nz }, v.hits, true)
+        }
+        if (pins.length === had) break
+        weigh()
+      }
+      noRoom.length = lost
+      // Then thicker tips, as far as it takes.
+      for (let round = 0; round < 6 && load * SAFETY > 1; round++) {
+        for (const q of pins) {
+          const u = (q.pull / tipHolds(q.tr)) * SAFETY
+          if (u <= 1) continue
+          const grow = Math.min(Math.sqrt(u) * 1.02, (tipR * 2.2) / q.tr)
+          if (grow <= 1) continue
+          q.tr *= grow
+          q.sr = Math.max(q.sr, q.tr * 1.2)
+          q.k *= grow
+        }
+        weigh()
+      }
+    }
+    // Posts thick enough not to buckle when the plate pushes down again.
+    for (const q of pins) if (q.base === 0) q.sr = Math.min(1.6, Math.max(q.sr, buckleRadius(q.pull, q.e.z - RAFT)))
+  }
+
   // Spots without room for a support, once each, unless one close by holds them.
   const gaps: V3[] = []
   for (const m of noRoom)
@@ -612,14 +702,11 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
       const strand = clamp(s.webStrand ?? 0.8, 0.4, 3) / 2
       const slim = (q: Pin) => Math.max(q.tr, Math.min(q.sr * 0.8, strand * 1.1))
       const w = voronoiWeb(
-        want.map((q) => ({ ...q.e, r: slim(q), tr: q.tr })),
-        { cell: clamp(s.webCell ?? 5.5, 2.5, 15), strand, fill: s.webFill ?? 'balanced', raft: RAFT, clear: clearOf, column: columnClear },
+        want.map((q) => ({ ...q.e, r: slim(q), tr: q.tr, pull: q.pull })),
+        { cell: clamp(s.webCell ?? 5.5, 2.5, 15), strand, fill: s.webFill ?? 'balanced', raft: RAFT, clear: clearOf, column: columnClear, flare: footR },
       )
       strands.push(...w.strands)
-      for (const f of w.feet) {
-        posts.push({ x: f.x, y: f.y, top: f.z, r: f.r })
-        strands.push(postStrand(f, f, RAFT, f.r, footR(f.r)))
-      }
+      for (const f of w.feet) posts.push({ x: f.x, y: f.y, top: f.z, r: f.r })
       const hung = new Set(want.filter((_, i) => w.held[i]))
       for (const q of hung) {
         q.base = 0
@@ -631,7 +718,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     }
     for (const q of left) {
       // Woven together they hold each other up, so each can be slimmer.
-      q.sr = Math.max(q.tr, q.sr * 0.8)
+      q.sr = Math.max(q.tr, q.sr * 0.8, Math.min(1.6, buckleRadius(q.pull, q.f.z - RAFT)))
       posts.push({ x: q.f.x, y: q.f.y, top: q.f.z, r: q.sr })
       tip(t, q, depth, s.tipShape)
       const post = postStrand(q.f, q.e, RAFT, q.sr, footR(q.sr))
@@ -686,7 +773,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     contacts[i * 2 + 1] = q.c.y
     spots.set([q.c.x, q.c.y, q.c.z + minZ - lift, q.k], i * 4)
   })
-  return { positions, supports, count: pins.length, onModel, missed, lift, contacts, spots }
+  return { positions, supports, count: pins.length, onModel, missed, lift, contacts, spots, load }
 }
 
 function faceNormal(p: Float32Array, v: number): V3 {

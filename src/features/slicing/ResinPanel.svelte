@@ -367,10 +367,17 @@
       <ResinLayers />
       </ResinCard>
       <ResinCard title="Save">
+      {#if resin.thumb}
+        <div class="thumb"><img src={resin.thumb} alt="What the printer shows for this file" /><p class="hint small">The picture the printer shows{r.support ? `, with all ${r.support.count} supports in blue` : '. No supports in this file'}.</p></div>
+      {/if}
       <button class="ghost wide" disabled={resin.saving} onclick={saveResin}>
-        {#if resin.saving}<span class="spinner"></span>{:else}<Icon name="save" size={15} />{/if}Save .{RESIN_FORMATS[formatOf(r.printer)].ext} file
+        {#if resin.saving}<span class="spinner"></span>{resin.saved === null ? 'Saving…' : resin.saved < 1 ? `Saving ${pct(resin.saved)}` : 'Finishing…'}{:else}<Icon name="save" size={15} />Save .{RESIN_FORMATS[formatOf(r.printer)].ext} file{/if}
       </button>
       <p class="hint small mono">{r.name}.{RESIN_FORMATS[formatOf(r.printer)].ext} · {fmtBytes(r.bytes)}</p>
+      {#if resin.saving && resin.saved !== null}
+        <div class="bar"><span style:width={pct(resin.saved)}></span></div>
+        <p class="hint small">Writing to the drive. The file is called .partial until it is complete; leave the USB stick in.</p>
+      {/if}
       {#if resin.savedPath}
         <p class="ok">
           Saved. Copy it to the printer’s USB stick.
@@ -501,6 +508,18 @@
   }
   .steps button.on {
     border-bottom-color: var(--accent);
+  }
+  .thumb {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+  .thumb img {
+    width: 92px;
+    height: 92px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
   }
   .hint.gap {
     margin: 0 0 8px;

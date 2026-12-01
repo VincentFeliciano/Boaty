@@ -1,0 +1,81 @@
+// Run with: node tests/resinLoads.test.mts
+// Supports hold what pulls on them, start at the lowest point, and waste nothing.
+import assert from 'node:assert/strict'
+import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, SphereGeometry } from 'three'
+import { BIG_PREVIEW, setGooPreviews, SMALL_PREVIEW } from '../src/engine/resin/goo.ts'
+import { buckleRadius, SAFETY, sections, tipLoads } from '../src/engine/resin/loads.ts'
+import { sliceSupported } from '../src/engine/resin/pipeline.ts'
+import { DEFAULT_RESIN, type ResinPrinter } from '../src/engine/resin/printers.ts'
+import { DEFAULT_SUPPORTS, SUPPORT_PRESETS } from '../src/engine/resin/supports.ts'
+
+const printer: ResinPrinter = { id: 't', name: 'Test', resX: 1200, resY: 1200, sizeX: 120, sizeY: 120, sizeZ: 200 }
+const settings = { ...DEFAULT_RESIN, layerHeight: 0.1, antialias: false }
+const solid = (g: BufferGeometry, x = 0, y = 0) => {
+  const n = g.index ? g.toNonIndexed() : g
+  n.rotateX(x)
+  n.rotateY(y)
+  n.computeBoundingBox()
+  n.translate(0, 0, -n.boundingBox!.min.z)
+  return new Float32Array(n.getAttribute('position').array)
+}
+const near = (a: number, b: number, by: number, what: string) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a} not near ${b}`)
+
+// Cross-sections add up to the volume, weight and middle.
+{
+  const s = sections(solid(new BoxGeometry(20, 10, 30)))
+  for (const k of s) near(k.area, 200, 0.01, 'area')
+  near(s.at(-1)!.weight, 6000 * 0.0012 * 0.00981, 1e-4, 'weight')
+  const tilted = solid(new CylinderGeometry(8, 8, 40, 64), 0.6, 0.4)
+  const t = sections(tilted)
+  const step = t[1]!.z - t[0]!.z
+  near(t.reduce((v, k) => v + k.area * step, 0), Math.PI * 64 * 40, 120, 'tilted volume')
+  assert.ok(t.every((k) => Number.isFinite(k.x) && Number.isFinite(k.y)))
+}
+// Four even tips share the pull, and a tip far from the middle carries more than one near it.
+{
+  const s = [{ z: 5, area: 400, x: 0, y: 0, weight: 0 }]
+  const four = tipLoads([[-5, -5], [5, -5], [-5, 5], [5, 5]].map(([x, y]) => ({ x: x!, y: y!, z: 5, tr: 0.2 })), s).most
+  for (const f of four) near(f, 1, 0.02, 'even share')
+  const off = tipLoads([{ x: 0, y: 0, z: 1, tr: 0.2 }, { x: 4, y: 0, z: 1, tr: 0.2 }], [{ ...s[0]!, x: 3 }]).most
+  assert.ok(off[1]! > off[0]!)
+  assert.ok(buckleRadius(1, 20) > buckleRadius(1, 5))
+}
+// Heavy, awkward models: every tip keeps its margin, in every style.
+const models = {
+  'cube on a corner': solid(new BoxGeometry(40, 40, 40), Math.PI / 4, Math.atan(1 / Math.SQRT2)),
+  'cone on its point': solid(new ConeGeometry(25, 50, 48), -Math.PI / 2),
+  'big ball': solid(new SphereGeometry(25, 48, 32)),
+  'leaning column': solid(new CylinderGeometry(12, 12, 90, 48), Math.PI / 2, 0.45),
+}
+for (const [name, p] of Object.entries(models)) {
+  for (const style of ['pins', 'tree', 'organic'] as const)
+    for (const preset of ['light', 'medium'] as const) {
+      const r = sliceSupported({ printer, settings, softwareVersion: 't' }, p, { ...DEFAULT_SUPPORTS, ...SUPPORT_PRESETS[preset], enabled: true, style, lift: 8 })
+      const s = r.support!
+      console.log(`    ${name} ${style} ${preset}: ${s.count} supports, pull ${(s.load * 100).toFixed(0)}% of what they hold, ${(r.volumeMm3 / 1000).toFixed(1)} ml, ${r.islandCount} islands`)
+      assert.equal(r.islandCount, 0, `${name} ${style}`)
+      assert.ok(s.load > 0 && s.load * SAFETY < 1.1, `${name} ${style} ${preset} is too weak: ${s.load}`)
+      // One holds the very lowest point, so the first layers are no island.
+      let k = 2
+      for (let i = 2; i < p.length; i += 3) if (p[i]! < p[k]! - 1e-4) k = i
+      const low: number[] = []
+      for (let i = 2; i < p.length; i += 3) if (p[i]! < p[k]! + 0.02) low.push(p[i - 2]!, p[i - 1]!)
+      let near = Infinity
+      for (let i = 0; i < s.contacts.length; i += 2) for (let q = 0; q < low.length; q += 2) near = Math.min(near, Math.hypot(s.contacts[i]! - low[q]!, s.contacts[i + 1]! - low[q + 1]!))
+      assert.ok(near < 0.6, `${name} ${style}: lowest point is ${near} mm from a support`)
+    }
+}
+// The printer's picture goes into the header without touching anything else.
+{
+  const r = sliceSupported({ printer, settings, softwareVersion: 't' }, models['cone on its point'], { ...DEFAULT_SUPPORTS, enabled: true })
+  const header = r.parts[0]!
+  const before = header.slice()
+  const pic = (n: number) => new Uint8ClampedArray(n * n * 4).fill(255)
+  setGooPreviews(header, pic(SMALL_PREVIEW), pic(BIG_PREVIEW))
+  const from = 194, mid = from + SMALL_PREVIEW ** 2 * 2, to = mid + 2 + BIG_PREVIEW ** 2 * 2
+  for (let i = 0; i < header.length; i++) {
+    if (i >= from && i < to && i !== mid && i !== mid + 1) assert.equal(header[i], 255, `byte ${i}`)
+    else assert.equal(header[i], before[i], `byte ${i}`)
+  }
+}
+console.log('resin load tests passed')

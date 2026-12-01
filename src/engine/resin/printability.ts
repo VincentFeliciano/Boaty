@@ -1,11 +1,8 @@
 // How likely a sliced resin print is to work, with the reason for every point lost. Forces are rough
 // estimates from layer area: good for comparing ways to print a model, not for engineering.
+import { PEEL } from './loads.ts'
 import type { ResinOutput } from './slice.ts'
 
-/** Typical pull of a cured layer leaving a film at a normal lift speed (N per mm²). */
-const PEEL = 0.003
-/** What a support tip holds before it snaps (N per mm² of contact). */
-const TIP_STRENGTH = 12
 
 export interface PrintFinding {
   level: 'good' | 'warn' | 'bad'
@@ -27,7 +24,7 @@ export interface Printability {
 
 export function printability(
   r: Pick<ResinOutput, 'areas' | 'islandCount' | 'islands' | 'cups' | 'hollow'>,
-  o: { plateArea: number; bottomLayers: number; layerHeight: number; supports?: { count: number; missed: number; tip: number }; height: number; drain?: boolean },
+  o: { plateArea: number; bottomLayers: number; layerHeight: number; supports?: { count: number; missed: number; load: number }; height: number; drain?: boolean },
 ): Printability {
   const f: PrintFinding[] = []
   let score = 100
@@ -67,10 +64,10 @@ export function printability(
   if (jump > 400 && jump > peakArea * 0.35) lose(8, 'warn', `The layer area jumps by ${cm2(jump)} at once: a big flat face starts there. Tilt it 10–30°.`, jumpLayer)
   let load: number | undefined
   if (o.supports?.count) {
-    load = peel / (o.supports.count * Math.PI * (o.supports.tip / 2) ** 2 * TIP_STRENGTH)
-    if (load > 1) lose(20, 'bad', `The supports look too weak for the largest layer (about ${Math.round(load * 100)}% of what they hold). Use a heavier preset or closer spacing.`, peakLayer)
-    else if (load > 0.6) lose(8, 'warn', `The supports carry about ${Math.round(load * 100)}% of what they can hold. A heavier preset would be safer.`, peakLayer)
-    else f.push({ level: 'good', text: `${o.supports.count} supports, loaded to about ${Math.max(1, Math.round(load * 100))}% of what they hold.` })
+    load = o.supports.load
+    if (load > 1) lose(20, 'bad', `The supports look too weak: the hardest-pulled tip would take about ${Math.round(load * 100)}% of what it holds. Tilt or hollow the model, or use a heavier preset.`, peakLayer)
+    else if (load > 0.67) lose(8, 'warn', `The hardest-pulled tip takes about ${Math.round(load * 100)}% of what it holds. A heavier preset would be safer.`, peakLayer)
+    else if (load > 0) f.push({ level: 'good', text: `${o.supports.count} supports: the hardest-pulled tip takes about ${Math.max(1, Math.round(load * 100))}% of what it holds.` })
     if (o.supports.missed) lose(Math.min(8, 2 + o.supports.missed), 'warn', `${o.supports.missed} spot${o.supports.missed === 1 ? '' : 's'} had no room for a support.`)
   }
   const order = { bad: 0, warn: 1, good: 2 }

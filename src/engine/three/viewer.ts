@@ -1342,6 +1342,77 @@ export class Viewer {
     return c.toDataURL('image/webp', 0.82)
   }
 
+  /** A picture of what will print, model and supports, from the front: for the printer's own screen. */
+  portrait(supports: Float32Array | null, size: number, lift = 0): HTMLCanvasElement | null {
+    if (!this.model) return null
+    this.model.updateMatrixWorld(true)
+    const scene = new THREE.Scene()
+    scene.background = new THREE.Color('#101216')
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3f47, 1.6))
+    const key = new THREE.DirectionalLight(0xffffff, 2.2)
+    key.position.set(180, -260, 260)
+    scene.add(key)
+    const own: { dispose(): void }[] = []
+    const body = new THREE.MeshStandardMaterial({ color: 0xd9dce1, roughness: 0.6, side: THREE.DoubleSide })
+    own.push(body)
+    const box = new THREE.Box3()
+    const base = new THREE.Box3().setFromObject(this.model, true)
+    this.model.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh || !m.visible) return
+      const copy = new THREE.Mesh(m.geometry, body)
+      copy.matrixAutoUpdate = false
+      copy.matrix.copy(m.matrixWorld)
+      if (supports?.length) copy.matrix.premultiply(new THREE.Matrix4().makeTranslation(0, 0, lift - base.min.z))
+      scene.add(copy)
+    })
+    box.copy(base)
+    if (supports?.length) box.translate(new THREE.Vector3(0, 0, lift - base.min.z))
+    if (supports?.length) {
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.BufferAttribute(supports, 3))
+      g.computeVertexNormals()
+      g.computeBoundingBox()
+      const mat = new THREE.MeshStandardMaterial({ color: 0x2fb4ff, roughness: 0.6 })
+      own.push(g, mat)
+      const mesh = new THREE.Mesh(g, mat)
+      scene.add(mesh)
+      box.union(g.boundingBox!)
+    }
+    const mid = box.getCenter(new THREE.Vector3())
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10000)
+    cam.up.set(0, 0, 1)
+    const far = box.getSize(new THREE.Vector3()).length() || 1
+    cam.position.copy(mid).add(new THREE.Vector3(0.55, -1, 0.28).normalize().multiplyScalar(far * 2))
+    cam.lookAt(mid)
+    cam.updateMatrixWorld(true)
+    let reach = 1
+    for (let i = 0; i < 8; i++) {
+      const p = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).applyMatrix4(cam.matrixWorldInverse)
+      reach = Math.max(reach, Math.abs(p.x), Math.abs(p.y))
+    }
+    reach *= 1.06
+    Object.assign(cam, { left: -reach, right: reach, top: reach, bottom: -reach })
+    cam.updateProjectionMatrix()
+    // Its own small renderer, so the view on screen isn't touched.
+    let renderer: THREE.WebGLRenderer
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
+    } catch {
+      return null
+    }
+    renderer.setSize(size, size, false)
+    renderer.render(scene, cam)
+    const c = document.createElement('canvas')
+    c.width = c.height = size
+    c.getContext('2d')?.drawImage(renderer.domElement, 0, 0)
+    renderer.renderLists.dispose()
+    renderer.dispose()
+    renderer.forceContextLoss()
+    for (const o of own) o.dispose()
+    return c
+  }
+
   dispose() {
     this.setPreview(null, () => '#fff')
     this.clearMarks()

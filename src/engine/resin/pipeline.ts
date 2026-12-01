@@ -35,7 +35,8 @@ export function supportsWithoutIslands(
   if (!s.autoIslands) return { gen: generateSupports(model, { ...s, extra }), extra, fixes: 0 }
   let gen = generateSupports(model, { ...draft, extra })
   const h = Math.max(layerHeight, 0.05)
-  for (let pass = 0; pass < PASSES; pass++) {
+  let final = draft === s
+  for (let pass = 0; pass < PASSES + (final ? 0 : 2); pass++) {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z1 = 0
     const p = gen.positions
     for (let i = 0; i < p.length; i += 3) {
@@ -50,20 +51,31 @@ export function supportsWithoutIslands(
     const resY = Math.ceil((y1 - y0) / QUICK) + 8
     const printer = { id: 'quick', name: 'quick', resX, resY, sizeX: resX * QUICK, sizeY: resY * QUICK, sizeZ: z1 + 10 }
     const quick = { ...settings, layerHeight: h, antialias: false, blur: 0, xyComp: 0, bottomXyComp: 0, mirror: false }
-    const found = sliceResin({ positions: p, printer, settings: quick, softwareVersion: '' }, (d) => progress?.((pass + d) / PASSES)).islands
+    const found = sliceResin({ positions: p, printer, settings: quick, softwareVersion: '' }, (d) => progress?.(Math.min(1, (pass + d) / (PASSES + 1)))).islands
     // An island that stays where a support was already tried can't be reached; don't pile more on it.
     const fresh = found
       .map((i) => ({ x: i.x, y: i.y, dz: (i.layer + 0.5) * h - gen.lift }))
       .filter((i) => !extra.some((e) => Math.hypot(e.x - i.x, e.y - i.y) < 0.15 && Math.abs(e.dz - i.dz) < 0.5))
-    if (!fresh.length) break
+    if (!fresh.length) {
+      if (final) break
+      // The organic ones get a look of their own.
+      final = true
+      gen = generateSupports(model, { ...s, extra })
+      continue
+    }
     const had = gen.count
     const next = [...extra, ...fresh]
-    const better = generateSupports(model, { ...draft, extra: next })
-    if (better.count <= had) break
+    const better = generateSupports(model, { ...(final ? s : draft), extra: next })
+    if (better.count <= had) {
+      if (final) break
+      final = true
+      gen = generateSupports(model, { ...s, extra })
+      continue
+    }
     extra = next
     gen = better
   }
-  if (draft !== s) gen = generateSupports(model, { ...s, extra })
+  if (!final) gen = generateSupports(model, { ...s, extra })
   return { gen, extra, fixes: extra.length - start }
 }
 
