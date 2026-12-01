@@ -3,6 +3,7 @@
 
 import { gooHeader, GOO_ENDING, LayerEncoder, layerRecord, type HeaderInfo } from './goo.ts'
 import { estimateSeconds, layerExposure, type ResinPrinter, type ResinSettings } from './printers.ts'
+import { CupFinder, type ResinCup } from './cups.ts'
 import { blurRow, LayerRows, offsetRows } from './rows.ts'
 
 export interface ResinJob {
@@ -15,9 +16,22 @@ export interface ResinJob {
   bigPreview?: Uint8ClampedArray
   /** Leave the inside empty, keeping walls this thick, with drain holes. */
   hollow?: HollowSettings
+  /** Look for suction cups and trapped resin. */
+  cups?: boolean
+}
+
+/** A hollow that pulls on the film or keeps resin inside, in the model's coordinates. */
+export interface ResinCupAt extends ResinCup {
+  x: number
+  y: number
+  z: number
 }
 
 export interface HollowSettings {
+  /** Fill the hollow with a self-supporting lattice: one strut this thick every `infillCell` mm. */
+  infill?: 'none' | 'lattice'
+  infillCell?: number
+  infillBar?: number
   /** Wall thickness (mm); 0 = solid. */
   wall: number
   drain: boolean
@@ -82,6 +96,9 @@ export interface ResinOutput {
   /** Unsupported islands, at most MAX_ISLANDS of them; `islandCount` has the full count. */
   islands: ResinIsland[]
   islandCount: number
+  cups: ResinCupAt[]
+  /** Lit area of every layer (mm²). */
+  areas: number[]
   /** When hollowed: resin saved (mm³), drain holes made, and holes that had nowhere to open. */
   hollow?: { savedMm3: number; holes: number; blocked: number; cavity: boolean; centres: [number, number][] }
 }
@@ -144,6 +161,7 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
   const parts: Uint8Array[] = [new Uint8Array(0)]
   let bytes = 0
   let litPixels = 0
+  const areas: number[] = []
 
   /**
    * Rasteriser over the layers, in order: `layer(l, span, endRow)` reports, row by row, the inside
@@ -401,6 +419,27 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
         drills.push({ c: pc, r: pRow, rx: rr / pxW, ry: rr / pxH, from: open, to: top })
       }
     }
+    if (opt.infill === 'lattice') {
+      // Four families of diagonal struts through a cubic grid: every strut climbs at about 55°, so
+      // none starts in mid-air, and the spaces between stay connected for draining.
+      const a = Math.max(3, Math.min(30, opt.infillCell ?? 6))
+      const half = Math.max(0.4, Math.min(3, opt.infillBar ?? 1)) / 2 / a
+      const off = (v: number) => v - Math.round(v)
+      for (let l = 0; l < layers; l++) {
+        const z = ((l + 0.5) * h) / a
+        for (let y = 0; y < ny; y++) {
+          const py = (y * ky * pxH) / a
+          for (let x = 0; x < nx; x++) {
+            const i = y * nx + x
+            if (!(inner[l * words + (i >> 5)]! & (1 << (i & 31)))) continue
+            const px = (x * kx * pxW) / a
+            const x1 = off(px - z), x2 = off(px + z), y1 = off(py - z), y2 = off(py + z)
+            const r = Math.min(x1 * x1, x2 * x2) + Math.min(y1 * y1, y2 * y2)
+            if (r < half * half * 1.6) inner[l * words + (i >> 5)]! &= ~(1 << (i & 31))
+          }
+        }
+      }
+    }
     return { c0, r0, kx, ky, nx, ny, words, inner, holes, blocked, rawLit, centres, drills }
   }
 
@@ -416,7 +455,10 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
   const rowSpans: number[] = []
   const cut: number[] = []
   // XY compensation (mm → pixels) and edge blur (pixels).
-  const comp = Math.max(-0.5, Math.min(0.5, s.xyComp ?? 0))
+  const limit = (v: number | undefined) => Math.max(-0.5, Math.min(0.5, v ?? 0))
+  const compNormal = limit(s.xyComp)
+  const compBottom = limit((s.xyComp ?? 0) + (s.bottomXyComp ?? 0))
+  const cupFinder = job.cups ? new CupFinder(pr.resX, pr.resY, pxW * pxH, h) : null
   const blur = Math.max(0, Math.min(8, Math.round(s.blur ?? 0)))
   const levels = s.antialias ? (s.aaLevel ?? 0) : 2
   const rawRows = new LayerRows(pr.resY)
@@ -424,6 +466,7 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
 
   for (let l = 0; l < layerCount; l++) {
     const enc = new LayerEncoder()
+    const comp = l < s.bottomLayers ? compBottom : compNormal
     const inner = hollow?.inner ?? null
     cur.reset()
     // 1. The layer's outline as spans, grown or shrunk by the XY compensation.
@@ -512,6 +555,7 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
       rowSpans.length = 0
     }
     cur.endLayer()
+    cupFinder?.layer(l, cur)
     if (l > 0) {
       for (const g of findIslands(cur, prev)) {
         if (g.pixels < minIslandPx) continue
@@ -533,6 +577,7 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
     ;[cur, prev] = [prev, cur]
     const image = enc.finish()
     litPixels += enc.lit
+    areas.push(enc.lit * pxW * pxH)
     const record = layerRecord(s, { z: (l + 1) * h, exposure: layerExposure(s, l), bottom: l < s.bottomLayers }, image)
     parts.push(record)
     bytes += record.length
@@ -560,7 +605,8 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
   const hollowOut = hollow
     ? { savedMm3: Math.max(0, hollow.rawLit * pxW * pxH * h - volumeMm3), holes: hollow.holes, blocked: hollow.blocked, cavity: !!hollow.inner, centres: hollow.centres }
     : undefined
-  return { parts, layers: layerCount, printSeconds, volumeMm3, weightG, bytes, size, islands, islandCount, hollow: hollowOut }
+  const cups = (cupFinder?.finish(layerCount - 1) ?? []).slice(0, 40).map((c) => ({ ...c, x: toX(c.col), y: toY(c.row), z: minZ + ((c.from + c.to) / 2 + 0.5) * h }))
+  return { parts, layers: layerCount, printSeconds, volumeMm3, weightG, bytes, size, islands, islandCount, cups, areas, hollow: hollowOut }
 }
 
 /** Lit pixel spans of one layer, [a, b) per row, rows in order. */

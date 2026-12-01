@@ -1,0 +1,214 @@
+// Organic supports: strands of changing thickness melted into one smooth surface, so every joint is
+// a soft fillet. Strands go into a sparse distance field, which is then meshed as one closed skin.
+
+export interface P3 {
+  x: number
+  y: number
+  z: number
+}
+/** A point on a strand and how thick the strand is there. */
+export interface Bead extends P3 {
+  r: number
+}
+export type Strand = Bead[]
+export type Weave = 'open' | 'medium' | 'dense'
+export const WEAVES: Record<Weave, string> = { open: 'Open', medium: 'Medium', dense: 'Dense' }
+
+/** How softly strands melt together, and how far past its skin a strand still has a say (mm). */
+const BLEND = 0.22
+const REACH = 0.9
+const B = 16
+type V = [number, number, number]
+/** Most field points to work through; bigger jobs use a coarser grid. */
+const BUDGET = 9e6
+
+interface Block {
+  i: number
+  j: number
+  k: number
+  sum: Float32Array
+  cur: Float32Array
+}
+
+/** One smooth closed skin around all strands, cut off flat below `floor`. */
+export function meltStrands(strands: Strand[], floor: number, push: (...v: [number, number, number, number, number, number, number, number, number]) => void) {
+  let volume = 0
+  for (const s of strands) for (let i = 1; i < s.length; i++) volume += Math.PI * (Math.max(s[i]!.r, s[i - 1]!.r) + REACH) ** 2 * Math.hypot(s[i]!.x - s[i - 1]!.x, s[i]!.y - s[i - 1]!.y, s[i]!.z - s[i - 1]!.z)
+  const v = Math.max(0.22, Math.min(0.6, Math.cbrt(volume / BUDGET)))
+  const blocks = new Map<number, Block>()
+  const keyOf = (i: number, j: number, k: number) => ((i + 4096) * 8192 + (j + 4096)) * 8192 + (k + 4096)
+  let last: Block | undefined
+  const blockAt = (i: number, j: number, k: number, make: boolean): Block | undefined => {
+    if (last && last.i === i && last.j === j && last.k === k) return last
+    const key = keyOf(i, j, k)
+    let b = blocks.get(key)
+    if (!b && make) blocks.set(key, (b = { i, j, k, sum: new Float32Array(B * B * B), cur: new Float32Array(B * B * B).fill(Infinity) }))
+    if (b) last = b
+    return b
+  }
+  for (const s of strands) {
+    // The strand's own distance first (its pieces don't melt into each other), then blend it in.
+    const touched = new Map<Block, number[]>()
+    for (let q = 1; q < s.length; q++) {
+      const a = s[q - 1]!, b = s[q]!
+      const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
+      const ll = dx * dx + dy * dy + dz * dz || 1e-9
+      const g = Math.max(a.r, b.r) + REACH
+      const x0 = Math.ceil((Math.min(a.x, b.x) - g) / v), x1 = Math.floor((Math.max(a.x, b.x) + g) / v)
+      const y0 = Math.ceil((Math.min(a.y, b.y) - g) / v), y1 = Math.floor((Math.max(a.y, b.y) + g) / v)
+      const z0 = Math.ceil((Math.min(a.z, b.z) - g) / v), z1 = Math.floor((Math.max(a.z, b.z) + g) / v)
+      for (let k = z0; k <= z1; k++)
+        for (let j = y0; j <= y1; j++)
+          for (let i = x0; i <= x1; i++) {
+            const px = i * v - a.x, py = j * v - a.y, pz = k * v - a.z
+            const t = Math.max(0, Math.min(1, (px * dx + py * dy + pz * dz) / ll))
+            const d = Math.hypot(px - dx * t, py - dy * t, pz - dz * t) - (a.r + (b.r - a.r) * t)
+            if (d > REACH) continue
+            const bl = blockAt(i >> 4, j >> 4, k >> 4, true)!
+            const o = (((k & 15) << 8) | ((j & 15) << 4) | (i & 15)) >>> 0
+            const c = bl.cur[o]!
+            if (c === Infinity) {
+              const list = touched.get(bl)
+              if (list) list.push(o)
+              else touched.set(bl, [o])
+            }
+            if (d < c) bl.cur[o] = d
+          }
+    }
+    for (const [bl, list] of touched)
+      for (const o of list) {
+        bl.sum[o]! += Math.exp(-bl.cur[o]! / BLEND)
+        bl.cur[o] = Infinity
+      }
+  }
+  // Positive inside, in mm.
+  const value = (i: number, j: number, k: number) => {
+    const b = blockAt(i >> 4, j >> 4, k >> 4, false)
+    const f = b ? b.sum[((k & 15) << 8) | ((j & 15) << 4) | (i & 15)]! : 0
+    // A touch above zero below the floor plane keeps the cut crisp.
+    return Math.min(f > 1e-6 ? BLEND * Math.log(f) : -3, k * v - floor)
+  }
+  // Surface nets: one point in every cell the skin passes through, joined across crossing edges.
+  const cells = new Map<number, [number, number, number]>()
+  const OFF = 100000
+  const point = (i: number, j: number, k: number) => {
+    const key = ((i + OFF) * 200003 + (j + OFF)) * 40009 + (k + 2000)
+    let p = cells.get(key)
+    if (p) return p
+    const c: number[] = []
+    for (let n = 0; n < 8; n++) c.push(value(i + (n & 1), j + ((n >> 1) & 1), k + (n >> 2)))
+    let x = 0, y = 0, z = 0, n = 0
+    for (let a = 0; a < 8; a++)
+      for (let ax = 0; ax < 3; ax++) {
+        const b = a | (1 << ax)
+        if (b === a || c[a]! > 0 === c[b]! > 0) continue
+        const t = c[a]! / (c[a]! - c[b]!)
+        x += (a & 1) + (ax === 0 ? t : 0)
+        y += ((a >> 1) & 1) + (ax === 1 ? t : 0)
+        z += (a >> 2) + (ax === 2 ? t : 0)
+        n++
+      }
+    p = [(i + x / n) * v, (j + y / n) * v, (k + z / n) * v]
+    cells.set(key, p)
+    return p
+  }
+  for (const b of [...blocks.values()])
+    for (let o = 0; o < B * B * B; o++) {
+      const i = b.i * B + (o & 15), j = b.j * B + ((o >> 4) & 15), k = b.k * B + (o >> 8)
+      const here = value(i, j, k) > 0
+      for (let ax = 0; ax < 3; ax++) {
+        const there = value(i + (ax === 0 ? 1 : 0), j + (ax === 1 ? 1 : 0), k + (ax === 2 ? 1 : 0)) > 0
+        if (here === there) continue
+        // The four cells around this edge, going round it.
+        const q: V[] =
+          ax === 0
+            ? [point(i, j - 1, k - 1), point(i, j, k - 1), point(i, j, k), point(i, j - 1, k)]
+            : ax === 1
+              ? [point(i - 1, j, k - 1), point(i - 1, j, k), point(i, j, k), point(i, j, k - 1)]
+              : [point(i - 1, j - 1, k), point(i, j - 1, k), point(i, j, k), point(i - 1, j, k)]
+        const [p0, p1, p2, p3] = (here ? q : [q[0]!, q[3]!, q[2]!, q[1]!]) as [V, V, V, V]
+        push(...p0, ...p1, ...p2)
+        push(...p0, ...p2, ...p3)
+      }
+    }
+}
+
+/** A post: flared foot, straight up, then bending smoothly through `f` to `e`. */
+export function postStrand(f: P3, e: P3, raft: number, r: number, foot: number): Strand {
+  const out: Strand = []
+  const lean = Math.hypot(e.x - f.x, e.y - f.y, e.z - f.z)
+  // The bend starts as far below f as the branch is long, if there is room.
+  const bend = lean > 0.01 ? Math.max(raft, f.z - Math.min(lean, (f.z - raft) * 0.5)) : e.z
+  const flare = (z: number) => r + Math.max(0, foot - r) * Math.exp(-(z - raft) / Math.max(0.5, foot * 0.55))
+  for (let z = raft; z < bend - 0.05; z += z < raft + 4 ? 0.4 : 2) out.push({ x: f.x, y: f.y, z, r: flare(z) })
+  out.push({ x: f.x, y: f.y, z: bend, r: flare(bend) })
+  if (lean > 0.01) {
+    const n = Math.max(6, Math.ceil(lean / 0.6))
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, u = 1 - t
+      const z = u * u * bend + 2 * u * t * f.z + t * t * e.z
+      out.push({ x: u * u * f.x + 2 * u * t * f.x + t * t * e.x, y: u * u * f.y + 2 * u * t * f.y + t * t * e.y, z, r: flare(z) })
+    }
+  }
+  return out
+}
+
+/** How much higher than wide a woven strand rises: its middle never lies flatter than about 48°. */
+const RISE = 1.7
+
+/** A strand that leaves one post along its side, flows across and runs out along the other. */
+function flow(a: P3, b: P3, r: number): Strand {
+  const n = Math.max(10, Math.ceil((b.z - a.z) / 0.5))
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const t = i / n
+    const s = t * t * (3 - 2 * t)
+    return { x: a.x + (b.x - a.x) * s, y: a.y + (b.y - a.y) * s, z: a.z + (b.z - a.z) * t, r: r * (0.85 + 0.75 * Math.abs(2 * t - 1) ** 3) }
+  })
+}
+
+/** Strands woven between neighbouring posts. */
+export function weaveStrands(posts: { x: number; y: number; top: number; r: number }[], raft: number, weave: Weave, clear: (a: P3, b: P3, r: number) => boolean): Strand[] {
+  const MAX = 8
+  const most = weave === 'dense' ? 5 : weave === 'medium' ? 3 : 2
+  const grid = new Map<string, number[]>()
+  const cell = (n: number) => Math.floor(n / MAX)
+  posts.forEach((q, i) => {
+    const k = `${cell(q.x)},${cell(q.y)}`
+    const list = grid.get(k)
+    if (list) list.push(i)
+    else grid.set(k, [i])
+  })
+  const out: Strand[] = []
+  const done = new Set<number>()
+  posts.forEach((a, i) => {
+    const near: { j: number; d: number }[] = []
+    for (let gx = -1; gx <= 1; gx++)
+      for (let gy = -1; gy <= 1; gy++)
+        for (const j of grid.get(`${cell(a.x) + gx},${cell(a.y) + gy}`) ?? []) {
+          const d = Math.hypot(posts[j]!.x - a.x, posts[j]!.y - a.y)
+          if (j !== i && d > (a.r + posts[j]!.r) * 1.5 && d <= MAX) near.push({ j, d })
+        }
+    near.sort((m, n) => m.d - n.d)
+    for (const { j, d } of near.slice(0, most)) {
+      const k = Math.min(i, j) * posts.length + Math.max(i, j)
+      if (done.has(k)) continue
+      done.add(k)
+      const b = posts[j]!
+      const r = Math.max(0.28, Math.min(a.r, b.r) * 0.55)
+      const rise = Math.max(4.5, d * RISE)
+      const top = Math.min(a.top, b.top) - 0.3
+      const step = weave === 'dense' ? rise : weave === 'medium' ? rise * 1.35 : rise * 1.15
+      let turn = (i + j) % 2 === 1
+      // Start each pair at its own height, so the cells don't line up in rows.
+      for (let z = raft + 1 + ((i * 7 + j * 13) % 5) * 0.4; z + rise <= top; z += step) {
+        const pairs = weave === 'open' ? [turn ? [b, a] : [a, b]] : [[a, b], [b, a]]
+        turn = !turn
+        for (const [from, to] of pairs as [typeof a, typeof a][]) {
+          const s = flow({ x: from.x, y: from.y, z }, { x: to.x, y: to.y, z: z + rise }, r)
+          if (s.every((p, n) => n === 0 || clear(s[n - 1]!, p, r))) out.push(s)
+        }
+      }
+    }
+  })
+  return out
+}

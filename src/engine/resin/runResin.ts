@@ -1,9 +1,11 @@
-import type { ResinWorkerJob, ResinWorkerOutput } from './resin.worker'
+import type { OrientResult, ResinWorkerJob, ResinWorkerOutput } from './resin.worker'
 
 let current: Worker | null = null
 
 /** Runs one resin slice in its own worker. `cancelResin` stops it. */
-export function runResin(job: ResinWorkerJob, onProgress: (done: number) => void): Promise<ResinWorkerOutput> {
+export function runResin(job: ResinWorkerJob & { kind: 'orient' }, onProgress: (done: number) => void): Promise<OrientResult>
+export function runResin(job: ResinWorkerJob, onProgress: (done: number) => void): Promise<ResinWorkerOutput>
+export function runResin(job: ResinWorkerJob, onProgress: (done: number) => void): Promise<ResinWorkerOutput | OrientResult> {
   cancelResin()
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./resin.worker.ts', import.meta.url), { type: 'module' })

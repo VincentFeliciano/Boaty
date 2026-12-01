@@ -9,7 +9,7 @@ import { setFavsOnly, setQuery, toggleFav } from '../features/models/store.svelt
 import { browser as browserState } from '../stores/browser.svelte'
 import { bar, refreshPrinters, setBarHidden, togglePrinter } from '../features/printers/status.svelte'
 import { addShape, setTool, setSizeUnit, scaleBy, moveBy, rotateBy, undo, redo, setUniform, setDimension, writeTextOnPart, setPartColor, alignParts, splitToFit, combineParts, cutPart, hollowPart, rebuildPart, simplifyPart, smoothPart, undoEdit, arrangePlate, autoOrient, settleModel, setIsolate, splitIntoParts, checkNow, getViewer, duplicatePart, exportActive, focusMark, openModelFile, repairActive, selectPart, setXForm, ws } from '../features/workspace/store.svelte'
-import { choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel, setSetting as setResinSetting } from '../features/slicing/resin.svelte'
+import { autoPrepare, pickOrientation, resetSupports, choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel, setSetting as setResinSetting } from '../features/slicing/resin.svelte'
 import { draw as drawPicks, pick, startPick, stopPick } from '../features/slicing/resinPick.svelte'
 import { chooseGcodeFolder, chooseMachine, clearOverrides, folderLabel, importFrom, installEngine, loadCatalog, openPrinterEditor, restartPlayback, saveGcode, seekPlayback, setPlaySpeed, setPreset, setPreviewLayer, sl, slice, togglePlayback } from '../features/slicing/store.svelte'
 import { BED, addModifier, closeModel, plateForSlicing } from '../features/workspace/store.svelte'
@@ -70,6 +70,8 @@ async function openBrokenSample() {
   g.dispose()
   await openModelFile({ name: 'broken-knot.stl', format: 'stl', size: data.byteLength, data })
 }
+
+const measureNow = () => (ws.stats ? `${ws.stats.size.x.toFixed(1)}x${ws.stats.size.y.toFixed(1)}x${ws.stats.size.z.toFixed(1)}` : '?')
 
 /** A post with a shelf and two blocks hanging in the air beside it: resin islands. */
 async function openIslandSample() {
@@ -638,6 +640,25 @@ Shape {
       setSliceMode('resin')
       chooseResinPrinter(resinDemo.split(':')[0]!)
       const t0 = performance.now()
+      if (resinDemo.includes(':auto')) {
+        // "<printer>:auto:<JSON support settings>": the one-click button, with these settings.
+        resetSupports()
+        const set = resinDemo.split(':auto:')[1]
+        for (const [k, v] of Object.entries(set ? (JSON.parse(set) as object) : {})) setSupport(k as never, v as never)
+        setHollow('enabled', false)
+        await autoPrepare()
+        const a = resin.result
+        console.log(`resin auto: error=${resin.error ?? resin.orient.error} picked=${resin.orient.picked} of ${resin.orient.choices.length} before=${JSON.stringify(resin.orient.now && { o: Math.round(resin.orient.now.overhang), s: resin.orient.now.starts, p: Math.round(resin.orient.now.peak), h: Math.round(resin.orient.now.height) })} best=${JSON.stringify(resin.orient.choices.slice(0, 1).map((c) => ({ o: Math.round(c.overhang), s: c.starts, p: Math.round(c.peak), h: Math.round(c.height), fits: c.fits })))}`)
+        console.log(`resin auto result: ${JSON.stringify({ support: a?.support, islands: a?.islandCount, where: a?.islands.slice(0, 3), cups: a?.cups.length, ml: a && +(a.volumeMm3 / 1000).toFixed(1), score: a?.check?.score, findings: a?.check?.findings.map((f) => f.text) })} in ${Math.round(performance.now() - t0)} ms`)
+        pickOrientation(-1)
+        const undone = measureNow()
+        pickOrientation(0)
+        console.log(`resin orient back=${undone} again=${measureNow()}`)
+        await sliceResinModel()
+        await new Promise((res) => setTimeout(res, 400))
+        document.querySelector(resinDemo.includes('"raftType"') ? '.sidebar select[aria-label="Support set-up"]' : '.score')?.scrollIntoView({ block: 'start' })
+        return
+      }
       setSupport('enabled', resinDemo.endsWith(':supports') || resinDemo.endsWith(':hollow'))
       setHollow('enabled', resinDemo.endsWith(':hollow') || resinDemo.endsWith(':manual'))
       if (resinDemo.endsWith(':manual')) {

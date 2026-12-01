@@ -1,12 +1,15 @@
 import { exposureTest } from './exposureTest'
 import type { ResinPrinter, ResinSettings } from './printers'
 import { sliceSupported } from './pipeline'
+import { measureResin, rankResin, type OrientJob, type ResinOrient } from './orient'
 import type { HollowSettings, ResinOutput } from './slice'
 import type { SupportSettings } from './supports'
 
 export interface ResinWorkerJob {
   /** 'test' builds the exposure test print instead of slicing a model. */
-  kind?: 'slice' | 'test'
+  kind?: 'slice' | 'test' | 'orient'
+  /** For 'orient': what to aim for and with which triangles. */
+  orient?: OrientJob
   /** Binary STL of the model as placed in the workspace (not used for the test print). */
   stl: Uint8Array
   printer: ResinPrinter
@@ -20,7 +23,13 @@ export interface ResinWorkerJob {
 
 export interface ResinWorkerOutput extends ResinOutput {
   /** Supports Boaty added: how many, how many stand on the model, the lift, and their triangles for the 3D view. */
-  support?: { count: number; onModel: number; lift: number; preview: Float32Array }
+  support?: { count: number; onModel: number; missed: number; lift: number; preview: Float32Array }
+  islandFixes?: number
+}
+
+export interface OrientResult {
+  ranked: ResinOrient[]
+  now: Omit<ResinOrient, 'score'>
 }
 
 /** Binary STL to non-indexed triangle positions. */
@@ -44,14 +53,20 @@ self.onmessage = (e: MessageEvent<ResinWorkerJob>) => {
       self.postMessage({ result }, { transfer: result.parts.map((p) => p.buffer as ArrayBuffer) })
       return
     }
+    if (job.kind === 'orient' && job.orient) {
+      const o = job.orient
+      const result: OrientResult = { ranked: rankResin(o), now: measureResin(o) }
+      self.postMessage({ result })
+      return
+    }
     let last = 0
-    const { support: gen, ...sliced } = sliceSupported(job, stlTriangles(job.stl), job.supports, (done) => {
+    const { support: gen, ...sliced } = sliceSupported({ ...job, cups: true }, stlTriangles(job.stl), job.supports, (done) => {
       if (done - last >= 0.01 || done === 1) {
         last = done
         self.postMessage({ progress: done })
       }
     })
-    const support = gen ? { count: gen.count, onModel: gen.onModel, lift: gen.lift, preview: gen.supports } : undefined
+    const support = gen ? { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports } : undefined
     const result: ResinWorkerOutput = { ...sliced, support }
     const transfer = result.parts.map((p) => p.buffer as ArrayBuffer)
     if (support) transfer.push(support.preview.buffer as ArrayBuffer)

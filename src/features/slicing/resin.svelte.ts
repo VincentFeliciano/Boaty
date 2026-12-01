@@ -3,13 +3,16 @@ import { DEFAULT_RESIN, withResinDefaults, formatOf, RESIN_FORMATS, RESIN_PRINTE
 import { gooToCtb } from '../../engine/resin/ctb'
 import { gooToAnycubic, isAnycubic } from '../../engine/resin/anycubic'
 import { cancelResin, runResin } from '../../engine/resin/runResin'
-import type { HollowSettings, ResinIsland } from '../../engine/resin/slice'
+import type { HollowSettings, ResinCupAt, ResinIsland } from '../../engine/resin/slice'
 import { DEFAULT_SUPPORTS, SUPPORT_PRESETS, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
+import { printability, type Printability } from '../../engine/resin/printability'
+import type { CleanSide, OrientGoal, ResinOrient } from '../../engine/resin/orient'
+import * as THREE from 'three'
 import { updates } from '../../app/updates.svelte'
 import { printCost } from '../../app/costs.svelte'
 import { recordPrint } from '../history/history.svelte'
 import { manualPoints } from './resinPick.svelte'
-import { activeModel, BED, exportActive, getViewer, onModelChange, setBed, ws } from '../workspace/store.svelte'
+import { activeModel, BED, exportActive, getViewer, onModelChange, selectedPartId, selectedTriangles, setBed, turnBy, ws } from '../workspace/store.svelte'
 
 // Resin (MSLA) slicing: Boaty's own slicer. It slices to Elegoo .goo, and converts to the printer's
 // own format (Chitubox .ctb) when the file is saved or sent.
@@ -41,14 +44,17 @@ export interface ResinResult {
   islandCount: number
   /** For the exposure test print: each piece's exposure, left to right. */
   test?: number[]
-  support?: { count: number; onModel: number; lift: number }
+  support?: { count: number; onModel: number; missed: number; lift: number; fixes: number }
+  cups: ResinCupAt[]
+  areas: number[]
+  check?: Printability
   hollow?: { savedMm3: number; holes: number; blocked: number; cavity: boolean; drain: boolean }
 }
 
 export interface HollowChoice extends HollowSettings {
   enabled: boolean
 }
-const DEFAULT_HOLLOW: HollowChoice = { enabled: false, wall: 2, drain: true, diameter: 3, holes: 2 }
+const DEFAULT_HOLLOW: HollowChoice = { enabled: false, wall: 2, drain: true, diameter: 3, holes: 2, infill: 'none', infillCell: 6, infillBar: 1 }
 
 export const resin = $state({
   mode: (localStorage.getItem('birdy.sliceMode') === 'resin' ? 'resin' : 'fdm') as SliceMode,
@@ -77,6 +83,23 @@ export const resin = $state({
   sendResult: null as { ok: boolean; detail: string } | null,
   /** Extra supports added under islands (for the current model). */
   islandSupports: 0,
+  /** Saved support set-ups: name → every support and raft setting. */
+  supportProfiles: load<Record<string, SupportSettings>>('boaty.resinSupportProfiles', {}),
+  supportProfile: localStorage.getItem('boaty.resinSupportProfile') ?? '',
+  /** Ways up found by auto-orient, best first. */
+  orient: {
+    goal: (localStorage.getItem('boaty.resinOrientGoal') ?? 'balanced') as OrientGoal,
+    clean: 'none' as CleanSide,
+    busy: false,
+    error: null as string | null,
+    /** The part these belong to, and which one it stands in now (-1 = as it was). */
+    partId: null as string | null,
+    choices: [] as ResinOrient[],
+    now: null as Omit<ResinOrient, 'score'> | null,
+    picked: -1,
+  },
+  /** What the one-click "Get it ready" is doing. */
+  auto: null as string | null,
   /** Saved resin profiles: name → exposure settings. */
   profiles: load<Record<string, ResinSettings>>('boaty.resinProfiles', {}),
   profile: localStorage.getItem('boaty.resinProfile') ?? '',
@@ -183,6 +206,9 @@ export function setMode(mode: SliceMode) {
   }
 }
 
+/** Set while auto-orient turns the model itself, so its list of choices stays. */
+let turning = false
+
 let watching = false
 /** Called when the Slice tab opens in resin mode (e.g. after a restart). */
 export function initResin() {
@@ -194,6 +220,10 @@ export function initResin() {
       // Island supports were placed for the model where it stood.
       islandSupports = null
       resin.islandSupports = 0
+      if (!turning) {
+        resin.orient.choices = []
+        resin.orient.picked = -1
+      }
       if (resin.result && (resin.result.support || resin.result.hollow)) clearResult()
     })
   }
@@ -294,6 +324,127 @@ export function setSupport<K extends keyof SupportSettings>(key: K, value: Suppo
   clearResult()
 }
 
+// ---- Support profiles: every support and raft setting under a name ----
+
+function persistSupportProfiles() {
+  localStorage.setItem('boaty.resinSupportProfiles', JSON.stringify(resin.supportProfiles))
+  localStorage.setItem('boaty.resinSupportProfile', resin.supportProfile)
+}
+export function saveSupportProfile(name: string) {
+  const n = name.trim().slice(0, 60)
+  if (!n) return
+  resin.supportProfiles[n] = { ...$state.snapshot(resin.supports), extra: undefined, block: undefined }
+  resin.supportProfile = n
+  persistSupportProfiles()
+}
+export function applySupportProfile(name: string) {
+  const p = resin.supportProfiles[name]
+  resin.supportProfile = p ? name : ''
+  persistSupportProfiles()
+  if (!p) return
+  resin.supports = { ...DEFAULT_SUPPORTS, ...$state.snapshot(p), enabled: true }
+  persist()
+  clearResult()
+}
+export function deleteSupportProfile(name: string) {
+  delete resin.supportProfiles[name]
+  if (resin.supportProfile === name) resin.supportProfile = ''
+  persistSupportProfiles()
+}
+export function resetSupports() {
+  resin.supports = { ...DEFAULT_SUPPORTS, enabled: resin.supports.enabled }
+  persist()
+  clearResult()
+}
+
+// ---- Auto-orient ----
+
+export function setOrientGoal(goal: OrientGoal) {
+  resin.orient.goal = goal
+  localStorage.setItem('boaty.resinOrientGoal', goal)
+}
+
+/** The direction pointing down in the model's frame when the choices were worked out, as turned so far. */
+let orientTurn = new THREE.Quaternion()
+
+/** Works out the best ways up for the selected part and turns it to the best one. */
+export async function orientForResin() {
+  const positions = selectedTriangles()
+  const id = selectedPartId()
+  if (!positions?.length || !id) return
+  const o = resin.orient
+  o.busy = true
+  o.error = null
+  o.choices = []
+  try {
+    const p = resinPrinter()
+    const out = await runResin(
+      {
+        kind: 'orient',
+        stl: new Uint8Array(0),
+        printer: $state.snapshot(p),
+        settings: $state.snapshot(resin.settings),
+        softwareVersion: '',
+        orient: { positions, goal: o.goal, clean: o.clean, size: { x: p.sizeX, y: p.sizeY, z: p.sizeZ - Math.max(0, resin.supports.lift) } },
+      },
+      () => {},
+    )
+    // The model was switched while this ran: these choices aren't for it.
+    if (selectedPartId() !== id) return
+    o.partId = id
+    o.now = out.now
+    o.choices = out.ranked
+    o.picked = -1
+    orientTurn = new THREE.Quaternion()
+    if (out.ranked.length) pickOrientation(0)
+  } catch (err) {
+    if ((err as Error).message !== 'canceled') o.error = (err as Error).message
+  } finally {
+    o.busy = false
+  }
+}
+
+/** Turns the part to one of the ways up found (-1 = back to how it was). */
+export function pickOrientation(i: number) {
+  const o = resin.orient
+  const c = i < 0 ? null : o.choices[i]
+  if ((i >= 0 && !c) || i === o.picked) return
+  if (selectedPartId() !== o.partId) {
+    o.choices = []
+    return
+  }
+  // Where the wanted "down" points now, after the turns made so far.
+  const target = new THREE.Quaternion()
+  if (c) {
+    target.setFromUnitVectors(new THREE.Vector3(...c.down), new THREE.Vector3(0, 0, -1))
+    if (c.turn) target.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2))
+  }
+  turning = true
+  try {
+    turnBy(target.clone().multiply(orientTurn.clone().invert()))
+    orientTurn = target
+    o.picked = i
+  } finally {
+    turning = false
+  }
+}
+
+/** One click: turn it the best way up, support it, clear islands, and slice. */
+export async function autoPrepare() {
+  if (!activeModel()) return
+  try {
+    resin.auto = 'Finding the best way up…'
+    await orientForResin()
+    if (resin.orient.error || !resin.orient.choices.length) return
+    if (!resin.supports.enabled) setSupport('enabled', true)
+    if (!resin.supports.autoIslands) setSupport('autoIslands', true)
+    resin.auto = 'Adding supports and slicing…'
+    await sliceResinModel()
+  } finally {
+    resin.auto = null
+  }
+}
+
 export function setHollow<K extends keyof HollowChoice>(key: K, value: HollowChoice[K]) {
   resin.hollow[key] = value
   persist()
@@ -369,6 +520,7 @@ export async function sliceResinModel() {
   const at = getViewer()?.modelMatrix() ?? null
   // Island supports, plus supports and drain holes placed by hand.
   const manual = manualPoints()
+  const block = manual.blocks.length ? manual.blocks : undefined
   const extra = [...(islandSupports && islandSupports.modelId === ws.activeId ? islandSupports.points : []), ...manual.supports.map((p) => ({ x: p.x, y: p.y, dz: 0, z: p.z }))]
   try {
     const pv = await previews()
@@ -381,9 +533,9 @@ export async function sliceResinModel() {
         softwareVersion: updates.state?.current ?? 'dev',
         smallPreview: pv.small,
         bigPreview: pv.big,
-        supports: { ...settingsSupports(), enabled: resin.supports.enabled || manual.supports.length > 0, extra: extra.length ? extra : undefined },
+        supports: { ...settingsSupports(), enabled: resin.supports.enabled || manual.supports.length > 0, extra: extra.length ? extra : undefined, block },
         hollow: resin.hollow.enabled
-          ? { wall: resin.hollow.wall, drain: resin.hollow.drain, diameter: resin.hollow.diameter, holes: resin.hollow.holes, at: resin.hollow.drain && manual.drains.length ? manual.drains.map((d) => [d.x, d.y] as [number, number]) : undefined }
+          ? { wall: resin.hollow.wall, drain: resin.hollow.drain, diameter: resin.hollow.diameter, holes: resin.hollow.holes, infill: resin.hollow.infill, infillCell: resin.hollow.infillCell, infillBar: resin.hollow.infillBar, at: resin.hollow.drain && manual.drains.length ? manual.drains.map((d) => [d.x, d.y] as [number, number]) : undefined }
           : undefined,
       },
       (p) => (resin.progress = p),
@@ -401,7 +553,16 @@ export async function sliceResinModel() {
       name: model.name.replace(/\.[^.]+$/, ''),
       islands: out.islands,
       islandCount: out.islandCount,
-      support: out.support ? { count: out.support.count, onModel: out.support.onModel, lift: out.support.lift } : undefined,
+      support: out.support ? { count: out.support.count, onModel: out.support.onModel, missed: out.support.missed, lift: out.support.lift, fixes: out.islandFixes ?? 0 } : undefined,
+      cups: out.cups,
+      areas: out.areas,
+      check: printability(out, {
+        plateArea: printer.sizeX * printer.sizeY,
+        bottomLayers: settings.bottomLayers,
+        layerHeight: settings.layerHeight,
+        height: out.size.z,
+        supports: out.support ? { count: out.support.count, missed: out.support.missed, tip: resin.supports.tip } : undefined,
+      }),
       hollow: out.hollow ? { ...out.hollow, drain: resin.hollow.drain } : undefined,
     }
     supportPreview = out.support ? { triangles: out.support.preview, lift: out.support.lift } : null
@@ -444,6 +605,8 @@ export async function makeExposureTest() {
       name: `exposure-test-${settings.exposure}s`,
       islands: [],
       islandCount: 0,
+      cups: [],
+      areas: [],
       test: out.times,
     }
     showLayer(Math.round(out.layers * 0.6))

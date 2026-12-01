@@ -1730,6 +1730,34 @@ export function settleModel() {
   )
 }
 
+/** Turns the selected part by a world rotation about its centre, and stands it on the plate. */
+export function turnBy(q: THREE.Quaternion, label = 'Auto-orient') {
+  apply((w) => {
+    const center = new THREE.Box3().setFromObject(w, true).getCenter(new THREE.Vector3())
+    w.quaternion.premultiply(q)
+    w.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(w, true)
+    const c = box.getCenter(new THREE.Vector3())
+    w.position.x += center.x - c.x
+    w.position.y += center.y - c.y
+    w.position.z -= box.min.z
+  }, label)
+}
+
+/** Turns the selected part so `down` (a world direction) faces the plate, and stands it there. */
+function turnDown(down: THREE.Vector3) {
+  turnBy(new THREE.Quaternion().setFromUnitVectors(down, new THREE.Vector3(0, 0, -1)))
+}
+
+/** The selected part's id, and its world triangles for working out how to turn it. */
+export function selectedPartId() {
+  return activeDoc()?.sel.uuid ?? null
+}
+export function selectedTriangles() {
+  const doc = activeDoc()
+  return doc ? worldTriangles(doc.sel).positions : null
+}
+
 export function autoOrient() {
   const doc = activeDoc()
   if (!doc) return
@@ -1745,16 +1773,7 @@ export function autoOrient() {
     setFixNote(`Already the best way up (${cm2(best.overhang)} cm² overhanging).`)
     return
   }
-  apply((w) => {
-    const center = new THREE.Box3().setFromObject(w, true).getCenter(new THREE.Vector3())
-    w.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(down, new THREE.Vector3(0, 0, -1)))
-    w.updateMatrixWorld(true)
-    const box = new THREE.Box3().setFromObject(w, true)
-    const c = box.getCenter(new THREE.Vector3())
-    w.position.x += center.x - c.x
-    w.position.y += center.y - c.y
-    w.position.z -= box.min.z
-  }, 'Auto-orient')
+  turnDown(down)
   setFixNote(
     current
       ? `Turned to print with less support: ${cm2(current.overhang)} → ${cm2(best.overhang)} cm² overhanging, ${cm2(best.contact)} cm² on the plate.`

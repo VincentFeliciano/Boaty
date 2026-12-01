@@ -1,10 +1,14 @@
-// Automatic supports for resin prints: lifts the model off the plate and grows tree-less "pin"
-// supports (contact tip, shaft, foot) under every downward-facing area and every lowest point,
-// standing on a raft. Everything is closed triangle solids; the slicer merges overlaps.
+// Automatic supports for resin prints: lifts the model off the plate and grows supports (contact
+// tip, post, foot) under every downward-facing area, sharp lower edge and lowest point, standing on
+// a raft. Tips meet the surface square on, posts lean around the model to reach the plate, and tall
+// ones are braced or merged into trees. Everything is closed triangle solids; the slicer merges overlaps.
+
+import { meltStrands, postStrand, weaveStrands, type Strand, type Weave } from './organic.ts'
+import { buildRaft, type RaftType } from './rafts.ts'
 
 export interface SupportSettings {
   enabled: boolean
-  /** Gap between the plate and the model's lowest point (mm). */
+  /** Gap between the plate and the model's lowest point (mm); 0 prints it flat on the plate. */
   lift: number
   /** Distance between support points under flat overhangs (mm). */
   spacing: number
@@ -21,15 +25,74 @@ export interface SupportSettings {
    * the height above the model's lowest point (mm).
    */
   extra?: { x: number; y: number; dz: number; z?: number }[]
+  /** Spots (model coordinates) to leave without automatic supports, e.g. ones removed by hand. */
+  block?: { x: number; y: number; z: number; r: number }[]
+  /** Separate pins, trees whose branches share a trunk, or smooth posts woven into an organic lattice. */
+  style: 'pins' | 'tree' | 'organic'
+  /** How closely organic posts are woven together. */
+  weave: Weave
+  /** How far the tip reaches into the model, and how long it is (mm). */
+  depth: number
+  tipLength: number
+  tipShape: 'cone' | 'ball'
+  /** Tips meet the surface square on instead of straight up. */
+  follow: boolean
+  /** Lean supports around the model to reach the plate rather than stand on it. */
+  avoid: boolean
+  /** Let supports stand on the model where they can't reach the plate. */
+  onModel: boolean
+  /** Supports along sharp lower edges. */
+  edges: boolean
+  /** Thicker supports under the lowest couple of millimetres, which take the first hard pulls. */
+  anchors: boolean
+  /** Cross-braces between tall neighbours. */
+  brace: boolean
+  /** Foot diameter (mm); 0 sizes it from the post. */
+  foot: number
+  /** After placing, look for islands and support each until none are left. */
+  autoIslands: boolean
+  raftType: RaftType
+  raftMargin: number
+  raftSlope: number
+  raftBar: number
+  raftCell: number
 }
 
-export const DEFAULT_SUPPORTS: SupportSettings = { enabled: false, lift: 5, spacing: 3, tip: 0.4, angle: 45, shaft: 0, raft: 0.8 }
+export const DEFAULT_SUPPORTS: SupportSettings = {
+  enabled: false,
+  lift: 5,
+  spacing: 3,
+  tip: 0.4,
+  angle: 45,
+  shaft: 0,
+  raft: 0.8,
+  style: 'pins',
+  weave: 'medium',
+  depth: 0.15,
+  tipLength: 2.2,
+  tipShape: 'cone',
+  follow: true,
+  avoid: true,
+  onModel: true,
+  edges: true,
+  anchors: true,
+  brace: true,
+  foot: 0,
+  autoIslands: true,
+  raftType: 'waffle',
+  raftMargin: 2.5,
+  raftSlope: 45,
+  raftBar: 1.2,
+  raftCell: 5,
+}
 
 /** Chitubox-style presets: how hard the supports hold, against how big a mark they leave. */
 export const SUPPORT_PRESETS = {
+  mini: { label: 'Miniature', tip: 0.2, spacing: 2.2, shaft: 0.7 },
   light: { label: 'Light', tip: 0.3, spacing: 3.5, shaft: 0.8 },
   medium: { label: 'Medium', tip: 0.4, spacing: 3, shaft: 0 },
   heavy: { label: 'Heavy', tip: 0.6, spacing: 2.5, shaft: 1.4 },
+  extra: { label: 'Extra heavy', tip: 0.8, spacing: 2.5, shaft: 1.8 },
 } as const
 export type SupportPreset = keyof typeof SUPPORT_PRESETS
 
@@ -41,6 +104,8 @@ export interface SupportResult {
   count: number
   /** Supports that stand on the model instead of the raft. */
   onModel: number
+  /** Spots that wanted a support but had no room for one. */
+  missed: number
   /** Where each support touches the model: x, y pairs (so drain holes can keep clear of them). */
   contacts: Float32Array
   /** How far the model was raised (mm). */
@@ -51,6 +116,8 @@ const SIDES = 8
 const MAX_SUPPORTS = 6000
 /** Contact points closer than this (in XY, as a fraction of the spacing) are merged. */
 const MERGE = 0.6
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
 class Tris {
   data = new Float32Array(1 << 16)
@@ -76,60 +143,69 @@ class Tris {
 const COS = Array.from({ length: SIDES + 1 }, (_, i) => Math.cos((i / SIDES) * Math.PI * 2))
 const SIN = Array.from({ length: SIDES + 1 }, (_, i) => Math.sin((i / SIDES) * Math.PI * 2))
 
-/** A closed frustum (cone piece) with outward-facing triangles, from z0 (radius r0) up to z1 (radius r1). */
-function frustum(t: Tris, x: number, y: number, z0: number, r0: number, z1: number, r1: number) {
-  if (z1 <= z0) return
+interface V3 {
+  x: number
+  y: number
+  z: number
+}
+
+/** A closed cone piece from `a` (radius ra) to `b` (radius rb), any direction, facing outward. */
+function cone(t: Tris, a: V3, ra: number, b: V3, rb: number) {
+  let dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
+  const len = Math.hypot(dx, dy, dz)
+  if (len < 1e-5) return
+  dx /= len
+  dy /= len
+  dz /= len
+  // u and v span the cross-section, with u × v along the cone.
+  let ux = 1, uy = 0, uz = 0
+  if (Math.hypot(dx, dy) > 1e-6) {
+    const k = Math.abs(dz) < 0.9 ? [0, 0, 1] : [0, 1, 0]
+    ux = k[1]! * dz - k[2]! * dy
+    uy = k[2]! * dx - k[0]! * dz
+    uz = k[0]! * dy - k[1]! * dx
+    const l = Math.hypot(ux, uy, uz)
+    ux /= l
+    uy /= l
+    uz /= l
+  }
+  const vx = dy * uz - dz * uy, vy = dz * ux - dx * uz, vz = dx * uy - dy * ux
   for (let i = 0; i < SIDES; i++) {
-    const bx0 = x + COS[i]! * r0, by0 = y + SIN[i]! * r0
-    const bx1 = x + COS[i + 1]! * r0, by1 = y + SIN[i + 1]! * r0
-    const tx0 = x + COS[i]! * r1, ty0 = y + SIN[i]! * r1
-    const tx1 = x + COS[i + 1]! * r1, ty1 = y + SIN[i + 1]! * r1
-    t.push(bx0, by0, z0, bx1, by1, z0, tx1, ty1, z1)
-    t.push(bx0, by0, z0, tx1, ty1, z1, tx0, ty0, z1)
-    t.push(x, y, z1, tx0, ty0, z1, tx1, ty1, z1)
-    t.push(x, y, z0, bx1, by1, z0, bx0, by0, z0)
+    const j = (i + 1) % SIDES
+    const px0 = ux * COS[i]! + vx * SIN[i]!, py0 = uy * COS[i]! + vy * SIN[i]!, pz0 = uz * COS[i]! + vz * SIN[i]!
+    const px1 = ux * COS[j]! + vx * SIN[j]!, py1 = uy * COS[j]! + vy * SIN[j]!, pz1 = uz * COS[j]! + vz * SIN[j]!
+    const ax0 = a.x + px0 * ra, ay0 = a.y + py0 * ra, az0 = a.z + pz0 * ra
+    const ax1 = a.x + px1 * ra, ay1 = a.y + py1 * ra, az1 = a.z + pz1 * ra
+    const bx0 = b.x + px0 * rb, by0 = b.y + py0 * rb, bz0 = b.z + pz0 * rb
+    const bx1 = b.x + px1 * rb, by1 = b.y + py1 * rb, bz1 = b.z + pz1 * rb
+    t.push(ax0, ay0, az0, ax1, ay1, az1, bx1, by1, bz1)
+    t.push(ax0, ay0, az0, bx1, by1, bz1, bx0, by0, bz0)
+    t.push(b.x, b.y, b.z, bx0, by0, bz0, bx1, by1, bz1)
+    t.push(a.x, a.y, a.z, ax1, ay1, az1, ax0, ay0, az0)
   }
 }
 
-/** A closed prism over a convex polygon (counter-clockwise from above). */
-function prism(t: Tris, poly: [number, number][], z0: number, z1: number) {
-  const n = poly.length
-  const [ox, oy] = poly[0]!
-  for (let i = 1; i < n - 1; i++) {
-    const [ax, ay] = poly[i]!
-    const [bx, by] = poly[i + 1]!
-    t.push(ox, oy, z1, ax, ay, z1, bx, by, z1)
-    t.push(ox, oy, z0, bx, by, z0, ax, ay, z0)
+/** A closed ball, for joints and ball tips. */
+function ball(t: Tris, c: V3, r: number) {
+  const R = 4
+  const at = (j: number, i: number): [number, number, number] => {
+    const ph = (j / R) * Math.PI
+    const q = j === 0 || j === R ? 0 : Math.sin(ph)
+    return [c.x + r * q * COS[i % SIDES]!, c.y + r * q * SIN[i % SIDES]!, c.z - r * Math.cos(ph)]
   }
-  for (let i = 0; i < n; i++) {
-    const [ax, ay] = poly[i]!
-    const [bx, by] = poly[(i + 1) % n]!
-    t.push(ax, ay, z0, bx, by, z0, bx, by, z1)
-    t.push(ax, ay, z0, bx, by, z1, ax, ay, z1)
-  }
+  for (let j = 0; j < R; j++)
+    for (let i = 0; i < SIDES; i++) {
+      const p = at(j, i), q = at(j, i + 1), u = at(j + 1, i + 1), v = at(j + 1, i)
+      if (j > 0) t.push(...p, ...q, ...u)
+      if (j < R - 1) t.push(...p, ...u, ...v)
+    }
 }
 
-/** Convex hull (counter-clockwise), grown outward by `grow` mm and rounded with a few points per corner. */
-function hull(pts: [number, number][], grow: number): [number, number][] {
-  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1])
-  const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-  const lower: [number, number][] = []
-  for (const q of p) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2]!, lower[lower.length - 1]!, q) <= 0) lower.pop()
-    lower.push(q)
-  }
-  const upper: [number, number][] = []
-  for (let i = p.length - 1; i >= 0; i--) {
-    const q = p[i]!
-    while (upper.length >= 2 && cross(upper[upper.length - 2]!, upper[upper.length - 1]!, q) <= 0) upper.pop()
-    upper.push(q)
-  }
-  const h = lower.slice(0, -1).concat(upper.slice(0, -1))
-  // Grow: a circle of points around each hull corner, then hull again.
-  const ring: [number, number][] = []
-  for (const [x, y] of h.length ? h : p) for (let i = 0; i < 12; i++) ring.push([x + Math.cos((i / 12) * Math.PI * 2) * grow, y + Math.sin((i / 12) * Math.PI * 2) * grow])
-  if (grow === 0) return h
-  return hull(ring, 0)
+interface Hit {
+  z: number
+  nx: number
+  ny: number
+  nz: number
 }
 
 /** Buckets triangles by XY so vertical rays only test the ones they can hit. */
@@ -164,11 +240,13 @@ class Columns {
   iy(y: number) {
     return Math.floor((y - this.minY) / this.cell)
   }
-  /** Every crossing of the vertical line at (x, y): height and the face normal's z (unit). */
-  hits(x: number, y: number): { z: number; nz: number }[] {
+  /** Every crossing of the vertical line at (x, y), lowest first: height and the unit face normal. */
+  hits(x: number, y: number): Hit[] {
     const p = this.p
-    const out: { z: number; nz: number }[] = []
-    for (const t of this.cells.get(this.ix(x) * 65536 + this.iy(y)) ?? []) {
+    const out: Hit[] = []
+    const j = this.iy(y)
+    if (j < 0) return out
+    for (const t of this.cells.get(this.ix(x) * 65536 + j) ?? []) {
       const o = t * 9
       const ax = p[o]!, ay = p[o + 1]!, az = p[o + 2]!
       const bx = p[o + 3]!, by = p[o + 4]!, bz = p[o + 5]!
@@ -183,19 +261,38 @@ class Columns {
       const vx = cx - ax, vy = cy - ay, vz = cz - az
       const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
       const len = Math.hypot(nx, ny, nz) || 1
-      out.push({ z: l1 * az + l2 * bz + l3 * cz, nz: nz / len })
+      out.push({ z: l1 * az + l2 * bz + l3 * cz, nx: nx / len, ny: ny / len, nz: nz / len })
     }
     return out.sort((a, b) => a.z - b.z)
   }
 }
 
-/** Lifts the model and adds supports under everything that needs them. */
+/** One support: contact c, end of its tip e, top of its post f, and what it stands on (0 = raft). */
+interface Pin {
+  c: V3
+  e: V3
+  f: V3
+  base: number
+  /** Tip and post radius. */
+  tr: number
+  sr: number
+}
+interface Post {
+  x: number
+  y: number
+  top: number
+  r: number
+}
+
 /** A drain hole the supports must keep out of (x, y in the model's coordinates, radius in mm). */
 export interface DrainHole {
   x: number
   y: number
   r: number
 }
+
+const DOWN: V3 = { x: 0, y: 0, z: -1 }
+const ARMS = [1.5, 3, 4.5, 6, 8, 10, 13]
 
 /**
  * Supports for `model`. With `holes`, no pin touches inside a drain hole and a ring of pins holds
@@ -210,12 +307,16 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     maxY = Math.max(maxY, model[i + 1]!)
     minZ = Math.min(minZ, model[i + 2]!)
   }
-  const lift = Math.max(2, Math.min(30, s.lift))
-  const spacing = Math.max(1, Math.min(10, s.spacing))
-  const tipR = Math.max(0.1, Math.min(1.5, s.tip)) / 2
-  const cosLimit = Math.cos((Math.max(10, Math.min(80, s.angle)) * Math.PI) / 180)
-  const RAFT = Math.max(0.3, Math.min(3, s.raft || 0.8))
-  const shaftD = s.shaft > 0 ? Math.max(0.4, Math.min(3, s.shaft)) : 0
+  const lift = s.lift <= 0 ? 0 : clamp(s.lift, 2, 30)
+  const flat = lift === 0
+  const spacing = clamp(s.spacing, 1, 10)
+  const tipR = clamp(s.tip, 0.1, 1.5) / 2
+  const depth = clamp(s.depth, 0, 1)
+  const tipLength = clamp(s.tipLength, 0.5, 8)
+  const cosLimit = Math.cos((clamp(s.angle, 10, 80) * Math.PI) / 180)
+  // The model hangs `lift` above the plate, so the raft has to stay under it.
+  const RAFT = Math.min(clamp(s.raft || 0.8, 0.3, 3), flat ? 1 : lift * 0.6)
+  const shaftD = s.shaft > 0 ? clamp(s.shaft, 0.4, 3) : 0
   // Raised model: its lowest point at `lift` above the plate (z = 0).
   const p = new Float32Array(model.length)
   for (let i = 0; i < model.length; i += 3) {
@@ -223,128 +324,403 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     p[i + 1] = model[i + 1]!
     p[i + 2] = model[i + 2]! - minZ + lift
   }
-  const cols = new Columns(p, minX, minY, Math.max(spacing, 2))
+  // Fine cells for dense meshes, so each ray tests few triangles.
+  const area = Math.max(1, (maxX - minX) * (maxY - minY))
+  const cols = new Columns(p, minX, minY, clamp(Math.sqrt((area * 60) / (p.length / 9)), 0.4, Math.max(spacing, 2)))
 
-  // Contact points: (x, y, z of the surface to hold up, z it stands on: 0 = raft).
-  const points: { x: number; y: number; z: number; base: number }[] = []
+  const pins: Pin[] = []
+  const noRoom: V3[] = []
+
+  // ---- Is there room? ----
+  /** Whether a vertical post of radius r fits from the plate up to z1. */
+  const columnClear = (x: number, y: number, z1: number, r: number) => {
+    const g = r + 0.2
+    for (const [ox, oy] of [[0, 0], [g, 0], [-g, 0], [0, g], [0, -g]] as const) {
+      const h = cols.hits(x + ox, y + oy)[0]
+      if (h && h.z < z1) return false
+    }
+    return true
+  }
+  const inside = (x: number, y: number, z: number) => {
+    let w = 0
+    // A hair aside, so a line down the seam of two triangles does not count both.
+    for (const h of cols.hits(x + 3.7e-4, y + 2.3e-4)) {
+      if (h.z >= z) break
+      w += h.nz < 0 ? 1 : h.nz > 0 ? -1 : 0
+    }
+    return w > 0
+  }
+  /** Whether a straight bar fits, up to the share `upTo` of its length. */
+  const barClear = (a: V3, b: V3, r: number, upTo = 1) => {
+    const n = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 0.5))
+    const g = r + 0.15
+    for (let i = 0; i <= n; i++) {
+      const k = i / n
+      if (k > upTo) break
+      const x = a.x + (b.x - a.x) * k, y = a.y + (b.y - a.y) * k, z = a.z + (b.z - a.z) * k
+      for (const [ox, oy] of [[0, 0], [g, 0], [-g, 0], [0, g], [0, -g]] as const) if (inside(x + ox, y + oy, z)) return false
+    }
+    return true
+  }
+
+  /** The way down from a contact: straight, around the model, or onto the model; null if there is no room. */
+  const route = (c: V3, n: V3, hits: Hit[], anchor: boolean, force: boolean): Pin | null => {
+    const tr = anchor ? tipR * 1.4 : tipR
+    const room = c.z - RAFT
+    if (room < 0.4) return null
+    const sr = (shaftD ? Math.max(tr, shaftD / 2) : Math.min(1.1, Math.max(tr * 1.6, 0.45 + room * 0.012))) * (anchor ? 1.2 : 1)
+    const dirs: V3[] = []
+    if (s.follow) {
+      const h = Math.hypot(n.x, n.y)
+      // Never flatter than 45°, so the tip grows from the layer below.
+      if (h > 0.08) dirs.push(h > 0.7071 ? { x: (n.x / h) * 0.7071, y: (n.y / h) * 0.7071, z: -0.7071 } : n)
+    }
+    dirs.push(DOWN)
+    const ends: V3[] = []
+    for (const d of dirs) {
+      const len = Math.min(tipLength, (room * 0.5) / -d.z)
+      const e = { x: c.x + d.x * len, y: c.y + d.y * len, z: c.z + d.z * len }
+      if (d !== DOWN && !barClear(e, c, tr, 0.6)) continue
+      ends.push(e)
+      if (columnClear(e.x, e.y, e.z, sr * 0.8)) return { c, e, f: e, base: 0, tr, sr }
+    }
+    const first = hits[0]
+    const straight = ends[ends.length - 1]!
+    const open = !first || first.z >= c.z - 1e-3
+    // Feet first where they leave a gap to others, else wherever there is room.
+    if (s.avoid) for (const apart of [Math.min(spacing * 0.7, 2.5), 0]) {
+      for (const len of ARMS)
+        for (const e of ends) {
+          if (e.z - len < RAFT + 1 || inside(e.x, e.y, e.z)) continue
+          for (let k = 0; k < 16; k++) {
+            const a = (k / 16) * Math.PI * 2
+            const f = { x: e.x + Math.cos(a) * len, y: e.y + Math.sin(a) * len, z: e.z - len }
+            if (apart && pins.some((o) => o.base === 0 && Math.abs(o.f.x - f.x) < apart && Math.abs(o.f.y - f.y) < apart)) continue
+            if (columnClear(f.x, f.y, f.z, sr) && barClear(f, e, sr * 0.8, 0.95)) return { c, e, f, base: 0, tr, sr }
+          }
+        }
+    }
+    // Nothing straight below, only beside: a tight fit is better than a spot with no support.
+    if (open) return { c, e: straight, f: straight, base: 0, tr, sr }
+    if (!s.onModel) return null
+    let below = 0
+    for (const h of hits) if (h.z < c.z - 1e-4 && h.nz > 0) below = Math.max(below, h.z)
+    const gap = c.z - below
+    if (below <= 0 || gap < (force ? 0.15 : 0.8)) return null
+    const e = { x: c.x, y: c.y, z: c.z - Math.min(tipLength, gap * 0.4) }
+    return { c, e, f: e, base: below, tr, sr: Math.min(sr, Math.max(tr, gap * 0.25)) }
+  }
+
+  // ---- Where supports go ----
   const near = new Map<number, number[]>()
   const key = (x: number, y: number) => Math.floor(x / spacing) * 65536 + Math.floor(y / spacing)
-  const add = (x: number, y: number, z: number, base: number) => {
-    if (points.length >= MAX_SUPPORTS) return
+  const taken = (x: number, y: number, z: number) => {
     for (let i = -1; i <= 1; i++)
       for (let j = -1; j <= 1; j++)
         for (const k of near.get(key(x + i * spacing, y + j * spacing)) ?? []) {
-          const q = points[k]!
-          if (Math.hypot(q.x - x, q.y - y) < spacing * MERGE && Math.abs(q.z - z) < spacing) return
+          const q = pins[k]!.c
+          if (Math.hypot(q.x - x, q.y - y) < spacing * MERGE && Math.abs(q.z - z) < spacing) return true
         }
+    return false
+  }
+  const inHole = (x: number, y: number) => holes.some((d) => Math.hypot(x - d.x, y - d.y) <= d.r + tipR + 0.3)
+  const blocks = s.block ?? []
+  const blocked = (x: number, y: number, z: number) => blocks.some((b) => Math.hypot(x - b.x, y - b.y, z - (b.z - minZ + lift)) < b.r)
+  const add = (x: number, y: number, z: number, n: V3, hits: Hit[], force = false) => {
+    if (pins.length >= MAX_SUPPORTS || (flat && z < 0.6)) return
+    if (!force && (taken(x, y, z) || inHole(x, y) || blocked(x, y, z))) return
+    // Buried in another part of the model (overlapping shells): nothing to hold up.
+    if (inside(x, y, z - 0.02)) return
+    const pin = route({ x, y, z }, n, hits, s.anchors && !flat && z < lift + 2, force)
+    if (!pin) {
+      noRoom.push({ x, y, z })
+      return
+    }
     const k = key(x, y)
     let a = near.get(k)
     if (!a) near.set(k, (a = []))
-    a.push(points.length)
-    points.push({ x, y, z, base })
-  }
-  /** Where a support under (x, y, z) can stand: the raft (0) or the model surface below, or null if too close. */
-  const standOn = (hits: { z: number; nz: number }[], z: number) => {
-    let below: number | null = null
-    for (const h of hits) if (h.z < z - 1e-4 && h.nz > 0) below = h.z
-    if (below === null) return 0
-    return z - below >= 3 ? below : null
+    a.push(pins.length)
+    pins.push(pin)
   }
 
   // 1. Every lowest point (a vertex with nothing lower around it, e.g. the bottom ring of a tube),
   //    first, so a grid pin near it never stands in for it.
-  const weld = new Map<string, { x: number; y: number; z: number; low: number }>()
-  const vkey = (i: number) => `${Math.round(p[i]! * 1e3)},${Math.round(p[i + 1]! * 1e3)},${Math.round(p[i + 2]! * 1e3)}`
-  for (let o = 0; o < p.length; o += 9) {
-    for (let v = 0; v < 3; v++) {
-      const i = o + v * 3
-      const k = vkey(i)
-      let w = weld.get(k)
-      if (!w) weld.set(k, (w = { x: p[i]!, y: p[i + 1]!, z: p[i + 2]!, low: Infinity }))
-      for (let u = 0; u < 3; u++) if (u !== v) w.low = Math.min(w.low, p[o + u * 3 + 2]!)
+  const weld = new Map<string, number>()
+  const vx: number[] = [], vy: number[] = [], vz: number[] = [], low: number[] = []
+  const vid = new Int32Array(p.length / 3)
+  for (let v = 0; v < vid.length; v++) {
+    const x = p[v * 3]!, y = p[v * 3 + 1]!, z = p[v * 3 + 2]!
+    const k = `${Math.round(x * 1e3)},${Math.round(y * 1e3)},${Math.round(z * 1e3)}`
+    let id = weld.get(k)
+    if (id === undefined) {
+      weld.set(k, (id = vx.length))
+      vx.push(x)
+      vy.push(y)
+      vz.push(z)
+      low.push(Infinity)
     }
+    vid[v] = id
   }
-  for (const w of weld.values()) {
-    if (w.low < w.z - 1e-4) continue
-    const hits = cols.hits(w.x, w.y)
-    const base = standOn(hits, w.z)
-    if (base !== null) add(w.x, w.y, w.z, base)
+  weld.clear()
+  for (let t = 0; t < vid.length; t += 3)
+    for (let v = 0; v < 3; v++)
+      for (let u = 0; u < 3; u++) if (u !== v) low[vid[t + v]!] = Math.min(low[vid[t + v]!]!, vz[vid[t + u]!]!)
+  for (let i = 0; i < vx.length; i++) {
+    if (low[i]! < vz[i]! - 1e-4) continue
+    const hits = cols.hits(vx[i]!, vy[i]!)
+    // The floor of a cavity is a lowest point too, but there is solid under it: nothing to hold up.
+    const at = hits.filter((h) => Math.abs(h.z - vz[i]!) < 0.02)
+    if (at.length && at.every((h) => h.nz > 0)) continue
+    add(vx[i]!, vy[i]!, vz[i]!, DOWN, hits)
   }
 
-  // 2. A grid under every surface that faces down steeply enough.
+  // 2. Along sharp edges with the model rising on both sides (the bottom edge of a tilted part).
+  if (s.edges) {
+    const edges = new Map<number, number>()
+    for (let t = 0; t < vid.length; t += 3)
+      for (let e = 0; e < 3; e++) {
+        const a = vid[t + e]!, b = vid[t + ((e + 1) % 3)]!
+        if (a === b) continue
+        const k = Math.min(a, b) * 67108864 + Math.max(a, b)
+        const other = edges.get(k)
+        if (other === undefined) {
+          edges.set(k, t)
+          continue
+        }
+        const n1 = faceNormal(p, other), n2 = faceNormal(p, t)
+        // Sharper than 20°, facing down, with both faces rising away from the edge.
+        if (n1.x * n2.x + n1.y * n2.y + n1.z * n2.z > 0.94 || n1.z + n2.z > -0.1) continue
+        const ex = vx[b]! - vx[a]!, ey = vy[b]! - vy[a]!, ez = vz[b]! - vz[a]!
+        const len = Math.hypot(ex, ey, ez)
+        if (len < 1e-4 || Math.abs(ez) / len > 0.7071) continue
+        const rises = (tri: number) => {
+          let o = -1
+          for (let j = 0; j < 3; j++) if (vid[tri + j] !== a && vid[tri + j] !== b) o = vid[tri + j]!
+          if (o < 0) return false
+          const px = vx[o]! - vx[a]!, py = vy[o]! - vy[a]!, pz = vz[o]! - vz[a]!
+          return pz - (ez * (px * ex + py * ey + pz * ez)) / (len * len) > 1e-4
+        }
+        if (!rises(other) || !rises(t)) continue
+        const n = Math.max(1, Math.round(len / (spacing * 0.8)))
+        for (let i = 0; i < n; i++) {
+          const f = (i + 0.5) / n
+          const x = vx[a]! + ex * f, y = vy[a]! + ey * f
+          add(x, y, vz[a]! + ez * f, DOWN, cols.hits(x, y))
+        }
+      }
+  }
+
+  // 3. A grid under every surface that faces down steeply enough.
   for (let x = minX + spacing / 2; x < maxX; x += spacing)
     for (let y = minY + spacing / 2; y < maxY; y += spacing) {
       const hits = cols.hits(x, y)
-      for (const h of hits) {
-        if (h.nz > -cosLimit) continue
-        const base = standOn(hits, h.z)
-        if (base !== null) add(x, y, h.z, base)
-      }
+      for (const h of hits) if (h.nz <= -cosLimit) add(x, y, h.z, { x: h.nx, y: h.ny, z: h.nz }, hits)
     }
 
-  // 3. Extra supports asked for (islands): under the downward surface nearest the given height.
+  // 4. Extra supports asked for (islands): under the downward surface nearest the given height.
   for (const e of s.extra ?? []) {
-    if (points.length >= MAX_SUPPORTS) break
     // Hand-placed points give the model's own height (z); island points the height above its bottom.
     const want = e.z !== undefined ? e.z - minZ + lift : e.dz + lift
     const hits = cols.hits(e.x, e.y)
-    let best: { z: number; nz: number } | null = null
-    for (const h of hits) if (h.nz < 0 && (!best || Math.abs(h.z - want) < Math.abs(best.z - want))) best = h
-    if (!best || Math.abs(best.z - want) > 2) continue
-    const base = standOn(hits, best.z)
-    if (base !== null) points.push({ x: e.x, y: e.y, z: best.z, base })
+    let best: Hit | null = null
+    for (const h of hits) if (h.nz < 0 && !inside(e.x, e.y, h.z - 0.02) && (!best || Math.abs(h.z - want) < Math.abs(best.z - want))) best = h
+    if (!best || Math.abs(best.z - want) > 2 || inHole(e.x, e.y)) continue
+    add(e.x, e.y, best.z, { x: best.nx, y: best.ny, z: best.nz }, hits, true)
   }
 
-  // Drain holes: clear them, then ring each with pins on the floor around it.
-  if (holes.length) {
-    const kept = points.filter((q) => holes.every((d) => Math.hypot(q.x - d.x, q.y - d.y) > d.r + tipR + 0.3))
-    points.length = 0
-    points.push(...kept)
-    for (const d of holes) {
-      const ring = d.r + tipR + 0.1
-      const n = Math.max(6, Math.ceil((2 * Math.PI * ring) / 1))
-      for (let k = 0; k < n; k++) {
-        const x = d.x + ring * Math.cos((k / n) * 2 * Math.PI)
-        const y = d.y + ring * Math.sin((k / n) * 2 * Math.PI)
-        const hits = cols.hits(x, y)
-        const under = hits.find((h) => h.nz < 0)
-        if (!under) continue
-        const base = standOn(hits, under.z)
-        if (base !== null) points.push({ x, y, z: under.z, base })
-      }
+  // 5. Drain holes: a ring of pins on the floor around each, since none may touch inside it.
+  for (const d of holes) {
+    const ring = d.r + tipR + 0.1
+    const n = Math.max(6, Math.ceil((2 * Math.PI * ring) / 1))
+    for (let k = 0; k < n; k++) {
+      const x = d.x + ring * Math.cos((k / n) * 2 * Math.PI)
+      const y = d.y + ring * Math.sin((k / n) * 2 * Math.PI)
+      const hits = cols.hits(x, y)
+      const under = hits.find((h) => h.nz < 0)
+      if (under) add(x, y, under.z, DOWN, hits, true)
     }
   }
 
-  // 4. Geometry: raft, then a pin per point.
+  // Spots without room for a support, once each, unless one close by holds them.
+  const gaps: V3[] = []
+  for (const m of noRoom)
+    if (!taken(m.x, m.y, m.z) && !gaps.some((g) => Math.hypot(g.x - m.x, g.y - m.y) < spacing * MERGE && Math.abs(g.z - m.z) < spacing)) gaps.push(m)
+  const missed = gaps.length
+
+  // ---- Geometry ----
   const t = new Tris()
-  const onRaft = points.filter((q) => q.base === 0)
-  if (onRaft.length) prism(t, hull(onRaft.map((q) => [q.x, q.y]), 2.5), 0, RAFT)
-  let onModel = 0
-  for (const q of points) {
-    const top = q.z + 0.15
-    const h = top - (q.base === 0 ? RAFT : q.base)
-    const shaftR = shaftD ? Math.max(tipR, shaftD / 2) : Math.min(1.1, Math.max(tipR * 1.6, 0.45 + h * 0.012))
-    const tipLen = Math.min(2.2, h * 0.4)
-    frustum(t, q.x, q.y, top - tipLen, shaftR, top, tipR)
-    if (q.base === 0) {
-      const foot = Math.min(1.5, h * 0.2)
-      frustum(t, q.x, q.y, RAFT + foot - 0.05, shaftR, top - tipLen + 0.05, shaftR)
-      frustum(t, q.x, q.y, RAFT - 0.1, shaftR * 2.2, RAFT + foot, shaftR)
-    } else {
-      onModel++
-      const foot = Math.min(1.5, h * 0.25)
-      frustum(t, q.x, q.y, q.base + foot - 0.05, shaftR, top - tipLen + 0.05, shaftR)
-      frustum(t, q.x, q.y, q.base - 0.15, tipR, q.base + foot, shaftR)
+  const posts: Post[] = []
+  const grounded = pins.filter((q) => q.base === 0)
+  const { trunks, left } = s.style === 'tree' ? growTrees(grounded, spacing, RAFT, columnClear, barClear) : { trunks: [], left: grounded }
+  for (const tree of trunks) {
+    const top = Math.max(...tree.members.map((m) => m.z))
+    const r = Math.min(2.2, Math.max(...tree.members.map((m) => m.pin.sr)) * Math.sqrt(1 + 0.3 * tree.members.length))
+    posts.push({ x: tree.x, y: tree.y, top, r })
+    ball(t, { x: tree.x, y: tree.y, z: top }, r)
+    for (const { pin, z } of tree.members) {
+      tip(t, pin, depth, s.tipShape)
+      ball(t, pin.e, pin.sr * 1.02)
+      cone(t, { x: tree.x, y: tree.y, z }, pin.sr, pin.e, pin.sr)
     }
   }
+  const strands: Strand[] = []
+  const footR = (r: number) => (s.foot > 0 ? Math.max(r, clamp(s.foot, 0.5, 12) / 2) : r * 2.2)
+  if (s.style === 'organic') {
+    for (const q of left) {
+      // Woven together they hold each other up, so each can be slimmer.
+      q.sr = Math.max(q.tr, q.sr * 0.8)
+      posts.push({ x: q.f.x, y: q.f.y, top: q.f.z, r: q.sr })
+      tip(t, q, depth, s.tipShape)
+      const post = postStrand(q.f, q.e, RAFT, q.sr, footR(q.sr))
+      // On into the lower half of the tip, so it grows out of the post without a ridge.
+      const mid = (k: number) => ({ x: q.e.x + (q.c.x - q.e.x) * k, y: q.e.y + (q.c.y - q.e.y) * k, z: q.e.z + (q.c.z - q.e.z) * k, r: q.sr + (q.tr - q.sr) * k })
+      post.push(mid(0.25), mid(0.5))
+      strands.push(post)
+    }
+    strands.push(...weaveStrands(posts, RAFT, s.weave ?? 'medium', barClear))
+    meltStrands(strands, RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v))
+  } else for (const q of left) {
+    posts.push({ x: q.f.x, y: q.f.y, top: q.f.z, r: q.sr })
+    tip(t, q, depth, s.tipShape)
+    ball(t, q.e, q.sr * 1.02)
+    if (q.f !== q.e) {
+      cone(t, q.f, q.sr, q.e, q.sr)
+      ball(t, q.f, q.sr * 1.02)
+    }
+  }
+  let onModel = 0
+  for (const q of pins) {
+    if (q.base === 0) continue
+    onModel++
+    tip(t, q, depth, s.tipShape)
+    const foot = q.base + Math.min(1.5, (q.e.z - q.base) * 0.4)
+    cone(t, { x: q.c.x, y: q.c.y, z: foot - 0.02 }, q.sr, { x: q.c.x, y: q.c.y, z: q.e.z + 0.02 }, q.sr)
+    cone(t, { x: q.c.x, y: q.c.y, z: q.base - Math.max(0.1, depth) }, q.tr, { x: q.c.x, y: q.c.y, z: foot }, q.sr)
+  }
+  if (s.style !== 'organic') for (const q of posts) {
+    const foot = Math.min(RAFT + 1.5, RAFT + (q.top - RAFT) * 0.5)
+    cone(t, { x: q.x, y: q.y, z: foot - 0.02 }, q.r, { x: q.x, y: q.y, z: q.top + 0.02 }, q.r)
+    cone(t, { x: q.x, y: q.y, z: RAFT - Math.min(0.1, RAFT / 2) }, footR(q.r), { x: q.x, y: q.y, z: foot }, q.r)
+  }
+  if (s.brace && s.style !== 'organic') braces(t, posts, RAFT, barClear)
+  // With the model itself on the plate a full raft would run under it, so each support gets its own foot.
+  const type = flat ? 'pads' : s.raftType
+  buildRaft((...v) => t.push(...v), posts.map((q) => ({ x: q.x, y: q.y, r: Math.max(footR(q.r), type === 'pads' ? 1.5 : 1) })), {
+    type,
+    thickness: RAFT,
+    margin: clamp(s.raftMargin, 0.5, 15),
+    slope: s.raftSlope,
+    bar: clamp(s.raftBar, 0.4, 5),
+    cell: clamp(s.raftCell, 1.5, 25),
+  })
   const supports = t.out()
   const positions = new Float32Array(p.length + supports.length)
   positions.set(p)
   positions.set(supports, p.length)
-  const contacts = new Float32Array(points.length * 2)
-  points.forEach((q, i) => {
-    contacts[i * 2] = q.x
-    contacts[i * 2 + 1] = q.y
+  const contacts = new Float32Array(pins.length * 2)
+  pins.forEach((q, i) => {
+    contacts[i * 2] = q.c.x
+    contacts[i * 2 + 1] = q.c.y
   })
-  return { positions, supports, count: points.length, onModel, lift, contacts }
+  return { positions, supports, count: pins.length, onModel, missed, lift, contacts }
+}
+
+function faceNormal(p: Float32Array, v: number): V3 {
+  const o = v * 3
+  const ux = p[o + 3]! - p[o]!, uy = p[o + 4]! - p[o + 1]!, uz = p[o + 5]! - p[o + 2]!
+  const vx = p[o + 6]! - p[o]!, vy = p[o + 7]! - p[o + 1]!, vz = p[o + 8]! - p[o + 2]!
+  const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx
+  const l = Math.hypot(x, y, z) || 1
+  return { x: x / l, y: y / l, z: z / l }
+}
+
+/** The contact tip: from the post's end up into the model by `depth`. */
+function tip(t: Tris, q: Pin, depth: number, shape: 'cone' | 'ball') {
+  const dx = q.c.x - q.e.x, dy = q.c.y - q.e.y, dz = q.c.z - q.e.z
+  const l = Math.hypot(dx, dy, dz) || 1
+  cone(t, q.e, q.sr, { x: q.c.x + (dx / l) * depth, y: q.c.y + (dy / l) * depth, z: q.c.z + (dz / l) * depth }, q.tr)
+  if (shape === 'ball') ball(t, q.c, q.tr * 1.35)
+}
+
+type ColumnClear = (x: number, y: number, z1: number, r: number) => boolean
+type BarClear = (a: V3, b: V3, r: number, upTo?: number) => boolean
+
+/** Groups nearby pins onto shared trunks, where branches at about 45° have room. */
+function growTrees(pins: Pin[], spacing: number, raft: number, columnClear: ColumnClear, barClear: BarClear) {
+  const reach = Math.max(5, spacing * 2.2)
+  const left: Pin[] = []
+  const trunks: { x: number; y: number; members: { pin: Pin; z: number }[] }[] = []
+  const used = new Uint8Array(pins.length)
+  const grid = new Map<string, number[]>()
+  const cellOf = (v: number) => Math.floor(v / reach)
+  pins.forEach((q, i) => {
+    const k = `${cellOf(q.e.x)},${cellOf(q.e.y)}`
+    const list = grid.get(k)
+    if (list) list.push(i)
+    else grid.set(k, [i])
+  })
+  // Highest first: those have the most room to branch.
+  for (const i of pins.map((_, k) => k).sort((a, b) => pins[b]!.e.z - pins[a]!.e.z)) {
+    if (used[i]) continue
+    used[i] = 1
+    const s = pins[i]!
+    const group = [i]
+    for (let gx = -1; gx <= 1; gx++)
+      for (let gy = -1; gy <= 1; gy++)
+        for (const j of grid.get(`${cellOf(s.e.x) + gx},${cellOf(s.e.y) + gy}`) ?? []) if (!used[j] && Math.hypot(pins[j]!.e.x - s.e.x, pins[j]!.e.y - s.e.y) <= reach) group.push(j)
+    const x = group.reduce((a, j) => a + pins[j]!.e.x, 0) / group.length
+    const y = group.reduce((a, j) => a + pins[j]!.e.y, 0) / group.length
+    const members = group
+      .map((j) => ({ j, pin: pins[j]!, z: pins[j]!.e.z - Math.hypot(pins[j]!.e.x - x, pins[j]!.e.y - y) * 1.05 }))
+      .filter((m) => m.z > raft + 2 && barClear({ x, y, z: m.z }, m.pin.e, m.pin.sr * 0.8, 0.95))
+      .sort((a, b) => a.z - b.z)
+    // The trunk may only go as high as it has room for.
+    while (members.length && !columnClear(x, y, members[members.length - 1]!.z, 1.2)) members.pop()
+    if (members.length >= 2 && members.some((m) => m.j === i)) {
+      for (const m of members) used[m.j] = 1
+      trunks.push({ x, y, members: members.map(({ pin, z }) => ({ pin, z })) })
+    } else left.push(s)
+  }
+  return { trunks, left }
+}
+
+/** Zigzag braces at 45° between tall neighbouring posts, so they don't sway as the plate lifts. */
+function braces(t: Tris, posts: Post[], raft: number, barClear: BarClear) {
+  const MAX = 9
+  const grid = new Map<string, number[]>()
+  const cellOf = (v: number) => Math.floor(v / MAX)
+  const tall = (q: Post) => q.top >= raft + 8
+  posts.forEach((q, i) => {
+    if (!tall(q)) return
+    const k = `${cellOf(q.x)},${cellOf(q.y)}`
+    const list = grid.get(k)
+    if (list) list.push(i)
+    else grid.set(k, [i])
+  })
+  const done = new Set<number>()
+  posts.forEach((a, i) => {
+    if (!tall(a)) return
+    const near: { j: number; d: number }[] = []
+    for (let gx = -1; gx <= 1; gx++)
+      for (let gy = -1; gy <= 1; gy++)
+        for (const j of grid.get(`${cellOf(a.x) + gx},${cellOf(a.y) + gy}`) ?? []) {
+          const d = Math.hypot(posts[j]!.x - a.x, posts[j]!.y - a.y)
+          if (j !== i && d > 1 && d <= MAX) near.push({ j, d })
+        }
+    near.sort((m, n) => m.d - n.d)
+    for (const { j, d } of near.slice(0, 2)) {
+      const k = Math.min(i, j) * posts.length + Math.max(i, j)
+      if (done.has(k)) continue
+      done.add(k)
+      let from = a
+      let to = posts[j]!
+      const r = Math.max(0.25, Math.min(from.r, to.r) * 0.55)
+      const top = Math.min(from.top, to.top) - 0.5
+      for (let z = raft + 2; z + d < top; z += d) {
+        const lo = { x: from.x, y: from.y, z }, hi = { x: to.x, y: to.y, z: z + d }
+        if (barClear(lo, hi, r)) cone(t, lo, r, hi, r)
+        ;[from, to] = [to, from]
+      }
+    }
+  })
 }

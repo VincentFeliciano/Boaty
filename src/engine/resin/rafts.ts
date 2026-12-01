@@ -1,0 +1,248 @@
+// Rafts for resin prints: the part that holds every support to the plate. Solid, perforated, or an
+// open lattice (waffle, cross-hatch, honeycomb, beams), all closed solids the slicer merges.
+
+export type RaftType = 'solid' | 'holes' | 'waffle' | 'cross' | 'honeycomb' | 'beams' | 'pads'
+
+export const RAFT_TYPES: Record<RaftType, { label: string; what: string }> = {
+  solid: { label: 'Solid', what: 'One plate with a sloped edge to get a scraper under. Sticks the best, but pulls hardest on the film.' },
+  holes: { label: 'Perforated', what: 'A solid plate with round holes: still strong, with less suction and resin.' },
+  waffle: { label: 'Waffle', what: 'A square grid with a rim. Strong, low suction, easy to pop off. A good everyday choice.' },
+  cross: { label: 'Cross-hatch', what: 'A diagonal grid with a rim: stiff against twisting as big prints shrink.' },
+  honeycomb: { label: 'Honeycomb', what: 'Hexagon cells with a rim: very stiff for the resin it uses.' },
+  beams: { label: 'Beams', what: 'Bars joining each foot to its neighbours. Little resin, and nothing between the feet.' },
+  pads: { label: 'Feet only', what: 'A separate disc under each support, no raft. For small parts and the easiest clean-up.' },
+}
+
+export interface RaftShape {
+  type: RaftType
+  thickness: number
+  /** How far it reaches past the outermost supports (mm). */
+  margin: number
+  /** Slope of a solid raft's rim (degrees from vertical), so a scraper gets under it; 0 = straight. */
+  slope: number
+  /** Width of lattice bars and size of one cell (mm). */
+  bar: number
+  cell: number
+}
+
+type Pt = [number, number]
+type Push = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number) => void
+
+/** Closed prism over a convex polygon (counter-clockwise from above). `cut` turns it inside out, leaving a hole. */
+function prism(push: Push, poly: Pt[], z0: number, z1: number, cut = false) {
+  const tri: Push = cut ? (ax, ay, az, bx, by, bz, cx, cy, cz) => push(ax, ay, az, cx, cy, cz, bx, by, bz) : push
+  const n = poly.length
+  const [ox, oy] = poly[0]!
+  for (let i = 1; i < n - 1; i++) {
+    const [ax, ay] = poly[i]!
+    const [bx, by] = poly[i + 1]!
+    tri(ox, oy, z1, ax, ay, z1, bx, by, z1)
+    tri(ox, oy, z0, bx, by, z0, ax, ay, z0)
+  }
+  for (let i = 0; i < n; i++) {
+    const [ax, ay] = poly[i]!
+    const [bx, by] = poly[(i + 1) % n]!
+    tri(ax, ay, z0, bx, by, z0, bx, by, z1)
+    tri(ax, ay, z0, bx, by, z1, ax, ay, z1)
+  }
+}
+
+const circle = (x: number, y: number, r: number, n = 14): Pt[] =>
+  Array.from({ length: n }, (_, i) => [x + Math.cos((i / n) * Math.PI * 2) * r, y + Math.sin((i / n) * Math.PI * 2) * r])
+
+/** Convex hull, counter-clockwise. */
+function convex(pts: Pt[]): Pt[] {
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const cross = (o: Pt, a: Pt, b: Pt) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+  const half = (list: Pt[]) => {
+    const out: Pt[] = []
+    for (const q of list) {
+      while (out.length >= 2 && cross(out[out.length - 2]!, out[out.length - 1]!, q) <= 1e-9) out.pop()
+      out.push(q)
+    }
+    return out.slice(0, -1)
+  }
+  return half(p).concat(half(p.reverse()))
+}
+
+/** The hull grown outward by `grow`, with rounded corners. */
+export function grownHull(pts: Pt[], grow: number): Pt[] {
+  const core = pts.length > 2 ? convex(pts) : pts
+  return convex((core.length ? core : pts).flatMap(([x, y]) => circle(x, y, Math.max(0.05, grow), 16)))
+}
+
+/** The part of the line a→b inside a convex polygon. */
+function clip(a: Pt, b: Pt, poly: Pt[]): [Pt, Pt] | null {
+  let t0 = 0
+  let t1 = 1
+  const dx = b[0] - a[0], dy = b[1] - a[1]
+  for (let i = 0; i < poly.length; i++) {
+    const [px, py] = poly[i]!
+    const [qx, qy] = poly[(i + 1) % poly.length]!
+    const nx = -(qy - py), ny = qx - px
+    const d0 = (a[0] - px) * nx + (a[1] - py) * ny
+    const dd = dx * nx + dy * ny
+    if (Math.abs(dd) < 1e-12) {
+      if (d0 < 0) return null
+    } else if (dd > 0) t0 = Math.max(t0, -d0 / dd)
+    else t1 = Math.min(t1, -d0 / dd)
+  }
+  if (t1 - t0 < 1e-6) return null
+  return [
+    [a[0] + dx * t0, a[1] + dy * t0],
+    [a[0] + dx * t1, a[1] + dy * t1],
+  ]
+}
+
+/** Nearest point to p on the segment a–b. */
+function nearest(p: Pt, a: Pt, b: Pt): { d: number; at: Pt } {
+  const dx = b[0] - a[0], dy = b[1] - a[1]
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)))
+  const at: Pt = [a[0] + dx * t, a[1] + dy * t]
+  return { d: Math.hypot(p[0] - at[0], p[1] - at[1]), at }
+}
+
+function bounds(p: Pt[]) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  for (const [x, y] of p) {
+    minX = Math.min(minX, x)
+    maxX = Math.max(maxX, x)
+    minY = Math.min(minY, y)
+    maxY = Math.max(maxY, y)
+  }
+  return { minX, maxX, minY, maxY }
+}
+
+/** Adds the raft under `feet` (each with the radius its disc needs). */
+export function buildRaft(push: Push, feet: { x: number; y: number; r: number }[], s: RaftShape) {
+  if (!feet.length) return
+  const T = s.thickness
+  const pts = feet.map((f): Pt => [f.x, f.y])
+  const disc = (f: { x: number; y: number; r: number }) => prism(push, circle(f.x, f.y, f.r), 0, T)
+  if (s.type === 'pads') {
+    feet.forEach(disc)
+    return
+  }
+  if (s.type === 'solid' || s.type === 'holes') {
+    // The rim slopes outward going up, so a scraper slides under it.
+    const slope = Math.tan((Math.max(0, Math.min(60, s.slope)) * Math.PI) / 180)
+    const inset = Math.min(s.margin * 0.8, slope * T)
+    const steps = inset > 0.02 ? Math.max(1, Math.round(T / 0.1)) : 1
+    for (let i = 0; i < steps; i++) prism(push, grownHull(pts, s.margin - inset * (1 - (i + 1) / steps)), (i / steps) * T, ((i + 1) / steps) * T)
+    if (s.type === 'holes') {
+      const inside = grownHull(pts, s.margin - inset)
+      const r = Math.max(0.5, (s.cell - s.bar) / 2)
+      const c = Math.max(s.cell, 2 * r + 0.4)
+      const { minX, maxX, minY, maxY } = bounds(inside)
+      let j = 0
+      for (let y = minY; y <= maxY; y += c * 0.866, j++)
+        for (let x = minX + (j % 2 ? c / 2 : 0); x <= maxX; x += c) {
+          const keep = inside.every(([px, py], i) => {
+            const [qx, qy] = inside[(i + 1) % inside.length]!
+            const len = Math.hypot(qx - px, qy - py) || 1
+            return ((x - px) * -(qy - py) + (y - py) * (qx - px)) / len > r + s.bar
+          })
+          // A foot over a hole would have nothing to stand on.
+          if (keep && feet.every((f) => Math.hypot(f.x - x, f.y - y) > r + f.r * 0.9)) prism(push, circle(x, y, r), 0, T, true)
+        }
+    }
+    return
+  }
+  const w = s.bar / 2
+  const bars: [Pt, Pt][] = []
+  const bar = (a: Pt, b: Pt, keep = true) => {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1])
+    if (len < 1e-3) return
+    const ux = ((b[0] - a[0]) / len) * w, uy = ((b[1] - a[1]) / len) * w
+    prism(
+      push,
+      [
+        [a[0] - ux + uy, a[1] - uy - ux],
+        [b[0] + ux + uy, b[1] + uy - ux],
+        [b[0] + ux - uy, b[1] + uy + ux],
+        [a[0] - ux - uy, a[1] - uy + ux],
+      ],
+      0,
+      T,
+    )
+    if (keep) bars.push([a, b])
+  }
+  if (s.type === 'beams') {
+    for (const [i, j] of beams(pts)) bar(pts[i]!, pts[j]!)
+    feet.forEach(disc)
+    return
+  }
+  const hull = grownHull(pts, Math.max(0.3, s.margin - w))
+  const { minX, maxX, minY, maxY } = bounds(hull)
+  const add = (a: Pt, b: Pt) => {
+    const c = clip(a, b, hull)
+    if (c) bar(c[0], c[1])
+  }
+  const C = Math.max(s.cell, s.bar * 1.5)
+  const mx = (minX + maxX) / 2, my = (minY + maxY) / 2
+  const R = Math.hypot(maxX - minX, maxY - minY) / 2 + C
+  if (s.type === 'honeycomb') {
+    const e = C / Math.sqrt(3)
+    const cols = Math.ceil(R / (1.5 * e)) + 1
+    const rows = Math.ceil(R / C) + 1
+    for (let i = -cols; i <= cols; i++)
+      for (let j = -rows; j <= rows; j++) {
+        const x = mx + i * 1.5 * e, y = my + (j + (i & 1 ? 0.5 : 0)) * C
+        const v = (k: number): Pt => [x + e * Math.cos((k * Math.PI) / 3), y + e * Math.sin((k * Math.PI) / 3)]
+        for (let k = 0; k < 3; k++) add(v(k), v(k + 1))
+      }
+  } else {
+    const turn = s.type === 'cross' ? Math.PI / 4 : 0
+    for (const ang of [turn, turn + Math.PI / 2]) {
+      const ux = Math.cos(ang), uy = Math.sin(ang)
+      for (let o = -Math.ceil(R / C) * C; o <= R; o += C) add([mx - uy * o - ux * R, my + ux * o - uy * R], [mx - uy * o + ux * R, my + ux * o + uy * R])
+    }
+  }
+  for (let i = 0; i < hull.length; i++) bar(hull[i]!, hull[(i + 1) % hull.length]!)
+  // Every foot gets a disc, tied to the lattice when it falls in the middle of a cell.
+  for (const f of feet) {
+    disc(f)
+    let best = { d: Infinity, at: [f.x, f.y] as Pt }
+    for (const [a, b] of bars) {
+      const q = nearest([f.x, f.y], a, b)
+      if (q.d < best.d) best = q
+    }
+    if (best.d < Infinity && best.d > f.r + w - 0.3) bar([f.x, f.y], best.at, false)
+  }
+}
+
+/** Pairs to join: a tree that reaches every foot, plus each foot's nearest neighbours. */
+function beams(pts: Pt[]): [number, number][] {
+  const n = pts.length
+  if (n < 2) return []
+  const out = new Map<number, [number, number]>()
+  const put = (i: number, j: number) => out.set(Math.min(i, j) * n + Math.max(i, j), [i, j])
+  const d2 = (i: number, j: number) => (pts[i]![0] - pts[j]![0]) ** 2 + (pts[i]![1] - pts[j]![1]) ** 2
+  const best = new Float64Array(n).fill(Infinity)
+  const from = new Int32Array(n)
+  const done = new Uint8Array(n)
+  let cur = 0
+  for (let k = 1; k < n; k++) {
+    done[cur] = 1
+    let next = -1
+    for (let i = 0; i < n; i++) {
+      if (done[i]) continue
+      const d = d2(cur, i)
+      if (d < best[i]!) {
+        best[i] = d
+        from[i] = cur
+      }
+      if (next < 0 || best[i]! < best[next]!) next = i
+    }
+    put(next, from[next]!)
+    cur = next
+  }
+  if (n <= 1500)
+    for (let i = 0; i < n; i++) {
+      const near: number[] = []
+      for (let j = 0; j < n; j++) if (j !== i && d2(i, j) < 225) near.push(j)
+      near.sort((a, b) => d2(i, a) - d2(i, b))
+      for (const j of near.slice(0, 3)) put(i, j)
+    }
+  return [...out.values()]
+}

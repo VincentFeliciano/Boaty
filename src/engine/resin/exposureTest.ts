@@ -122,5 +122,5 @@ export function exposureTest(printer: ResinPrinter, settings: ResinSettings, sof
   parts[0] = gooHeader({ printer: pr, settings: s, layers, printSeconds, volumeMm3, weightG, softwareVersion, date: new Date() })
   parts.push(GOO_ENDING)
   bytes += parts[0].length + GOO_ENDING.length
-  return { parts, layers, printSeconds, volumeMm3, weightG, bytes, size: { x: width, y: PIECE, z: BASE_MM + FEATURE_MM }, islands: [], islandCount: 0, times }
+  return { parts, layers, printSeconds, volumeMm3, weightG, bytes, size: { x: width, y: PIECE, z: BASE_MM + FEATURE_MM }, islands: [], islandCount: 0, cups: [], areas: [], times }
 }

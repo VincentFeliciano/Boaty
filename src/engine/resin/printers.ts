@@ -109,6 +109,8 @@ export interface ResinSettings {
    * past the light's edge (parts come out fat, holes tight). 0 = off.
    */
   xyComp: number
+  /** Extra XY compensation on the bottom layers (mm, usually negative): pulls in the bulge of a long first exposure. */
+  bottomXyComp: number
   /** Edge blur (pixels, 0–8): softens edges into grey to hide layer lines and pixel steps. 0 = off. */
   blur: number
   /** Mirror the layer images left-to-right. */
@@ -141,6 +143,7 @@ export const DEFAULT_RESIN: ResinSettings = {
   lightPwm: 255,
   bottomLightPwm: 255,
   xyComp: 0,
+  bottomXyComp: 0,
   blur: 0,
   mirror: false,
   density: 1.1,

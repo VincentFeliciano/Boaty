@@ -81,7 +81,7 @@ test('a shelf above part of the model gets supports standing on the model', () =
   const base = geo(new BoxGeometry(30, 10, 2), [0, 0, 1])
   const wall = geo(new BoxGeometry(2, 10, 14), [-14, 0, 9])
   const shelf = geo(new BoxGeometry(30, 10, 2), [0, 0, 15])
-  const r = generateSupports(concat(base, wall, shelf), on)
+  const r = generateSupports(concat(base, wall, shelf), { ...on, avoid: false })
   assert.ok(r.onModel > 0, `on model ${r.onModel}`)
   assert.ok(r.count > r.onModel)
 })

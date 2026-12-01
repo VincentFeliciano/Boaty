@@ -2,12 +2,14 @@
   import { onMount } from 'svelte'
   import { sl } from './store.svelte'
   import Icon from '../../components/Icon.svelte'
+  import ResinOrient from './ResinOrient.svelte'
+  import ResinSupports from './ResinSupports.svelte'
+  import ResinCheck from './ResinCheck.svelte'
   import PricesEditor from '../../components/PricesEditor.svelte'
   import { fmtMoney, prices, printCost } from '../../app/costs.svelte'
   import { fmtBytes } from '../../app/format'
   import { formatOf, RESIN_FORMATS, RESIN_PRINTERS, type ResinFormat, type ResinPrinter, type ResinSettings } from '../../engine/resin/printers'
   import { activeModel, ws } from '../workspace/store.svelte'
-  import { SUPPORT_PRESETS, type SupportPreset } from '../../engine/resin/supports'
   import {
     cancelResinSlice,
     choosePrinter,
@@ -19,19 +21,15 @@
     resinPrinter,
     saveResin,
     setHollow,
-    setSupport,
     toggleSupportView,
     sendResin,
     chooseSendTo,
     setCustom,
     setSetting,
     applyProfile,
-    applySupportPreset,
-    clearIslandSupports,
     deleteProfile,
     saveProfile,
     supportIslands,
-    supportPresetOf,
     showLayer,
     sliceResinModel,
   } from './resin.svelte'
@@ -44,22 +42,14 @@
   const wifi = $derived(sl.printers.filter((p) => p.kind === 'elegoo'))
   const sendTo = $derived(wifi.find((p) => p.id === resin.sendTo) ?? wifi[0])
   const s = $derived(resin.settings)
-  const sup = $derived(resin.supports)
   const hol = $derived(resin.hollow)
   let profileName = $state('')
   const profileChanged = $derived(!!resin.profile && !!resin.profiles[resin.profile] && JSON.stringify(resin.profiles[resin.profile]) !== JSON.stringify({ ...resin.profiles[resin.profile], ...s }))
-  const preset = $derived(supportPresetOf(sup))
   function newProfile() {
     saveProfile(profileName)
     profileName = ''
   }
-  function setSup(key: 'lift' | 'spacing' | 'tip' | 'angle' | 'shaft' | 'raft', e: Event, min: number, max: number) {
-    const el = e.currentTarget as HTMLInputElement
-    const v = Number(el.value)
-    if (Number.isFinite(v) && v >= min && v <= max) setSupport(key, v)
-    else el.value = String(resin.supports[key])
-  }
-  function setHol(key: 'wall' | 'diameter', e: Event, min: number, max: number) {
+  function setHol(key: 'wall' | 'diameter' | 'infillCell' | 'infillBar', e: Event, min: number, max: number) {
     const el = e.currentTarget as HTMLInputElement
     const v = Number(el.value)
     if (Number.isFinite(v) && v >= min && v <= max) setHollow(key, v)
@@ -90,7 +80,7 @@
     return h ? `${h}h ${m}m` : `${m}m`
   }
   const pct = (n: number) => `${Math.round(n * 100)}%`
-  const placed = $derived(pick.modelId === ws.activeId ? { support: pick.supports.length, drain: pick.drains.length } : { support: 0, drain: 0 })
+  const placed = $derived(pick.modelId === ws.activeId ? { drain: pick.drains.length } : { drain: 0 })
   const togglePick = (k: PickKind) => (pick.kind === k && ws.tool === 'pin' ? stopPick() : startPick(k))
 </script>
 
@@ -124,6 +114,8 @@
     {/if}
     <p class="hint small">Writes {RESIN_FORMATS[formatOf(printer)].label} files. Check that the screen resolution matches your printer’s; it won’t open a file made for a different screen.</p>
   </section>
+
+  <ResinOrient />
 
   <section>
     <h3 class="hud-label row-head">
@@ -186,6 +178,7 @@
     </label>
     <div class="grid2">
       <label class="field" title="Grows (+) or shrinks (−) every outline, to make up for resin curing wider than the light: shrink if holes close up and parts come out big"><span>XY compensation <i>mm</i></span><input type="number" min="-0.3" max="0.3" step="0.01" value={s.xyComp} onchange={(e) => setNum('xyComp', e, -0.3, 0.3)} /></label>
+      <label class="field" title="Extra on the bottom layers only. Their long exposure makes them bulge (elephant foot): try −0.1"><span>Bottom layers XY <i>mm</i></span><input type="number" min="-0.5" max="0.3" step="0.01" value={s.bottomXyComp ?? 0} onchange={(e) => setNum('bottomXyComp', e, -0.5, 0.3)} /></label>
       <label class="field" title="Softens every edge over this many pixels into grey, which hides layer-image pixel steps on most resins"><span>Edge blur <i>px</i></span><input type="number" min="0" max="4" step="1" value={s.blur} onchange={(e) => setNum('blur', e, 0, 4)} /></label>
     </div>
     <label class="check">
@@ -194,40 +187,10 @@
     </label>
   </section>
 
+  <ResinSupports />
+
   <section>
-    <h3 class="hud-label">Supports &amp; hollowing</h3>
-    <label class="check">
-      <input type="checkbox" checked={sup.enabled} onchange={(e) => setSupport('enabled', e.currentTarget.checked)} />
-      Add supports <span class="dim">(leave off for pre-supported models)</span>
-    </label>
-    {#if sup.enabled}
-      <div class="presets" role="radiogroup" aria-label="Support strength">
-        {#each Object.entries(SUPPORT_PRESETS) as [id, p]}
-          <button class="unit" class:on={preset === id} role="radio" aria-checked={preset === id} onclick={() => applySupportPreset(id as SupportPreset)}>{p.label}</button>
-        {/each}
-      </div>
-      <div class="grid2">
-        <label class="field"><span>Lift off plate <i>mm</i></span><input type="number" min="2" max="30" step="0.5" value={sup.lift} onchange={(e) => setSup('lift', e, 2, 30)} /></label>
-        <label class="field"><span>Spacing <i>mm</i></span><input type="number" min="1" max="10" step="0.5" value={sup.spacing} onchange={(e) => setSup('spacing', e, 1, 10)} /></label>
-        <label class="field"><span>Tip size <i>mm</i></span><input type="number" min="0.1" max="1.5" step="0.05" value={sup.tip} onchange={(e) => setSup('tip', e, 0.1, 1.5)} /></label>
-        <label class="field"><span>Support below <i>°</i></span><input type="number" min="10" max="80" step="5" value={sup.angle} onchange={(e) => setSup('angle', e, 10, 80)} /></label>
-        <label class="field" title="0 sizes each shaft by its height"><span>Shaft <i>mm, 0 = auto</i></span><input type="number" min="0" max="3" step="0.1" value={sup.shaft} onchange={(e) => setSup('shaft', e, 0, 3)} /></label>
-        <label class="field"><span>Raft <i>mm thick</i></span><input type="number" min="0.3" max="3" step="0.1" value={sup.raft} onchange={(e) => setSup('raft', e, 0.3, 3)} /></label>
-      </div>
-      {#if resin.islandSupports}
-        <p class="hint small">{resin.islandSupports} extra support{resin.islandSupports === 1 ? '' : 's'} under islands. <button class="link" onclick={clearIslandSupports}>Remove</button></p>
-      {/if}
-      <p class="hint small">Pins under every surface flatter than the angle and every lowest point, on a raft. Smaller spacing holds better; a smaller tip leaves smaller marks.</p>
-    {/if}
-    <div class="profiles">
-      <button class="ghost mini-btn" class:on={pick.kind === 'support' && ws.tool === 'pin'} disabled={!activeModel()} onclick={() => togglePick('support')}>
-        {pick.kind === 'support' && ws.tool === 'pin' ? 'Done placing' : 'Place supports by hand'}
-      </button>
-      {#if placed.support}<span class="hint small">{placed.support} placed <button class="link" onclick={() => clearPicks('support')}>Clear</button></span>{/if}
-    </div>
-    {#if pick.kind === 'support' && ws.tool === 'pin'}
-      <p class="hint small">Click the model where it needs holding up: a support goes straight under that spot. Click a ring again to remove it.</p>
-    {/if}
+    <h3 class="hud-label">Hollowing</h3>
     <label class="check">
       <input type="checkbox" checked={hol.enabled} onchange={(e) => setHollow('enabled', e.currentTarget.checked)} />
       Hollow the model <span class="dim">(saves resin on big solid parts)</span>
@@ -236,6 +199,19 @@
       <div class="grid2">
         <label class="field"><span>Wall <i>mm</i></span><input type="number" min="0.8" max="10" step="0.1" value={hol.wall} onchange={(e) => setHol('wall', e, 0.8, 10)} /></label>
         <label class="field"><span>Drain hole <i>mm</i></span><input type="number" min="1" max="10" step="0.5" value={hol.diameter} disabled={!hol.drain} onchange={(e) => setHol('diameter', e, 1, 10)} /></label>
+      </div>
+      <div class="grid2">
+        <label class="field" title="A lattice of struts inside keeps thin walls from flexing and caving in. It prints without supports and lets resin drain.">
+          <span>Inside</span>
+          <select value={hol.infill ?? 'none'} onchange={(e) => setHollow('infill', e.currentTarget.value as 'none' | 'lattice')}>
+            <option value="none">Empty</option>
+            <option value="lattice">Lattice</option>
+          </select>
+        </label>
+        {#if hol.infill === 'lattice'}
+          <label class="field"><span>Lattice cell <i>mm</i></span><input type="number" min="3" max="30" step="0.5" value={hol.infillCell} onchange={(e) => setHol('infillCell', e, 3, 30)} /></label>
+          <label class="field"><span>Strut <i>mm</i></span><input type="number" min="0.4" max="3" step="0.1" value={hol.infillBar} onchange={(e) => setHol('infillBar', e, 0.4, 3)} /></label>
+        {/if}
       </div>
       <label class="check">
         <input type="checkbox" checked={hol.drain} onchange={(e) => setHollow('drain', e.currentTarget.checked)} />
@@ -288,7 +264,7 @@
       </div>
       {#if r.support}
         <p class="note">
-          <b>{r.support.count}</b> supports{r.support.onModel ? ` (${r.support.onModel} standing on the model)` : ''}, model raised {r.support.lift} mm on a raft.
+          <b>{r.support.count}</b> supports{r.support.onModel ? ` (${r.support.onModel} standing on the model)` : ''}, {r.support.lift ? `model raised ${r.support.lift} mm` : 'model flat on the plate'}{r.support.fixes ? `, ${r.support.fixes} of them added to clear islands` : ''}.
           <label class="inline"><input type="checkbox" checked={resin.showSupports} onchange={(e) => toggleSupportView(e.currentTarget.checked)} />Show in 3D</label>
         </p>
       {/if}
@@ -304,6 +280,7 @@
           <p class="hint small">Nothing was thick enough to hollow with {resin.hollow.wall} mm walls, so it prints solid.</p>
         {/if}
       {/if}
+      <ResinCheck />
       <PricesEditor kind="resin" />
       {#if r.test}
         <!-- The test print has no islands to check. -->
@@ -327,8 +304,6 @@
           {#if r.islandCount > 60}<p class="hint small">Showing the first 60.</p>{/if}
           <button class="ghost test-btn wide" onclick={supportIslands} title="Put a support under each island and slice again">Add supports to islands</button>
         </div>
-      {:else}
-        <p class="ok">No islands: every part grows from the layer below.</p>
       {/if}
       {#if resin.layerUrl}
         <div class="layer">
@@ -664,28 +639,6 @@
     height: 22px;
     margin-left: auto;
     font-size: 11px;
-  }
-  .presets {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 4px;
-    margin-bottom: 8px;
-  }
-  .unit {
-    height: 26px;
-    border-radius: 6px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg);
-    color: var(--muted);
-    font-size: 12px;
-  }
-  .unit:hover {
-    color: var(--text);
-  }
-  .unit.on {
-    color: var(--text);
-    border-color: var(--neon-line);
-    box-shadow: var(--glow-sm);
   }
   .more {
     margin: 0 0 8px;
