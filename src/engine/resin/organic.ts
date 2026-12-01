@@ -11,12 +11,12 @@ export interface Bead extends P3 {
   r: number
 }
 export type Strand = Bead[]
+/** A foam of rounded cells, or posts with strands woven between them. */
+export type OrganicPattern = 'web' | 'woven'
+export const PATTERNS: Record<OrganicPattern, string> = { web: 'Voronoi web', woven: 'Woven posts' }
 export type Weave = 'open' | 'medium' | 'dense'
 export const WEAVES: Record<Weave, string> = { open: 'Open', medium: 'Medium', dense: 'Dense' }
 
-/** How softly strands melt together, and how far past its skin a strand still has a say (mm). */
-const BLEND = 0.22
-const REACH = 0.9
 const B = 16
 type V = [number, number, number]
 /** Most field points to work through; bigger jobs use a coarser grid. */
@@ -30,8 +30,10 @@ interface Block {
   cur: Float32Array
 }
 
-/** One smooth closed skin around all strands, cut off flat below `floor`. */
-export function meltStrands(strands: Strand[], floor: number, push: (...v: [number, number, number, number, number, number, number, number, number]) => void) {
+/** One smooth closed skin around all strands, cut off flat below `floor`. `BLEND`: how softly they melt together (mm). */
+export function meltStrands(strands: Strand[], floor: number, push: (...v: [number, number, number, number, number, number, number, number, number]) => void, BLEND = 0.22) {
+  // How far past its skin a strand still has a say (mm).
+  const REACH = BLEND * 4.1
   let volume = 0
   for (const s of strands) for (let i = 1; i < s.length; i++) volume += Math.PI * (Math.max(s[i]!.r, s[i - 1]!.r) + REACH) ** 2 * Math.hypot(s[i]!.x - s[i - 1]!.x, s[i]!.y - s[i - 1]!.y, s[i]!.z - s[i - 1]!.z)
   const v = Math.max(0.22, Math.min(0.6, Math.cbrt(volume / BUDGET)))
@@ -81,12 +83,69 @@ export function meltStrands(strands: Strand[], floor: number, push: (...v: [numb
         bl.cur[o] = Infinity
       }
   }
+  trimLumps()
   // Positive inside, in mm.
   const value = (i: number, j: number, k: number) => {
     const b = blockAt(i >> 4, j >> 4, k >> 4, false)
     const f = b ? b.sum[((k & 15) << 8) | ((j & 15) << 4) | (i & 15)]! : 0
     // A touch above zero below the floor plane keeps the cut crisp.
     return Math.min(f > 1e-6 ? BLEND * Math.log(f) : -3, k * v - floor)
+  }
+  /** Takes off lumps under joints that would start in mid-air, layer by layer up to where they join the rest. */
+  function trimLumps() {
+    const layers = new Map<number, Block[]>()
+    for (const b of blocks.values()) {
+      const list = layers.get(b.k)
+      if (list) list.push(b)
+      else layers.set(b.k, [b])
+    }
+    const S = 65536
+    const id = (i: number, j: number) => (i + 32768) * S + (j + 32768)
+    // Whatever starts on the floor is held by it.
+    const first = Math.ceil(floor / v)
+    let below = new Set<number>()
+    const top = Math.max(...layers.keys()) * B + B
+    for (let k = first; k < top; k++) {
+      const here = new Set<number>()
+      for (const b of layers.get(k >> 4) ?? [])
+        for (let o = (k & 15) << 8, n = 0; n < 256; n++) if (b.sum[o + n]! >= 1) here.add(id(b.i * B + (n & 15), b.j * B + (n >> 4)))
+      if (k > first) {
+        const seen = new Set<number>()
+        for (const q of here) {
+          if (seen.has(q)) continue
+          const part = [q]
+          seen.add(q)
+          let held = false
+          for (let n = 0; n < part.length; n++) {
+            const c = part[n]!
+            held ||= below.has(c)
+            for (const d of [S, -S, 1, -1]) {
+              if (!here.has(c + d) || seen.has(c + d)) continue
+              seen.add(c + d)
+              part.push(c + d)
+            }
+          }
+          if (held) continue
+          for (const c of part) {
+            const i = Math.floor(c / S) - 32768, j = (c % S) - 32768
+            blockAt(i >> 4, j >> 4, k >> 4, false)!.sum[((k & 15) << 8) | ((j & 15) << 4) | (i & 15)] = 0
+            here.delete(c)
+          }
+        }
+      }
+      // What reaches out sideways past the layer below starts level, not with a bump hanging lower.
+      if (k > first)
+        for (const c of here) {
+          if (below.has(c)) continue
+          let beside = false
+          for (const d of [S, -S, 1, -1, S + 1, S - 1, 1 - S, -S - 1]) beside ||= below.has(c + d)
+          if (beside) continue
+          const i = Math.floor(c / S) - 32768, j = (c % S) - 32768
+          const b = blockAt(i >> 4, j >> 4, (k - 1) >> 4, false)
+          if (b) b.sum[(((k - 1) & 15) << 8) | ((j & 15) << 4) | (i & 15)] = 0
+        }
+      below = here
+    }
   }
   // Surface nets: one point in every cell the skin passes through, joined across crossing edges.
   const cells = new Map<number, [number, number, number]>()

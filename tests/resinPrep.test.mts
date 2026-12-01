@@ -116,7 +116,7 @@ test('every support solid is closed, in every style and tip', () => {
 test('organic: every weave is one connected skin, denser weaves use more', () => {
   const box = geo(new BoxGeometry(20, 20, 4), [0, 0, 2])
   const vol = (['open', 'medium', 'dense'] as const).map((weave) => {
-    const r = sliceSupported({ printer, settings, softwareVersion: 't' }, box, { ...on, style: 'organic', weave, lift: 25 })
+    const r = sliceSupported({ printer, settings, softwareVersion: 't' }, box, { ...on, style: 'organic', pattern: 'woven', weave, lift: 25 })
     assert.equal(r.islandCount, 0, weave)
     return r.volumeMm3
   })
@@ -124,6 +124,20 @@ test('organic: every weave is one connected skin, denser weaves use more', () =>
   const pins = sliceSupported({ printer, settings, softwareVersion: 't' }, box, { ...on, lift: 25 })
   console.log(`    volumes ${vol.map(Math.round)} vs pins ${Math.round(pins.volumeMm3)}`)
   assert.ok(vol[1]! < pins.volumeMm3 * 1.8)
+})
+test('voronoi web: closed, no islands, uses less resin than pins', () => {
+  const box = geo(new BoxGeometry(24, 24, 4), [0, 0, 2])
+  const run = (o: object) => sliceSupported({ printer, settings, softwareVersion: 't' }, box, { ...on, lift: 25, ...o })
+  const pins = run({}).volumeMm3 - 24 * 24 * 4
+  const vol = (['lean', 'balanced', 'full'] as const).map((webFill) => {
+    const r = run({ style: 'organic', webFill })
+    assert.equal(r.islandCount, 0, webFill)
+    assert.equal(openEdges(r.support!.supports), 0)
+    return r.volumeMm3 - 24 * 24 * 4
+  })
+  console.log(`    web supports ${vol.map(Math.round)} mm3, pins ${Math.round(pins)}`)
+  assert.ok(vol[0]! < vol[1]! && vol[1]! < vol[2]!, vol.join())
+  assert.ok(vol[1]! < pins, 'balanced saves resin')
 })
 test('parts buried inside other parts get no supports', () => {
   const m = concat(geo(new BoxGeometry(10, 10, 10), [0, 0, 5]), geo(new BoxGeometry(2, 2, 2), [0, 0, 6]))

@@ -80,6 +80,14 @@ async function showResinEdit(what: string) {
   resetSupports()
   setHollow('enabled', false)
   setSupport('enabled', true)
+  if (what === 'web') {
+    setSupport('style', 'organic')
+    await wait(200)
+    document.querySelectorAll('details').forEach((d) => (d.open = true))
+    await wait(200)
+    ;[...document.querySelectorAll('.field')].find((x) => /Pattern/.test(x.textContent ?? ''))?.scrollIntoView({ block: 'start' })
+    return wait(300)
+  }
   await sliceResinModel()
   if (what === 'supports') {
     editSupports()
@@ -808,10 +816,11 @@ Shape {
         await autoPrepare()
         const a = resin.result
         console.log(`resin auto: error=${resin.error ?? resin.orient.error} picked=${resin.orient.picked} of ${resin.orient.choices.length} before=${JSON.stringify(resin.orient.now && { o: Math.round(resin.orient.now.overhang), s: resin.orient.now.starts, p: Math.round(resin.orient.now.peak), h: Math.round(resin.orient.now.height) })} best=${JSON.stringify(resin.orient.choices.slice(0, 1).map((c) => ({ o: Math.round(c.overhang), s: c.starts, p: Math.round(c.peak), h: Math.round(c.height), fits: c.fits })))}`)
-        console.log(`resin auto result: ${JSON.stringify({ support: a?.support, islands: a?.islandCount, where: a?.islands.slice(0, 3), cups: a?.cups.length, ml: a && +(a.volumeMm3 / 1000).toFixed(1), score: a?.check?.score, findings: a?.check?.findings.map((f) => f.text) })} in ${Math.round(performance.now() - t0)} ms`)
+        console.log(`resin auto result: ${JSON.stringify({ support: a?.support && { count: a.support.count, onModel: a.support.onModel, missed: a.support.missed }, islands: a?.islandCount, where: a?.islands.slice(0, 3), cups: a?.cups.length, ml: a && +(a.volumeMm3 / 1000).toFixed(1), score: a?.check?.score, findings: a?.check?.findings.map((f) => f.text) })} in ${Math.round(performance.now() - t0)} ms`)
         pickOrientation(-1)
         const undone = measureNow()
         pickOrientation(0)
+        getViewer()?.fit()
         console.log(`resin orient back=${undone} again=${measureNow()}`)
         await sliceResinModel()
         await new Promise((res) => setTimeout(res, 400))

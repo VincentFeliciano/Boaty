@@ -3,7 +3,7 @@
 
 import { sliceResin, type ResinJob, type ResinOutput } from './slice.ts'
 import type { Vent } from './vents.ts'
-import { generateSupports, type SupportResult, type SupportSettings } from './supports.ts'
+import { generateSupports, spacingOf, type SupportResult, type SupportSettings } from './supports.ts'
 
 export interface SupportedOutput extends ResinOutput {
   support?: SupportResult
@@ -31,7 +31,7 @@ export function supportsWithoutIslands(
   let extra = s.extra ?? []
   const start = extra.length
   // Plain posts touch the model in the same spots as organic ones, and are much quicker to build.
-  const draft = s.style === 'organic' ? { ...s, style: 'pins' as const, brace: false } : s
+  const draft = s.style === 'organic' ? { ...s, style: 'pins' as const, brace: false, spacing: spacingOf(s) } : s
   if (!s.autoIslands) return { gen: generateSupports(model, { ...s, extra }), extra, fixes: 0 }
   let gen = generateSupports(model, { ...draft, extra })
   const h = Math.max(layerHeight, 0.05)

@@ -3,7 +3,8 @@
 // a raft. Tips meet the surface square on, posts lean around the model to reach the plate, and tall
 // ones are braced or merged into trees. Everything is closed triangle solids; the slicer merges overlaps.
 
-import { meltStrands, postStrand, weaveStrands, type Strand, type Weave } from './organic.ts'
+import { meltStrands, postStrand, weaveStrands, type OrganicPattern, type Strand, type Weave } from './organic.ts'
+import { voronoiWeb, type WebFill } from './web.ts'
 import { buildRaft, type RaftType } from './rafts.ts'
 
 export interface SupportSettings {
@@ -31,6 +32,15 @@ export interface SupportSettings {
   block?: { x: number; y: number; z: number; r: number }[]
   /** Separate pins, trees whose branches share a trunk, or smooth posts woven into an organic lattice. */
   style: 'pins' | 'tree' | 'organic'
+  /** Organic: a Voronoi web of rounded cells, or posts woven together. */
+  pattern: OrganicPattern
+  /** Voronoi web: how much of it to keep, cell width and strand thickness (mm), and how softly joints round off (0-1). */
+  webFill: WebFill
+  webCell: number
+  webStrand: number
+  webBlend: number
+  /** Voronoi web: a quarter more room between contact points. */
+  webFewer: boolean
   /** How closely organic posts are woven together. */
   weave: Weave
   /** How far the tip reaches into the model, and how long it is (mm). */
@@ -69,6 +79,12 @@ export const DEFAULT_SUPPORTS: SupportSettings = {
   shaft: 0,
   raft: 0.8,
   style: 'pins',
+  pattern: 'web',
+  webFill: 'balanced',
+  webCell: 5.5,
+  webStrand: 0.8,
+  webBlend: 0.5,
+  webFewer: true,
   weave: 'medium',
   depth: 0.15,
   tipLength: 2.2,
@@ -299,6 +315,9 @@ export interface DrainHole {
 const DOWN: V3 = { x: 0, y: 0, z: -1 }
 const ARMS = [1.5, 3, 4.5, 6, 8, 10, 13]
 
+/** Distance between contact points (mm). */
+export const spacingOf = (s: SupportSettings) => clamp(s.spacing, 1, 10) * (s.style === 'organic' && s.pattern !== 'woven' && s.webFewer !== false ? 1.25 : 1)
+
 /**
  * Supports for `model`. With `holes`, no pin touches inside a drain hole and a ring of pins holds
  * the floor around each one instead, so cutting the hole leaves nothing hanging.
@@ -314,7 +333,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   }
   const lift = s.lift <= 0 ? 0 : clamp(s.lift, 2, 30)
   const flat = lift === 0
-  const spacing = clamp(s.spacing, 1, 10)
+  const spacing = spacingOf(s)
   const tipR = clamp(s.tip, 0.1, 1.5) / 2
   const depth = clamp(s.depth, 0, 1)
   const tipLength = clamp(s.tipLength, 0.5, 8)
@@ -566,7 +585,8 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   const t = new Tris()
   const posts: Post[] = []
   const grounded = pins.filter((q) => q.base === 0)
-  const { trunks, left } = s.style === 'tree' ? growTrees(grounded, spacing, RAFT, columnClear, barClear) : { trunks: [], left: grounded }
+  const { trunks, left: rest } = s.style === 'tree' ? growTrees(grounded, spacing, RAFT, columnClear, barClear) : { trunks: [], left: grounded }
+  let left = rest
   for (const tree of trunks) {
     const top = Math.max(...tree.members.map((m) => m.z))
     const r = Math.min(2.2, Math.max(...tree.members.map((m) => m.pin.sr)) * Math.sqrt(1 + 0.3 * tree.members.length))
@@ -581,6 +601,34 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   const strands: Strand[] = []
   const footR = (r: number) => (s.foot > 0 ? Math.max(r, clamp(s.foot, 0.5, 12) / 2) : r * 2.2)
   if (s.style === 'organic') {
+    const web = s.pattern !== 'woven'
+    if (web) {
+      // Ones that stand on the model can hang on the web instead.
+      const want = pins.filter((q) => q.base === 0 || q.e.z - RAFT > 4)
+      const clearOf = (a: V3, b: V3, r: number) => {
+        const up = (v: V3, d: number) => ({ x: v.x, y: v.y, z: v.z + d })
+        return barClear(a, b, r + 0.35, 0.9) && barClear(up(a, r + 0.3), up(b, r + 0.3), 0, 0.9)
+      }
+      const strand = clamp(s.webStrand ?? 0.8, 0.4, 3) / 2
+      const slim = (q: Pin) => Math.max(q.tr, Math.min(q.sr * 0.8, strand * 1.1))
+      const w = voronoiWeb(
+        want.map((q) => ({ ...q.e, r: slim(q), tr: q.tr })),
+        { cell: clamp(s.webCell ?? 5.5, 2.5, 15), strand, fill: s.webFill ?? 'balanced', raft: RAFT, clear: clearOf, column: columnClear },
+      )
+      strands.push(...w.strands)
+      for (const f of w.feet) {
+        posts.push({ x: f.x, y: f.y, top: f.z, r: f.r })
+        strands.push(postStrand(f, f, RAFT, f.r, footR(f.r)))
+      }
+      const hung = new Set(want.filter((_, i) => w.held[i]))
+      for (const q of hung) {
+        q.base = 0
+        q.sr = slim(q)
+        tip(t, q, depth, s.tipShape)
+        strands.push([{ ...q.e, r: q.sr }, along(q, 0.25), along(q, 0.5)])
+      }
+      left = left.filter((q) => !hung.has(q))
+    }
     for (const q of left) {
       // Woven together they hold each other up, so each can be slimmer.
       q.sr = Math.max(q.tr, q.sr * 0.8)
@@ -588,12 +636,11 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
       tip(t, q, depth, s.tipShape)
       const post = postStrand(q.f, q.e, RAFT, q.sr, footR(q.sr))
       // On into the lower half of the tip, so it grows out of the post without a ridge.
-      const mid = (k: number) => ({ x: q.e.x + (q.c.x - q.e.x) * k, y: q.e.y + (q.c.y - q.e.y) * k, z: q.e.z + (q.c.z - q.e.z) * k, r: q.sr + (q.tr - q.sr) * k })
-      post.push(mid(0.25), mid(0.5))
+      post.push(along(q, 0.25), along(q, 0.5))
       strands.push(post)
     }
-    strands.push(...weaveStrands(posts, RAFT, s.weave ?? 'medium', barClear))
-    meltStrands(strands, RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v))
+    if (!web) strands.push(...weaveStrands(posts, RAFT, s.weave ?? 'medium', barClear))
+    meltStrands(strands, RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v), web ? 0.1 + 0.24 * clamp(s.webBlend ?? 0.5, 0, 1) : undefined)
   } else for (const q of left) {
     posts.push({ x: q.f.x, y: q.f.y, top: q.f.z, r: q.sr })
     tip(t, q, depth, s.tipShape)
@@ -650,6 +697,9 @@ function faceNormal(p: Float32Array, v: number): V3 {
   const l = Math.hypot(x, y, z) || 1
   return { x: x / l, y: y / l, z: z / l }
 }
+
+/** A bead partway up a tip. */
+const along = (q: Pin, k: number) => ({ x: q.e.x + (q.c.x - q.e.x) * k, y: q.e.y + (q.c.y - q.e.y) * k, z: q.e.z + (q.c.z - q.e.z) * k, r: q.sr + (q.tr - q.sr) * k })
 
 /** The contact tip: from the post's end up into the model by `depth`. */
 function tip(t: Tris, q: Pin, depth: number, shape: 'cone' | 'ball') {

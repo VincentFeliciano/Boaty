@@ -1,7 +1,8 @@
 <script lang="ts">
   // Resin supports and rafts: presets, saved set-ups, and every setting behind them.
   import Icon from '../../components/Icon.svelte'
-  import { WEAVES, type Weave } from '../../engine/resin/organic'
+  import { PATTERNS, WEAVES, type OrganicPattern, type Weave } from '../../engine/resin/organic'
+  import { FILLS, type WebFill } from '../../engine/resin/web'
   import { RAFT_TYPES, type RaftType } from '../../engine/resin/rafts'
   import { SUPPORT_PRESETS, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
   import { activeModel, ws } from '../workspace/store.svelte'
@@ -67,7 +68,7 @@
       <button class="ghost mini-btn" disabled={!name.trim()} onclick={save}>Save</button>
     </div>
     <div class="grid2">
-      <label class="field" title="Organic: smooth flowing posts woven into each other. Pins stand alone. Trees share trunks: fewer feet, less resin, less to clean up.">
+      <label class="field" title="Organic: a smooth web of rounded cells, or flowing posts woven into each other. Pins stand alone. Trees share trunks: fewer feet, less resin, less to clean up.">
         <span>Style</span>
         <select value={sup.style} onchange={(e) => setSupport('style', e.currentTarget.value as SupportSettings['style'])}>
           <option value="pins">Pins</option>
@@ -76,6 +77,25 @@
         </select>
       </label>
       {#if sup.style === 'organic'}
+        <label class="field" title="Voronoi web: an open foam of rounded cells that shares the load. Woven posts: a post under each tip, with strands flowing between them.">
+          <span>Pattern</span>
+          <select value={sup.pattern ?? 'web'} onchange={(e) => setSupport('pattern', e.currentTarget.value as OrganicPattern)}>
+            {#each Object.entries(PATTERNS) as [id, label]}<option value={id}>{label}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      {#if sup.style === 'organic' && sup.pattern !== 'woven'}
+        <label class="field" title="Least resin: only what carries the print. Balanced: closes cells between carrying strands for stiffness. Full: the whole foam.">
+          <span>Web</span>
+          <select value={sup.webFill ?? 'balanced'} onchange={(e) => setSupport('webFill', e.currentTarget.value as WebFill)}>
+            {#each Object.entries(FILLS) as [id, label]}<option value={id}>{label}</option>{/each}
+          </select>
+        </label>
+        {@render field('webCell', 'Cell size', 'mm', 2.5, 15, 0.5, 'Width of the cells. Smaller is stiffer and uses more resin. Very large models get wider cells.')}
+        {@render field('webStrand', 'Strand', 'mm', 0.4, 3, 0.1, 'Thickness of a strand in its middle. Strands that carry more get thicker by themselves.')}
+        {@render field('webBlend', 'Rounding', '0 to 1', 0, 1, 0.1, 'How softly strands melt together where they meet')}
+      {/if}
+      {#if sup.style === 'organic' && sup.pattern === 'woven'}
         <label class="field" title="How closely neighbouring posts are woven together">
           <span>Weave</span>
           <select value={sup.weave} onchange={(e) => setSupport('weave', e.currentTarget.value as Weave)}>
@@ -108,6 +128,7 @@
       {@render check('onModel', 'Allow standing on the model', 'Where the plate can’t be reached. Off leaves those spots without a support.')}
       {@render check('edges', 'Support lower edges', 'A row of supports along sharp edges that start in mid-air')}
       {@render check('anchors', 'Heavier at the bottom', 'Thicker supports under the lowest 2 mm, which take the first hard pulls')}
+      {#if sup.style === 'organic' && sup.pattern !== 'woven'}{@render check('webFewer', 'Fewer contact points', 'A quarter more room between contact points. Lowest points, edges and islands are still supported. Turn off for heavy or flat parts.')}{/if}
       {#if sup.style !== 'organic'}{@render check('brace', 'Cross-brace tall supports', 'Zigzag bars between tall neighbours stop them swaying')}{/if}
       {@render check('autoIslands', 'Clear islands automatically', 'Looks for spots that start in mid-air and adds a support under each, until none are left')}
     </details>
