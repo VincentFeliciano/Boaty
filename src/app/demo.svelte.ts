@@ -8,11 +8,13 @@ import { isFdmKind, type SliceOverrides } from '../types/slicing'
 import { setFavsOnly, setQuery, toggleFav } from '../features/models/store.svelte'
 import { browser as browserState } from '../stores/browser.svelte'
 import { bar, refreshPrinters, setBarHidden, togglePrinter } from '../features/printers/status.svelte'
-import { addShape, setTool, setSizeUnit, scaleBy, moveBy, rotateBy, undo, redo, setUniform, setDimension, writeTextOnPart, setPartColor, alignParts, splitToFit, combineParts, cutPart, hollowPart, rebuildPart, simplifyPart, smoothPart, undoEdit, arrangePlate, autoOrient, settleModel, setIsolate, splitIntoParts, checkNow, getViewer, duplicatePart, exportActive, focusMark, openModelFile, repairActive, selectPart, setXForm, ws } from '../features/workspace/store.svelte'
-import { autoPrepare, pickOrientation, resetSupports, choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel, setSetting as setResinSetting } from '../features/slicing/resin.svelte'
-import { draw as drawPicks, pick, startPick, stopPick } from '../features/slicing/resinPick.svelte'
+import { activeParts, addShape, setTool, setSizeUnit, scaleBy, moveBy, rotateBy, undo, redo, setUniform, setDimension, writeTextOnPart, setPartColor, alignParts, splitToFit, combineParts, cutPart, hollowPart, rebuildPart, simplifyPart, smoothPart, undoEdit, arrangePlate, autoOrient, settleModel, setIsolate, splitIntoParts, checkNow, getViewer, duplicatePart, exportActive, focusMark, openModelFile, repairActive, selectPart, setXForm, ws } from '../features/workspace/store.svelte'
+import { autoPrepare, drainCups, pickOrientation, resetSupports, zoomLayer, dabLayers, undoLayerEdit, clickIsland, deleteIsland, choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel, setSetting as setResinSetting } from '../features/slicing/resin.svelte'
+import { draw as drawPicks, pick, startPick, stopPick, editSupports, automaticSupports, onResinPick, undoPick } from '../features/slicing/resinPick.svelte'
 import { chooseGcodeFolder, chooseMachine, clearOverrides, folderLabel, importFrom, installEngine, loadCatalog, openPrinterEditor, restartPlayback, saveGcode, seekPlayback, setPlaySpeed, setPreset, setPreviewLayer, sl, slice, togglePlayback } from '../features/slicing/store.svelte'
 import { BED, addModifier, closeModel, plateForSlicing } from '../features/workspace/store.svelte'
+import { onSculptSurface, sculpt } from '../features/workspace/sculpt.svelte'
+import { addFiles, batch, runBatch, runRecipe } from '../features/slicing/resinRecipes.svelte'
 import { paintOverhangs } from '../features/workspace/paint.svelte'
 import { addLayerAction, layerActionsOf } from '../features/slicing/store.svelte'
 import { buildProject, openProjectBytes } from './project.svelte'
@@ -69,6 +71,159 @@ async function openBrokenSample() {
   geo.dispose()
   g.dispose()
   await openModelFile({ name: 'broken-knot.stl', format: 'stl', size: data.byteLength, data })
+}
+
+/** Screens of the resin editing tools. */
+async function showResinEdit(what: string) {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const see = (q: string) => document.querySelector(q)?.scrollIntoView({ block: 'center' })
+  resetSupports()
+  setHollow('enabled', false)
+  setSupport('enabled', true)
+  await sliceResinModel()
+  if (what === 'supports') {
+    editSupports()
+    startPick('paint')
+    const c = activeParts()[0]!
+    const p = pick.supports[12]!
+    onResinPick('down', { part: c, point: new THREE.Vector3(p.x + 4, p.y, p.z), normal: new THREE.Vector3(0, 0, -1), tri: 0 } as never)
+    onResinPick('up', null)
+    await wait(300)
+    ;[...document.querySelectorAll('button')].find((b) => /rub/i.test(b.textContent ?? ''))?.scrollIntoView({ block: 'center' })
+  } else if (what === 'sculpt') {
+    setTool('sculpt')
+    sculpt.radius = 5
+    const e = { shiftKey: false } as PointerEvent
+    const top = () => {
+      const part = activeParts()[0]!
+      const ray = new THREE.Raycaster(new THREE.Vector3(x, y, 200), new THREE.Vector3(0, 0, -1))
+      ray.layers.enableAll()
+      const h = ray.intersectObject(part, true).find((q) => q.face)
+      return h && ({ part, point: h.point, normal: h.face!.normal.clone(), tri: 0 } as never)
+    }
+    let x = 0, y = 0
+    const b = new THREE.Box3().setFromObject(activeParts()[0]!)
+    let first = true
+    for (let i = 0; i < 60; i++) {
+      x = b.min.x + (b.max.x - b.min.x) * (0.1 + (i / 60) * 0.8)
+      y = b.min.y + (b.max.y - b.min.y) * 0.25
+      const h = top()
+      if (!h) continue
+      onSculptSurface(first ? 'down' : 'move', h, e)
+      first = false
+    }
+    onSculptSurface('up', null, e)
+    await wait(500)
+  } else if (what === 'layers') {
+    zoomLayer(3, 0.5, 0.5)
+    document.querySelector<HTMLButtonElement>('[aria-label="Open large"]')?.click()
+    await wait(400)
+  } else if (what === 'run') {
+    const stl = exportActive('stl')! as Uint8Array<ArrayBuffer>
+    const dt = new DataTransfer()
+    dt.items.add(new File([stl], 'one.stl'))
+    dt.items.add(new File([stl], 'two.stl'))
+    dt.items.add(new File([new Uint8Array(40)], 'broken.stl'))
+    addFiles(dt.files)
+    await runBatch()
+    console.log(`resin batch: ${JSON.stringify(batch.items)} open=${ws.models.map((m) => m.name)}`)
+  } else {
+    addFilesDemo()
+    document.querySelectorAll('details').forEach((d) => (d.open = true))
+    await wait(300)
+    if (what === 'batch') see('select[aria-label="Recipe"]')
+    else [...document.querySelectorAll('summary, h3, .hud-label')].find((x) => /different settings/i.test(x.textContent ?? ''))?.scrollIntoView({ block: 'start' })
+  }
+  await wait(300)
+}
+function addFilesDemo() {
+  batch.items.push({ name: 'dragon.stl', state: 'done', note: '812 layers · 24.1 ml', score: 92 }, { name: 'knight.3mf', state: 'waiting', note: '' })
+}
+
+/** Resin editing: hand-edited and painted supports, layer edits, drain holes, recipes, sculpting. */
+async function resinEditDemo(show?: string) {
+  if (show) return showResinEdit(show)
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  resetSupports()
+  setHollow('enabled', false)
+  setSupport('enabled', true)
+  await sliceResinModel()
+  const auto = resin.result?.support?.count ?? 0
+  editSupports()
+  const taken = pick.supports.length
+  const v = getViewer()!
+  // Move one, take one away, paint some.
+  const one = pick.supports[5]!
+  const hit = (p: { x: number; y: number; z: number }) => ({ part: activeParts()[0]!, point: new THREE.Vector3(p.x, p.y, p.z), normal: new THREE.Vector3(0, 0, -1), tri: 0 })
+  onResinPick('down', hit(one))
+  onResinPick('move', hit({ x: one.x + 1, y: one.y, z: one.z }))
+  onResinPick('up', null)
+  const moved = Math.abs(pick.supports[5]!.x - one.x - 1) < 1e-6
+  onResinPick('down', hit(pick.supports[0]!))
+  onResinPick('up', null)
+  const afterRemove = pick.supports.length
+  startPick('rub')
+  onResinPick('down', hit(pick.supports[10]!))
+  onResinPick('up', null)
+  const afterRub = pick.supports.length
+  startPick('paint')
+  onResinPick('down', hit(pick.supports[12]!))
+  onResinPick('up', null)
+  const afterPaint = pick.supports.length
+  undoPick()
+  const undone = pick.supports.length
+  await wait(200)
+  console.log(`resin edit: auto=${auto} taken=${taken} moved=${moved} remove=${afterRemove} rub=${afterRub} paint=${afterPaint} undo=${undone} near=${v.surfaceNear(one, 3, 1).length}`)
+  await sliceResinModel()
+  console.log(`resin edit slice: ${resin.error} supports=${resin.result?.support?.count} fixes=${resin.result?.support?.fixes} islands=${resin.result?.islandCount}`)
+  stopPick()
+  // Layer edits.
+  const r = resin.result!
+  const area = r.areas[resin.layer]!
+  zoomLayer(4, 0.5, 0.5)
+  dabLayers([{ x: 0.3, y: 0.5 }, { x: 0.7, y: 0.5 }], 2, true, 3)
+  const drawn = r.areas[resin.layer]!
+  undoLayerEdit()
+  console.log(`resin layers: before=${area.toFixed(1)} drawn=${drawn.toFixed(1)} undone=${resin.result!.areas[resin.layer]!.toFixed(1)} zoom=${resin.layerZoom} out=${clickIsland(0.5, 0.5)} islands=${resin.result!.islandCount}`)
+  // Unsupported: islands to take out.
+  setSupport('enabled', false)
+  automaticSupports()
+  await sliceResinModel()
+  const n = resin.result!.islandCount
+  const out = n ? deleteIsland(0) : 0
+  console.log(`resin island: had=${n} took out of ${out} layers, now=${resin.result!.islandCount}`)
+  setSupport('enabled', true)
+  automaticSupports()
+  await sliceResinModel()
+  // Hollow, sealed, then drilled; a recipe; bands and a slow lift.
+  setHollow('enabled', true)
+  setSupport('enabled', false)
+  await sliceResinModel()
+  const cups = resin.result!.cups.length
+  await drainCups()
+  console.log(`resin drain: cups=${cups} holes=${resin.vents} now=${resin.result?.cups.length} note=${resin.ventNote}`)
+  setHollow('enabled', false)
+  batch.recipe = { orient: true, goal: 'balanced', supports: true, supportProfile: '', resin: '', hollow: false }
+  await runRecipe()
+  console.log(`resin recipe: ${resin.error ?? resin.orient.error} score=${resin.result?.check?.score} supports=${resin.result?.support?.count}`)
+  // A sculpt stroke.
+  const part = activeParts()[0]!
+  const before = ws.stats!.triangles
+  const sp = v.surfaceNear({ x: 0, y: 0, z: ws.stats!.size.z / 2 }, 60, 20)[0]!
+  const e = { shiftKey: false } as PointerEvent
+  setTool('sculpt')
+  onSculptSurface('down', { ...hit(sp), part }, e)
+  onSculptSurface('move', { ...hit({ x: sp.x + 2, y: sp.y, z: sp.z }), part: activeParts()[0]! }, e)
+  onSculptSurface('up', null, e)
+  const after = ws.stats!.triangles
+  console.log(`sculpt: ${before} -> ${after} triangles, undo=${ws.undoLabel}`)
+  undo()
+  console.log(`sculpt undone: ${ws.stats!.triangles}`)
+  setTool('select')
+  await sliceResinModel()
+  zoomLayer(3, 0.5, 0.5)
+  await wait(300)
+  document.querySelector('.sidebar .bar')?.scrollIntoView({ block: 'center' })
 }
 
 const measureNow = () => (ws.stats ? `${ws.stats.size.x.toFixed(1)}x${ws.stats.size.y.toFixed(1)}x${ws.stats.size.z.toFixed(1)}` : '?')
@@ -640,6 +795,10 @@ Shape {
       setSliceMode('resin')
       chooseResinPrinter(resinDemo.split(':')[0]!)
       const t0 = performance.now()
+      if (resinDemo.includes(':edit')) {
+        await resinEditDemo(resinDemo.split(':edit:')[1])
+        return
+      }
       if (resinDemo.includes(':auto')) {
         // "<printer>:auto:<JSON support settings>": the one-click button, with these settings.
         resetSupports()

@@ -1,6 +1,6 @@
 <script lang="ts">
   // Will it print? The score, why it lost points, and how each layer's area changes.
-  import { resin, showLayer } from './resin.svelte'
+  import { clearVents, drainCups, resin, showLayer } from './resin.svelte'
 
   const r = $derived(resin.result)
   const c = $derived(r?.check)
@@ -41,6 +41,11 @@
         </li>
       {/each}
     </ul>
+    {#if r.cups.length}
+      <button class="ghost drain" disabled={resin.venting || resin.slicing} onclick={drainCups} title="Drills a {resin.hollow.diameter} mm hole from each hollow through the nearest wall, then slices again">{#if resin.venting}<span class="spinner"></span>{/if}Add drain holes ({resin.hollow.diameter} mm)</button>
+    {/if}
+    {#if resin.vents}<p class="cap">{resin.vents} drain hole{resin.vents === 1 ? '' : 's'} added. <button class="lnk" onclick={clearVents}>Remove</button></p>{/if}
+    {#if resin.ventNote}<p class="cap">{resin.ventNote}</p>{/if}
     {#if graph}
       <button class="graph" onclick={seek} title="Area of each layer, bottom to top. Click to show that layer.">
         <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" aria-hidden="true">
@@ -113,6 +118,11 @@
   li.bad {
     color: var(--text);
   }
+  .drain {
+    width: 100%;
+    margin-bottom: 8px;
+  }
+  .lnk,
   li button {
     padding: 0;
     border: 0;

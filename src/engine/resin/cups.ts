@@ -17,6 +17,9 @@ export interface ResinCup {
   /** Centre (pixels), largest layer area and sealed volume. */
   col: number
   row: number
+  /** A spot just inside it, on the layer where it starts (pixels). */
+  atCol: number
+  atRow: number
   areaMm2: number
   volumeMm3: number
 }
@@ -32,6 +35,10 @@ interface Region {
   peak: number
   sc: number
   sr: number
+  /** Middle of the widest gap on its first layer. */
+  ac: number
+  ar: number
+  aw: number
 }
 
 /** A sealed hollow smaller than this doesn't pull hard enough, or hold enough resin, to matter. */
@@ -69,7 +76,7 @@ export class CupFinder {
     const areaMm2 = r.peak * this.pxArea
     const volumeMm3 = r.px * this.pxArea * this.h
     if (areaMm2 < MIN_AREA || volumeMm3 < MIN_VOLUME || (to - r.from + 1) * this.h < MIN_DEPTH || r.plate) return
-    this.found.push({ kind, from: r.from, to, col: r.sc / r.px, row: r.sr / r.px, areaMm2, volumeMm3 })
+    this.found.push({ kind, from: r.from, to, col: r.sc / r.px, row: r.sr / r.px, atCol: r.ac, atRow: r.ar, areaMm2, volumeMm3 })
   }
   layer(l: number, s: LayerSpans) {
     // 1. The gaps between lit spans, joined across rows into regions.
@@ -118,11 +125,16 @@ export class CupFinder {
         let g = ids.get(k)
         if (g === undefined) {
           ids.set(k, (g = this.regions.length))
-          this.regions.push({ parent: g, open: false, plate: l === 0, from: l, to: l, px: 0, peak: 0, sc: 0, sr: 0 })
+          this.regions.push({ parent: g, open: false, plate: l === 0, from: l, to: l, px: 0, peak: 0, sc: 0, sr: 0, ac: 0, ar: 0, aw: 0 })
         }
         const q = this.regions[g]!
         const n = B[i]! - A[i]!
         if (r === 0 || r === this.rows - 1 || A[i] === 0 || B[i] === this.width) q.open = true
+        if (n > q.aw) {
+          q.aw = n
+          q.ac = (A[i]! + B[i]!) / 2
+          q.ar = r + 0.5
+        }
         q.px += n
         q.sc += (n * (A[i]! + B[i]!)) / 2
         q.sr += n * (r + 0.5)
@@ -149,6 +161,11 @@ export class CupFinder {
             p.parent = y
             q.open ||= p.open
             q.plate ||= p.plate
+            if (p.from < q.from || (p.from === q.from && p.aw > q.aw)) {
+              q.ac = p.ac
+              q.ar = p.ar
+              q.aw = p.aw
+            }
             q.from = Math.min(q.from, p.from)
             q.to = l
             q.px += p.px

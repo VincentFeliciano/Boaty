@@ -45,7 +45,7 @@ function lit(u: number, v: number, base: boolean, index: number) {
 
 /** Builds the test print as a .goo file for `printer`, around the exposure in `settings`. */
 export function exposureTest(printer: ResinPrinter, settings: ResinSettings, softwareVersion: string): ResinOutput & { times: number[] } {
-  const s = { ...settings }
+  const s = { ...settings, bands: [], slowArea: 0 }
   const pr = printer
   const n = TEST_LEVELS.length
   const width = n * PIECE + (n - 1) * GAP
@@ -122,5 +122,5 @@ export function exposureTest(printer: ResinPrinter, settings: ResinSettings, sof
   parts[0] = gooHeader({ printer: pr, settings: s, layers, printSeconds, volumeMm3, weightG, softwareVersion, date: new Date() })
   parts.push(GOO_ENDING)
   bytes += parts[0].length + GOO_ENDING.length
-  return { parts, layers, printSeconds, volumeMm3, weightG, bytes, size: { x: width, y: PIECE, z: BASE_MM + FEATURE_MM }, islands: [], islandCount: 0, cups: [], areas: [], times }
+  return { parts, layers, printSeconds, volumeMm3, weightG, bytes, size: { x: width, y: PIECE, z: BASE_MM + FEATURE_MM }, islands: [], islandCount: 0, cups: [], origin: { cx: 0, cy: 0, minZ: 0 }, areas: [], times }
 }

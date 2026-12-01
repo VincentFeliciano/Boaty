@@ -8,6 +8,11 @@ import { printability } from '../src/engine/resin/printability.ts'
 import { DEFAULT_RESIN, type ResinPrinter } from '../src/engine/resin/printers.ts'
 import { buildRaft, RAFT_TYPES, type RaftType } from '../src/engine/resin/rafts.ts'
 import { sliceResin } from '../src/engine/resin/slice.ts'
+import { dabLayer, islandsOn, layerSpans, litPixels, removeIsland } from '../src/engine/resin/edit.ts'
+import { gooToCtb } from '../src/engine/resin/ctb.ts'
+import { readLayers } from '../src/engine/resin/goo.ts'
+import { planVents } from '../src/engine/resin/vents.ts'
+import { SculptMesh } from '../src/engine/geometry/sculpt.ts'
 import { DEFAULT_SUPPORTS, generateSupports, SUPPORT_PRESETS } from '../src/engine/resin/supports.ts'
 
 let passed = 0
@@ -237,6 +242,96 @@ test('elephant foot: bottom layers shrink, others do not', () => {
   assert.ok(Math.abs(r.areas.at(-1)! - 400) < 4)
 })
 
+// ---- Second round: drain holes, walls, exposure by height, hand editing ----
+const readAll = (r: { parts: Uint8Array[] }) => readLayers(Buffer.concat(r.parts))
+test('vents: every suction cup and sealed hollow drains', () => {
+  const bowl = concat(outer, flip(geo(new BoxGeometry(16, 16, 18.02), [0, 0, 17.01])), stand)
+  const shell = concat(outer, flip(geo(new BoxGeometry(16, 16, 16), [0, 0, 16])), stand)
+  for (const m of [bowl, shell]) {
+    const before = slice(m, true)
+    assert.equal(before.cups.length, 1)
+    const [v] = planVents(m, [before.cups[0]!.at], 1.5)
+    assert.ok(v)
+    const after = sliceResin({ positions: m, printer, settings, softwareVersion: 't', cups: true, vents: [v!] })
+    assert.equal(after.cups.length, 0, JSON.stringify(after.cups))
+    assert.ok(after.volumeMm3 < before.volumeMm3)
+    assert.ok(after.islandCount <= before.islandCount)
+    // With supports: raised, and no automatic tip in the hole.
+    const s = sliceSupported({ printer, settings, softwareVersion: 't', cups: true, vents: [v!] }, m, on)
+    assert.equal(s.islandCount, 0)
+    assert.equal(s.cups.length, 0, JSON.stringify(s.cups))
+  }
+})
+test('walls that thin towards the top use less resin, thicker ones more', () => {
+  const job = { positions: geo(new BoxGeometry(30, 30, 30), [0, 0, 15]), printer, settings, softwareVersion: 't' }
+  const h = { wall: 2, drain: false, diameter: 3, holes: 1 }
+  const even = sliceResin({ ...job, hollow: h }).volumeMm3
+  assert.ok(sliceResin({ ...job, hollow: { ...h, wallTop: 1.2 } }).volumeMm3 < even * 0.97)
+  assert.ok(sliceResin({ ...job, hollow: { ...h, wallTop: 4 } }).volumeMm3 > even * 1.1)
+  assert.equal(sliceResin({ ...job, hollow: { ...h, wallTop: 2 } }).volumeMm3, even)
+})
+test('exposure by height reaches .goo and .ctb layers, and their per-layer switches', () => {
+  const st = { ...settings, bottomLayers: 2, bottomExposure: 30, exposure: 2, bands: [{ from: 2, to: 3, exposure: 3.5 }] }
+  const r = sliceResin({ positions: geo(new BoxGeometry(10, 10, 5), [0, 0, 2.5]), printer, settings: st, softwareVersion: 't' })
+  const ex = readAll(r).layers.map((l) => l.exposure)
+  assert.deepEqual([ex[0], ex[10], ex[25], ex[35]], [30, 2, 3.5, 2])
+  const ctb = gooToCtb(r.parts, { printer, settings: st, layers: r.layers, printSeconds: 1, volumeMm3: 1, weightG: 1, softwareVersion: 't', date: new Date() })
+  const plain = gooToCtb(r.parts, { printer, settings: { ...st, bands: [] }, layers: r.layers, printSeconds: 1, volumeMm3: 1, weightG: 1, softwareVersion: 't', date: new Date() }, 1234)
+  assert.equal(ctb[0]!.length, plain[0]!.length)
+  assert.ok(ctb[0]!.includes(0x30))
+})
+test('big layers lift slower and take longer', () => {
+  const st = { ...settings, slowArea: 2, slowSpeed: 20 }
+  const m = concat(geo(new BoxGeometry(10, 10, 5), [0, 0, 2.5]), geo(new BoxGeometry(20, 20, 2), [0, 0, 6]))
+  const r = sliceResin({ positions: m, printer, settings: st, softwareVersion: 't' })
+  const speed = (l: number) => new DataView(r.parts[l + 1]!.buffer, r.parts[l + 1]!.byteOffset).getFloat32(34)
+  assert.equal(speed(30), st.liftSpeed)
+  assert.equal(speed(60), 20)
+  assert.ok(r.printSeconds > sliceResin({ positions: m, printer, settings, softwareVersion: 't' }).printSeconds)
+})
+test('fixed supports: exactly the ones given, sizes kept, and spots round-trip', () => {
+  const box = geo(new BoxGeometry(20, 20, 10), [5, 3, 25])
+  const auto = generateSupports(box, on)
+  const fixed = Array.from({ length: auto.count }, (_, i) => ({ x: auto.spots[i * 4]!, y: auto.spots[i * 4 + 1]!, z: auto.spots[i * 4 + 2]!, k: auto.spots[i * 4 + 3]! }))
+  assert.ok(fixed.every((f) => Math.abs(f.z - 20) < 1e-3))
+  assert.equal(generateSupports(box, { ...on, fixed }).count, auto.count)
+  const two = generateSupports(box, { ...on, fixed: [{ x: 5, y: 3, z: 20 }, { x: 8, y: 3, z: 20, k: 2 }] })
+  assert.equal(two.count, 2)
+  assert.equal(two.spots[7], 2)
+  assert.equal(generateSupports(box, { ...on, fixed: [] }).count, 0)
+  // A corner, where no straight line down meets the face.
+  assert.equal(generateSupports(box, { ...on, fixed: [{ x: 15, y: 13, z: 20 }] }).count, 1)
+})
+test('layer edits: dabs draw and erase exactly, and the file stays valid', () => {
+  const r = slice(geo(new BoxGeometry(20, 20, 2), [0, 0, 1]))
+  const l = 5
+  const before = litPixels(r.parts[l + 1]!)
+  const c = { col: printer.resX / 2, row: printer.resY / 2, r: 20 }
+  r.parts[l + 1] = dabLayer(r.parts[l + 1]!, printer.resX, printer.resY, [c], false)
+  const hole = before - litPixels(r.parts[l + 1]!)
+  assert.ok(Math.abs(hole - Math.PI * 400) < 40, `${hole}`)
+  r.parts[l + 1] = dabLayer(r.parts[l + 1]!, printer.resX, printer.resY, [c], true)
+  assert.equal(litPixels(r.parts[l + 1]!), before)
+  // Over the edge of the plate.
+  r.parts[l + 1] = dabLayer(r.parts[l + 1]!, printer.resX, printer.resY, [{ col: 0, row: 0, r: 10 }], true)
+  const f = readAll(r)
+  assert.ok(f.endingOk && f.layers.every((x) => x.checksumOk))
+  assert.ok(layerSpans(r.parts[l + 1]!, printer.resX, printer.resY).n > 0)
+})
+test('taking out an island takes what stands on it and nothing else', () => {
+  // A block with a separate column starting in mid-air that joins the block higher up.
+  const m = concat(geo(new BoxGeometry(10, 10, 10), [0, 0, 5]), geo(new BoxGeometry(2, 2, 4), [8, 0, 5]), geo(new BoxGeometry(6, 2, 2), [6, 0, 8]))
+  const r = slice(m)
+  assert.equal(r.islandCount, 1)
+  const isl = r.islands[0]!
+  const changed = removeIsland((l) => r.parts[l + 1], r.layers, isl.layer, isl.col, isl.row, printer.resX, printer.resY)!
+  for (const [l, rec] of changed) r.parts[l + 1] = rec
+  assert.ok(changed.size >= 39 && changed.size <= 41, `${changed.size}`)
+  const g = { resX: printer.resX, resY: printer.resY, pxArea: 0.01, layerHeight: 0.1, toX: (c: number) => c, toY: (c: number) => c, minZ: 0 }
+  for (let l = 1; l < 70; l++) assert.equal(islandsOn(r.parts[l + 1]!, r.parts[l]!, l, g).length, 0, `layer ${l}`)
+  assert.equal(litPixels(r.parts[isl.layer + 1]!), 10000)
+})
+
 test('a 200,000-triangle model orients and supports quickly', () => {
   const s = new SphereGeometry(20, 400, 250)
   const a = s.getAttribute('position')
@@ -254,5 +349,37 @@ test('a 200,000-triangle model orients and supports quickly', () => {
   console.log(`    ${p.length / 9} triangles: orient ${Math.round(orient)} ms, supports ${Math.round(sup)} ms, ${g.gen.count} supports, ${g.fixes} fixes, ${g.gen.missed} missed`)
   assert.ok(r.length)
   assert.ok(orient < 20000 && sup < 60000)
+})
+test('vents: a hollow carved inside a solid is drilled out through its wall', () => {
+  const [v] = planVents(geo(new BoxGeometry(30, 30, 30)), [[10, 0, -5]], 1)
+  assert.ok(v)
+  // Out through a wall: past the model on one side, not deeper in.
+  assert.ok(Math.max(Math.abs(v.b[0]), Math.abs(v.b[1]), Math.abs(v.b[2])) > 15)
+  assert.ok(Math.hypot(v.b[0] - v.a[0], v.b[1] - v.a[1], v.b[2] - v.a[2]) < 12)
+})
+// ---- Sculpting ----
+test('sculpt: adds detail on a coarse cube, shapes it, and stays closed', () => {
+  const m = new SculptMesh(geo(new BoxGeometry(20, 20, 20)))
+  assert.equal(m.nv, 8)
+  assert.ok(m.refine([0, 0, 10], 4, 0.8))
+  assert.ok(m.nt > 100)
+  assert.equal(openEdges(m.triangles()), 0)
+  const vol = (p: Float32Array) => {
+    let v = 0
+    for (let o = 0; o < p.length; o += 9) v += (p[o]! * (p[o + 4]! * p[o + 8]! - p[o + 5]! * p[o + 7]!) - p[o + 1]! * (p[o + 3]! * p[o + 8]! - p[o + 5]! * p[o + 6]!) + p[o + 2]! * (p[o + 3]! * p[o + 7]! - p[o + 4]! * p[o + 6]!)) / 6
+    return v
+  }
+  const flat = vol(m.triangles())
+  assert.ok(Math.abs(flat - 8000) < 1)
+  const changed = m.dab('draw', [0, 0, 10], [0, 0, 1], 4, 1)
+  assert.ok(changed.size > 20)
+  const up = vol(m.triangles())
+  assert.ok(up > flat)
+  m.dab('smooth', [0, 0, 10], [0, 0, 1], 4, 1)
+  assert.ok(vol(m.triangles()) < up)
+  for (const mode of ['draw', 'inflate', 'flatten', 'pinch'] as const) m.dab(mode, [0, 0, 10], [0, 0, 1], 4, -1)
+  assert.equal(openEdges(m.triangles()), 0)
+  // Nothing on the far side moved.
+  assert.ok(Math.abs(Math.min(...m.pos.filter((_, i) => i % 3 === 2)) + 10) < 1e-9)
 })
 console.log(`\n${passed} resin preparation tests passed`)

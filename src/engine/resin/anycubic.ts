@@ -5,7 +5,7 @@
 // Layer images use PW0 coding: 16 grey levels, runs packed into nibbles.
 
 import { decodeLayer, type HeaderInfo } from './goo.ts'
-import { layerMotion, type ResinFormat } from './printers.ts'
+import { layerMotion, perLayer, type ResinFormat } from './printers.ts'
 
 /** File version each extension is written with (the newest its printers accept, up to 517). */
 export const ANYCUBIC_VERSION: Partial<Record<ResinFormat, 516 | 517>> = {
@@ -151,6 +151,8 @@ export interface AnycubicLayer {
   /** Layer thickness (mm). */
   height: number
   exposure: number
+  /** Lift speed of this layer (mm/min). */
+  liftSpeed?: number
   bottom: boolean
   image: Uint8Array
   lit: number
@@ -192,7 +194,7 @@ export function buildAnycubic(h: HeaderInfo, layers: AnycubicLayer[], format: Re
   o.f32(h.weightG)
   o.f32(0) // price
   o.str('$', 4)
-  o.u32(0) // header settings apply to every layer (bottom layers by count)
+  o.u32(perLayer(s) ? 1 : 0) // 0: header settings apply to every layer (bottom layers by count)
   o.u32(Math.round(h.printSeconds))
   o.u32(Math.max(0, Math.round(s.transitionLayers || 0)))
   o.u32(s.transitionLayers ? 1 : 0) // transition type
@@ -282,7 +284,7 @@ export function buildAnycubic(h: HeaderInfo, layers: AnycubicLayer[], format: Re
     o.u32(at)
     o.u32(l.image.length)
     o.f32(m.lift1 + m.lift2)
-    o.f32(mps(m.speed1))
+    o.f32(mps(l.liftSpeed ?? m.speed1))
     o.f32(l.exposure)
     o.f32(l.height)
     o.u32(l.lit)
@@ -323,7 +325,7 @@ export function gooToAnycubic(gooParts: Uint8Array[], h: HeaderInfo, format: Res
     const enc = new Pw0Encoder()
     decodeLayer(rec.subarray(71, 71 + len - 2), (n, v) => enc.run(n, v))
     const z = view.getFloat32(6)
-    layers.push({ height: Math.max(0.001, Math.round((z - prevZ) * 1e4) / 1e4), exposure: view.getFloat32(10), bottom: i - 1 < h.settings.bottomLayers, image: enc.finish(), lit: enc.lit })
+    layers.push({ height: Math.max(0.001, Math.round((z - prevZ) * 1e4) / 1e4), exposure: view.getFloat32(10), liftSpeed: view.getFloat32(34), bottom: i - 1 < h.settings.bottomLayers, image: enc.finish(), lit: enc.lit })
     prevZ = z
   }
   return buildAnycubic(h, layers, format)

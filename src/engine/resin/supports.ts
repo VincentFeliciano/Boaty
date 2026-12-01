@@ -24,7 +24,9 @@ export interface SupportSettings {
    * Extra supports, e.g. under islands the last slice found: x, y in the model's coordinates and
    * the height above the model's lowest point (mm).
    */
-  extra?: { x: number; y: number; dz: number; z?: number }[]
+  extra?: { x: number; y: number; dz: number; z?: number; k?: number }[]
+  /** Exactly these supports and no automatic ones (model coordinates; `k` scales the size). Set while editing by hand. */
+  fixed?: { x: number; y: number; z: number; k?: number }[]
   /** Spots (model coordinates) to leave without automatic supports, e.g. ones removed by hand. */
   block?: { x: number; y: number; z: number; r: number }[]
   /** Separate pins, trees whose branches share a trunk, or smooth posts woven into an organic lattice. */
@@ -108,6 +110,8 @@ export interface SupportResult {
   missed: number
   /** Where each support touches the model: x, y pairs (so drain holes can keep clear of them). */
   contacts: Float32Array
+  /** Every support in the model's own coordinates: x, y, z and size (1 = normal). */
+  spots: Float32Array
   /** How far the model was raised (mm). */
   lift: number
 }
@@ -276,6 +280,7 @@ interface Pin {
   /** Tip and post radius. */
   tr: number
   sr: number
+  k: number
 }
 interface Post {
   x: number
@@ -364,11 +369,11 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   }
 
   /** The way down from a contact: straight, around the model, or onto the model; null if there is no room. */
-  const route = (c: V3, n: V3, hits: Hit[], anchor: boolean, force: boolean): Pin | null => {
-    const tr = anchor ? tipR * 1.4 : tipR
+  const route = (c: V3, n: V3, hits: Hit[], anchor: boolean, force: boolean, k = 1): Pin | null => {
+    const tr = (anchor ? tipR * 1.4 : tipR) * k
     const room = c.z - RAFT
     if (room < 0.4) return null
-    const sr = (shaftD ? Math.max(tr, shaftD / 2) : Math.min(1.1, Math.max(tr * 1.6, 0.45 + room * 0.012))) * (anchor ? 1.2 : 1)
+    const sr = (shaftD ? Math.max(tr, shaftD / 2) : Math.min(1.1, Math.max(tr * 1.6, 0.45 + room * 0.012))) * (anchor ? 1.2 : 1) * Math.sqrt(k)
     const dirs: V3[] = []
     if (s.follow) {
       const h = Math.hypot(n.x, n.y)
@@ -382,7 +387,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
       const e = { x: c.x + d.x * len, y: c.y + d.y * len, z: c.z + d.z * len }
       if (d !== DOWN && !barClear(e, c, tr, 0.6)) continue
       ends.push(e)
-      if (columnClear(e.x, e.y, e.z, sr * 0.8)) return { c, e, f: e, base: 0, tr, sr }
+      if (columnClear(e.x, e.y, e.z, sr * 0.8)) return { c, e, f: e, base: 0, tr, sr, k }
     }
     const first = hits[0]
     const straight = ends[ends.length - 1]!
@@ -392,23 +397,23 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
       for (const len of ARMS)
         for (const e of ends) {
           if (e.z - len < RAFT + 1 || inside(e.x, e.y, e.z)) continue
-          for (let k = 0; k < 16; k++) {
-            const a = (k / 16) * Math.PI * 2
+          for (let q = 0; q < 16; q++) {
+            const a = (q / 16) * Math.PI * 2
             const f = { x: e.x + Math.cos(a) * len, y: e.y + Math.sin(a) * len, z: e.z - len }
             if (apart && pins.some((o) => o.base === 0 && Math.abs(o.f.x - f.x) < apart && Math.abs(o.f.y - f.y) < apart)) continue
-            if (columnClear(f.x, f.y, f.z, sr) && barClear(f, e, sr * 0.8, 0.95)) return { c, e, f, base: 0, tr, sr }
+            if (columnClear(f.x, f.y, f.z, sr) && barClear(f, e, sr * 0.8, 0.95)) return { c, e, f, base: 0, tr, sr, k }
           }
         }
     }
     // Nothing straight below, only beside: a tight fit is better than a spot with no support.
-    if (open) return { c, e: straight, f: straight, base: 0, tr, sr }
+    if (open) return { c, e: straight, f: straight, base: 0, tr, sr, k }
     if (!s.onModel) return null
     let below = 0
     for (const h of hits) if (h.z < c.z - 1e-4 && h.nz > 0) below = Math.max(below, h.z)
     const gap = c.z - below
     if (below <= 0 || gap < (force ? 0.15 : 0.8)) return null
     const e = { x: c.x, y: c.y, z: c.z - Math.min(tipLength, gap * 0.4) }
-    return { c, e, f: e, base: below, tr, sr: Math.min(sr, Math.max(tr, gap * 0.25)) }
+    return { c, e, f: e, base: below, tr, sr: Math.min(sr, Math.max(tr, gap * 0.25)), k }
   }
 
   // ---- Where supports go ----
@@ -426,12 +431,12 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   const inHole = (x: number, y: number) => holes.some((d) => Math.hypot(x - d.x, y - d.y) <= d.r + tipR + 0.3)
   const blocks = s.block ?? []
   const blocked = (x: number, y: number, z: number) => blocks.some((b) => Math.hypot(x - b.x, y - b.y, z - (b.z - minZ + lift)) < b.r)
-  const add = (x: number, y: number, z: number, n: V3, hits: Hit[], force = false) => {
+  const add = (x: number, y: number, z: number, n: V3, hits: Hit[], force = false, size = 1) => {
     if (pins.length >= MAX_SUPPORTS || (flat && z < 0.6)) return
     if (!force && (taken(x, y, z) || inHole(x, y) || blocked(x, y, z))) return
     // Buried in another part of the model (overlapping shells): nothing to hold up.
     if (inside(x, y, z - 0.02)) return
-    const pin = route({ x, y, z }, n, hits, s.anchors && !flat && z < lift + 2, force)
+    const pin = route({ x, y, z }, n, hits, s.anchors && !flat && z < lift + 2, force, size)
     if (!pin) {
       noRoom.push({ x, y, z })
       return
@@ -442,6 +447,16 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     a.push(pins.length)
     pins.push(pin)
   }
+
+  // Edited by hand: these and nothing else.
+  for (const e of s.fixed ?? []) {
+    const z = e.z - minZ + lift
+    const hits = cols.hits(e.x, e.y)
+    let best: Hit | null = null
+    for (const h of hits) if (h.nz < 0 && Math.abs(h.z - z) < 0.4 && (!best || Math.abs(h.z - z) < Math.abs(best.z - z))) best = h
+    add(e.x, e.y, best ? best.z : z, best ? { x: best.nx, y: best.ny, z: best.nz } : DOWN, hits, true, e.k ?? 1)
+  }
+  const auto = !s.fixed
 
   // 1. Every lowest point (a vertex with nothing lower around it, e.g. the bottom ring of a tube),
   //    first, so a grid pin near it never stands in for it.
@@ -465,7 +480,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   for (let t = 0; t < vid.length; t += 3)
     for (let v = 0; v < 3; v++)
       for (let u = 0; u < 3; u++) if (u !== v) low[vid[t + v]!] = Math.min(low[vid[t + v]!]!, vz[vid[t + u]!]!)
-  for (let i = 0; i < vx.length; i++) {
+  for (let i = 0; auto && i < vx.length; i++) {
     if (low[i]! < vz[i]! - 1e-4) continue
     const hits = cols.hits(vx[i]!, vy[i]!)
     // The floor of a cavity is a lowest point too, but there is solid under it: nothing to hold up.
@@ -475,7 +490,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   }
 
   // 2. Along sharp edges with the model rising on both sides (the bottom edge of a tilted part).
-  if (s.edges) {
+  if (s.edges && auto) {
     const edges = new Map<number, number>()
     for (let t = 0; t < vid.length; t += 3)
       for (let e = 0; e < 3; e++) {
@@ -511,7 +526,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   }
 
   // 3. A grid under every surface that faces down steeply enough.
-  for (let x = minX + spacing / 2; x < maxX; x += spacing)
+  for (let x = minX + spacing / 2; auto && x < maxX; x += spacing)
     for (let y = minY + spacing / 2; y < maxY; y += spacing) {
       const hits = cols.hits(x, y)
       for (const h of hits) if (h.nz <= -cosLimit) add(x, y, h.z, { x: h.nx, y: h.ny, z: h.nz }, hits)
@@ -525,7 +540,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     let best: Hit | null = null
     for (const h of hits) if (h.nz < 0 && !inside(e.x, e.y, h.z - 0.02) && (!best || Math.abs(h.z - want) < Math.abs(best.z - want))) best = h
     if (!best || Math.abs(best.z - want) > 2 || inHole(e.x, e.y)) continue
-    add(e.x, e.y, best.z, { x: best.nx, y: best.ny, z: best.nz }, hits, true)
+    add(e.x, e.y, best.z, { x: best.nx, y: best.ny, z: best.nz }, hits, true, e.k ?? 1)
   }
 
   // 5. Drain holes: a ring of pins on the floor around each, since none may touch inside it.
@@ -618,11 +633,13 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   positions.set(p)
   positions.set(supports, p.length)
   const contacts = new Float32Array(pins.length * 2)
+  const spots = new Float32Array(pins.length * 4)
   pins.forEach((q, i) => {
     contacts[i * 2] = q.c.x
     contacts[i * 2 + 1] = q.c.y
+    spots.set([q.c.x, q.c.y, q.c.z + minZ - lift, q.k], i * 4)
   })
-  return { positions, supports, count: pins.length, onModel, missed, lift, contacts }
+  return { positions, supports, count: pins.length, onModel, missed, lift, contacts, spots }
 }
 
 function faceNormal(p: Float32Array, v: number): V3 {

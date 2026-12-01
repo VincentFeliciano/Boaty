@@ -11,6 +11,7 @@
   import { fmtInt, fmtNum } from '../../app/format'
   import { openSample } from '../../app/demo.svelte'
   import { onAccent } from '../../app/theme.svelte'
+  import { onSculptSurface } from './sculpt.svelte'
   import { drawPaint, onPaintSurface } from './paint.svelte'
   import { openProject, project, saveProject } from '../../app/project.svelte'
   import { drawMeasure, onMeasureSurface } from './measure.svelte'
@@ -55,6 +56,7 @@
     { id: 'rotate', icon: 'rotate', label: 'Rotate', key: 'E' },
     { id: 'scale', icon: 'scale', label: 'Scale', key: 'R' },
     { id: 'paint', icon: 'brush', label: 'Paint supports, seam and colour', key: 'P' },
+    { id: 'sculpt', icon: 'pencil', label: 'Sculpt', key: 'K' },
     { id: 'measure', icon: 'ruler', label: 'Measure', key: 'M' },
   ]
   const views: { id: ViewPreset; label: string }[] = [
@@ -79,7 +81,7 @@
   onMount(() => {
     const v = new Viewer(host)
     attachViewer(v)
-    v.onSurface = (kind, hit, e) => (ws.tool === 'paint' ? onPaintSurface(kind, hit, e) : ws.tool === 'pin' ? onResinPick(kind, hit) : onMeasureSurface(kind, hit))
+    v.onSurface = (kind, hit, e) => (ws.tool === 'paint' ? onPaintSurface(kind, hit, e) : ws.tool === 'sculpt' ? onSculptSurface(kind, hit, e) : ws.tool === 'pin' ? onResinPick(kind, hit) : onMeasureSurface(kind, hit))
     setThumbnailer(() => v.snapshot())
     const offAccent = onAccent((hex) => v.setAccent(hex))
     const offSlicing = initSlicing()

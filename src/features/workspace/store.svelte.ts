@@ -578,6 +578,11 @@ export async function openDroppedFiles(files: File[]) {
   if (bad.length) ws.error = `${bad.join(', ')} ${bad.length > 1 ? "aren't" : "isn't a"} supported model${bad.length > 1 ? 's' : ''}. Drop ${MODEL_FORMATS.map((x) => x.toUpperCase()).join(', ')}.`
 }
 
+/** Shows the workspace if the browser or library is in front. */
+export function setLayoutWorkspace() {
+  if (ws.layout === 'browse' || ws.layout === 'library') ws.layout = 'workspace'
+}
+
 export async function openDroppedFile(f: File, format: ModelFormat) {
   if (f.size > 512 * 1024 * 1024) {
     ws.error = `${f.name} is too large to open (limit 512 MB).`
@@ -1598,6 +1603,42 @@ export function hollowPart(wall: number) {
     const after = Math.abs(volumeOfTris(out!))
     return `Hollowed with ${wall} mm walls: ${(before / 1000).toFixed(1)} → ${(after / 1000).toFixed(1)} cm³. For resin, add drain holes when slicing so resin can't stay trapped inside.`
   })
+}
+
+/** A part being sculpted: its live mesh, and where its own origin sits in the world. */
+export interface SculptTarget {
+  part: THREE.Group
+  mesh: THREE.Mesh
+  offset: [number, number, number]
+  triangles: Float32Array
+}
+
+/** Swaps a part for a fresh copy to sculpt on (one undo step). `known` saves reading its triangles again. */
+export function beginSculpt(old: THREE.Object3D, known: Float32Array | null): SculptTarget | null {
+  const doc = activeDoc()
+  const part = doc && partsOf(doc).find((p) => p === old)
+  if (!doc || !part || ws.working) return null
+  const triangles = known ?? tris(part)
+  const was = info(part)
+  const next = partFromTriangles(triangles.slice(), was.name, materialOf(part))
+  Object.assign(info(next), { color: was.color, settings: was.settings, ranges: was.ranges, filament: was.filament })
+  replaceParts(doc, [part], [next], 'Sculpt')
+  next.updateMatrixWorld(true)
+  const at = next.position
+  return { part: next, mesh: next.children[0] as THREE.Mesh, offset: [at.x, at.y, at.z], triangles }
+}
+
+/** Takes the finished stroke into account: size, checks, previews. */
+export function endSculpt(t: SculptTarget) {
+  const doc = activeDoc()
+  if (!doc || !partsOf(doc).includes(t.part)) return
+  const geo = t.mesh.geometry
+  geo.computeVertexNormals()
+  geo.computeBoundingBox()
+  geo.computeBoundingSphere()
+  info(t.part).triangles = geo.getAttribute('position').count / 3
+  afterPlateChange(doc)
+  logHistory(doc, 'Sculpt', 'Shaped with the sculpt brush.')
 }
 
 function volumeOfTris(p: Float32Array) {

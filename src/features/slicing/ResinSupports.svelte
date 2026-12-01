@@ -6,13 +6,13 @@
   import { SUPPORT_PRESETS, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
   import { activeModel, ws } from '../workspace/store.svelte'
   import { applySupportPreset, applySupportProfile, clearIslandSupports, deleteSupportProfile, resetSupports, resin, saveSupportProfile, setSupport, supportPresetOf } from './resin.svelte'
-  import { clearPicks, pick, startPick, stopPick, type PickKind } from './resinPick.svelte'
+  import { automaticSupports, clearPicks, editSupports, pick, startPick, stopPick, undoPick, type PickKind } from './resinPick.svelte'
 
   const sup = $derived(resin.supports)
   const preset = $derived(supportPresetOf(sup))
   const lattice = $derived(['waffle', 'cross', 'honeycomb', 'beams', 'holes'].includes(sup.raftType))
   let name = $state('')
-  const placed = $derived(pick.modelId === ws.activeId ? { support: pick.supports.length, block: pick.blocks.length } : { support: 0, block: 0 })
+  const placed = $derived(pick.modelId === ws.activeId ? { support: pick.supports.length, block: pick.blocks.length, only: pick.only } : { support: 0, block: 0, only: false })
   const picking = (k: PickKind) => pick.kind === k && ws.tool === 'pin'
   const toggle = (k: PickKind) => (picking(k) ? stopPick() : startPick(k))
 
@@ -134,17 +134,39 @@
       <p class="hint small">{resin.islandSupports} extra support{resin.islandSupports === 1 ? '' : 's'} under islands. <button class="link" onclick={clearIslandSupports}>Remove</button></p>
     {/if}
   {/if}
-  <div class="row">
-    <button class="ghost mini-btn" class:on={picking('support')} disabled={!activeModel()} onclick={() => toggle('support')}>{picking('support') ? 'Done placing' : 'Place by hand'}</button>
-    <button class="ghost mini-btn" class:on={picking('block')} disabled={!activeModel()} onclick={() => toggle('block')}>{picking('block') ? 'Done' : 'Keep supports off…'}</button>
-  </div>
-  {#if placed.support || placed.block}
-    <p class="hint small">
-      {#if placed.support}{placed.support} placed <button class="link" onclick={() => clearPicks('support')}>Clear</button>{/if}
-      {#if placed.block}{placed.block} kept clear <button class="link" onclick={() => clearPicks('block')}>Clear</button>{/if}
-    </p>
+  <h4 class="sub-head">By hand</h4>
+  {#if resin.result?.support && !placed.only}
+    <button class="ghost wide" onclick={editSupports} title="Take over the {resin.result.support.count} supports of this slice and change them one by one">Edit these {resin.result.support.count} supports</button>
   {/if}
-  {#if picking('support')}<p class="hint small">Click the model where it needs holding up: a support goes straight under that spot. Click a ring again to remove it.</p>{/if}
+  <div class="row tools">
+    <button class="ghost mini-btn" class:on={picking('support')} disabled={!activeModel()} onclick={() => toggle('support')} title="Click to add, drag to move, click a ring to remove">{picking('support') ? 'Done' : placed.only ? 'Add / move' : 'Place'}</button>
+    <button class="ghost mini-btn" class:on={picking('paint')} disabled={!activeModel()} onclick={() => toggle('paint')} title="Paint an area: supports go under it at the set spacing">{picking('paint') ? 'Done' : 'Paint'}</button>
+    <button class="ghost mini-btn" class:on={picking('rub')} disabled={!placed.support} onclick={() => toggle('rub')} title="Rub out supports">{picking('rub') ? 'Done' : 'Rub out'}</button>
+    <button class="ghost mini-btn" class:on={picking('block')} disabled={!activeModel()} onclick={() => toggle('block')} title="Mark details automatic supports must stay off">{picking('block') ? 'Done' : 'Keep off'}</button>
+    <button class="ghost mini-btn" disabled={!pick.undo} aria-label="Undo" title="Undo" onclick={undoPick}><Icon name="undo" size={12} /></button>
+  </div>
+  {#if picking('support') || picking('paint')}
+    <label class="field">
+      <span>Size of new supports</span>
+      <select value={String(pick.size)} onchange={(e) => (pick.size = Number(e.currentTarget.value))}>
+        <option value="0.6">Fine (60%)</option>
+        <option value="1">Normal</option>
+        <option value="1.5">Strong (150%)</option>
+        <option value="2.2">Anchor (220%)</option>
+      </select>
+    </label>
+  {/if}
+  {#if placed.only}
+    <p class="hint small">{placed.support} supports, edited by hand. <button class="link" onclick={automaticSupports}>Back to automatic</button></p>
+  {:else if placed.support}
+    <p class="hint small">{placed.support} placed by hand <button class="link" onclick={() => clearPicks('support')}>Clear</button></p>
+  {/if}
+  {#if placed.block}<p class="hint small">{placed.block} spots kept clear <button class="link" onclick={() => clearPicks('block')}>Clear</button></p>{/if}
+  {#if picking('support')}<p class="hint small">Click the model to add a support, drag a ring to move it, click a ring to take it away. Amber rings are stronger, blue ones finer.</p>{/if}
+  {#if picking('paint')}<p class="hint small">Drag over an overhang: supports go under it, {Math.max(0.6, sup.spacing)} mm apart.</p>{/if}
+  {#if picking('rub') || picking('paint')}
+    <label class="field"><span>Brush radius <i>mm</i></span><input type="number" min="0.5" max="20" step="0.5" value={pick.blockR} onchange={(e) => { const v = Number(e.currentTarget.value); if (v >= 0.5 && v <= 20) pick.blockR = v }} /></label>
+  {/if}
   {#if picking('block')}
     <p class="hint small">Click faces and details that must stay free of automatic supports. Supports you place yourself, and ones that clear an island, still go there.</p>
     <label class="field"><span>Keep clear around it <i>mm</i></span><input type="number" min="0.5" max="20" step="0.5" value={pick.blockR} onchange={(e) => { const v = Number(e.currentTarget.value); if (v >= 0.5 && v <= 20) pick.blockR = v }} /></label>
@@ -202,6 +224,13 @@
     padding: 0 8px;
     font-size: 11px;
     white-space: nowrap;
+  }
+  .tools {
+    flex-wrap: wrap;
+  }
+  .wide {
+    width: 100%;
+    margin-bottom: 8px;
   }
   .mini-btn.on {
     border-color: var(--accent);

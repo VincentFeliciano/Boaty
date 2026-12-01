@@ -5,6 +5,8 @@ import { gooToAnycubic, isAnycubic } from '../../engine/resin/anycubic'
 import { cancelResin, runResin } from '../../engine/resin/runResin'
 import type { HollowSettings, ResinCupAt, ResinIsland } from '../../engine/resin/slice'
 import { DEFAULT_SUPPORTS, SUPPORT_PRESETS, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
+import { dabLayer, islandsOn, layerImage, litPixels, removeIsland, type Dab, type LayerGeometry } from '../../engine/resin/edit'
+import type { Vent } from '../../engine/resin/vents'
 import { printability, type Printability } from '../../engine/resin/printability'
 import type { CleanSide, OrientGoal, ResinOrient } from '../../engine/resin/orient'
 import * as THREE from 'three'
@@ -44,7 +46,12 @@ export interface ResinResult {
   islandCount: number
   /** For the exposure test print: each piece's exposure, left to right. */
   test?: number[]
-  support?: { count: number; onModel: number; missed: number; lift: number; fixes: number }
+  support?: { count: number; onModel: number; missed: number; lift: number; fixes: number; spots: Float32Array; tip: number }
+  /** Middle of the print and its bottom, in the model's coordinates. */
+  origin: { cx: number; cy: number; minZ: number }
+  mirror: boolean
+  layerHeight: number
+  bottomLayers: number
   cups: ResinCupAt[]
   areas: number[]
   check?: Printability
@@ -54,7 +61,7 @@ export interface ResinResult {
 export interface HollowChoice extends HollowSettings {
   enabled: boolean
 }
-const DEFAULT_HOLLOW: HollowChoice = { enabled: false, wall: 2, drain: true, diameter: 3, holes: 2, infill: 'none', infillCell: 6, infillBar: 1 }
+const DEFAULT_HOLLOW: HollowChoice = { enabled: false, wall: 2, wallTop: 0, drain: true, diameter: 3, holes: 2, infill: 'none', infillCell: 6, infillBar: 1 }
 
 export const resin = $state({
   mode: (localStorage.getItem('birdy.sliceMode') === 'resin' ? 'resin' : 'fdm') as SliceMode,
@@ -74,6 +81,14 @@ export const resin = $state({
   saveError: null as string | null,
   layer: 0,
   layerUrl: null as string | null,
+  /** Layer preview: zoom, drawn large, and how many edits were made by hand. */
+  layerZoom: 1,
+  layerBig: false,
+  layerEdits: 0,
+  /** Drain holes added at suction cups and sealed hollows, and whether they are being worked out. */
+  vents: 0,
+  venting: false,
+  ventNote: null as string | null,
   /** Island picked in the list (index into result.islands), or -1. */
   island: -1,
   /** Elegoo printer to send to over Wi-Fi. */
@@ -145,6 +160,9 @@ export async function sendResin(printerId: string, printerName: string) {
 let parts: Uint8Array[] | null = null
 /** Previews used for the last slice, for formats that are made at save time. */
 let lastPreviews: { small?: Uint8ClampedArray; big?: Uint8ClampedArray } = {}
+
+/** The sliced file, ready to save. */
+export const resinFile = () => (parts && resin.result ? printFile(resin.result, parts) : null)
 
 /** The sliced file in the chosen printer's format, with its name. */
 function printFile(r: ResinResult, gooParts: Uint8Array[]): { name: string; parts: Uint8Array[] } {
@@ -220,6 +238,7 @@ export function initResin() {
       // Island supports were placed for the model where it stood.
       islandSupports = null
       resin.islandSupports = 0
+      dropVents()
       if (!turning) {
         resin.orient.choices = []
         resin.orient.picked = -1
@@ -357,6 +376,62 @@ export function resetSupports() {
   clearResult()
 }
 
+// ---- Drain holes at suction cups and sealed hollows ----
+
+let vents: { modelId: string | null; list: Vent[] } | null = null
+function dropVents() {
+  vents = null
+  resin.vents = 0
+  resin.ventNote = null
+}
+export function clearVents() {
+  dropVents()
+  clearResult()
+}
+
+/** Works out a drain hole for every cup and sealed hollow of the last slice, and slices again with them. */
+export async function drainCups() {
+  const stl = exportActive('stl')
+  if (!resin.result?.cups.length || !stl) return
+  resin.venting = true
+  resin.ventNote = null
+  try {
+    let missed = 0
+    // Opening one pocket can leave another sealed further along (an arm that fills before it meets
+    // the rest), so go again until none is left.
+    for (let round = 0; round < 5 && resin.result?.cups.length; round++) {
+      const r = resin.result
+      const out = await runResin(
+        {
+          kind: 'vents',
+          // Handed over for good, so each round gets its own.
+          stl: stl.slice(0),
+          printer: $state.snapshot(resinPrinter()),
+          settings: $state.snapshot(resin.settings),
+          softwareVersion: '',
+          drain: { at: r.cups.map((c) => $state.snapshot(c.at) as [number, number, number]), r: Math.max(0.5, resin.hollow.diameter / 2), lift: r.support?.lift },
+        },
+        () => {},
+      )
+      // A hole drilled already that didn't help isn't worth drilling twice.
+      const had = vents?.modelId === ws.activeId ? vents.list : []
+      const fresh = out.filter((v): v is Vent => !!v && !had.some((h) => Math.hypot(h.b[0] - v.b[0], h.b[1] - v.b[1], h.b[2] - v.b[2]) < v.r))
+      missed = out.length - fresh.length
+      if (!fresh.length) break
+      vents = { modelId: ws.activeId, list: [...had, ...fresh] }
+      await sliceResinModel()
+      if (resin.error) return
+      resin.vents = vents.list.length
+    }
+    if (resin.result && !resin.result.cups.length) resin.ventNote = null
+    else resin.ventNote = resin.vents ? `${missed || resin.result?.cups.length || 'Some'} still sealed: no wall there is thin enough to drill through.` : 'No wall thin enough to drill through. Tilt the model instead.'
+  } catch (err) {
+    if ((err as Error).message !== 'canceled') resin.ventNote = (err as Error).message
+  } finally {
+    resin.venting = false
+  }
+}
+
 // ---- Auto-orient ----
 
 export function setOrientGoal(goal: OrientGoal) {
@@ -478,6 +553,12 @@ export function clearResult() {
   resin.savedPath = null
   resin.saveError = null
   resin.layerUrl = null
+  resin.layerZoom = 1
+  resin.layerBig = false
+  resin.layerEdits = 0
+  layerUndo = []
+  centre = null
+  layerView = null
 }
 
 /** The 3D view as the small and large thumbnails printers show on their screen. */
@@ -521,7 +602,7 @@ export async function sliceResinModel() {
   // Island supports, plus supports and drain holes placed by hand.
   const manual = manualPoints()
   const block = manual.blocks.length ? manual.blocks : undefined
-  const extra = [...(islandSupports && islandSupports.modelId === ws.activeId ? islandSupports.points : []), ...manual.supports.map((p) => ({ x: p.x, y: p.y, dz: 0, z: p.z }))]
+  const extra = [...(islandSupports && islandSupports.modelId === ws.activeId ? islandSupports.points : []), ...(manual.only ? [] : manual.supports.map((p) => ({ x: p.x, y: p.y, dz: 0, z: p.z, k: p.k })))]
   try {
     const pv = await previews()
     lastPreviews = pv
@@ -533,9 +614,10 @@ export async function sliceResinModel() {
         softwareVersion: updates.state?.current ?? 'dev',
         smallPreview: pv.small,
         bigPreview: pv.big,
-        supports: { ...settingsSupports(), enabled: resin.supports.enabled || manual.supports.length > 0, extra: extra.length ? extra : undefined, block },
+        supports: { ...settingsSupports(), enabled: resin.supports.enabled || manual.supports.length > 0, extra: extra.length ? extra : undefined, fixed: manual.only ? manual.supports : undefined, block },
+        vents: vents && vents.modelId === ws.activeId ? vents.list : undefined,
         hollow: resin.hollow.enabled
-          ? { wall: resin.hollow.wall, drain: resin.hollow.drain, diameter: resin.hollow.diameter, holes: resin.hollow.holes, infill: resin.hollow.infill, infillCell: resin.hollow.infillCell, infillBar: resin.hollow.infillBar, at: resin.hollow.drain && manual.drains.length ? manual.drains.map((d) => [d.x, d.y] as [number, number]) : undefined }
+          ? { wall: resin.hollow.wall, wallTop: resin.hollow.wallTop || undefined, drain: resin.hollow.drain, diameter: resin.hollow.diameter, holes: resin.hollow.holes, infill: resin.hollow.infill, infillCell: resin.hollow.infillCell, infillBar: resin.hollow.infillBar, at: resin.hollow.drain && manual.drains.length ? manual.drains.map((d) => [d.x, d.y] as [number, number]) : undefined }
           : undefined,
       },
       (p) => (resin.progress = p),
@@ -553,18 +635,16 @@ export async function sliceResinModel() {
       name: model.name.replace(/\.[^.]+$/, ''),
       islands: out.islands,
       islandCount: out.islandCount,
-      support: out.support ? { count: out.support.count, onModel: out.support.onModel, missed: out.support.missed, lift: out.support.lift, fixes: out.islandFixes ?? 0 } : undefined,
+      support: out.support ? { count: out.support.count, onModel: out.support.onModel, missed: out.support.missed, lift: out.support.lift, fixes: out.islandFixes ?? 0, spots: out.support.spots, tip: resin.supports.tip } : undefined,
+      origin: out.origin,
+      mirror: settings.mirror,
+      layerHeight: settings.layerHeight,
+      bottomLayers: settings.bottomLayers,
       cups: out.cups,
       areas: out.areas,
-      check: printability(out, {
-        plateArea: printer.sizeX * printer.sizeY,
-        bottomLayers: settings.bottomLayers,
-        layerHeight: settings.layerHeight,
-        height: out.size.z,
-        supports: out.support ? { count: out.support.count, missed: out.support.missed, tip: resin.supports.tip } : undefined,
-      }),
       hollow: out.hollow ? { ...out.hollow, drain: resin.hollow.drain } : undefined,
     }
+    recheck()
     supportPreview = out.support ? { triangles: out.support.preview, lift: out.support.lift } : null
     showSupports()
     slicedAt = at
@@ -605,6 +685,10 @@ export async function makeExposureTest() {
       name: `exposure-test-${settings.exposure}s`,
       islands: [],
       islandCount: 0,
+      origin: out.origin,
+      mirror: settings.mirror,
+      layerHeight: settings.layerHeight,
+      bottomLayers: settings.bottomLayers,
       cups: [],
       areas: [],
       test: out.times,
@@ -676,6 +760,155 @@ export function pickIsland(i: number) {
   else showLayer(resin.layer)
 }
 
+/** Works out the printability score of the result as it is now. */
+function recheck() {
+  const r = resin.result
+  if (!r) return
+  r.check = printability(r as Parameters<typeof printability>[0], {
+    plateArea: r.printer.sizeX * r.printer.sizeY,
+    bottomLayers: r.bottomLayers,
+    layerHeight: r.layerHeight,
+    height: r.size.z,
+    supports: r.support ? { count: r.support.count, missed: r.support.missed, tip: r.support.tip } : undefined,
+  })
+}
+
+// ---- Layer preview: view and edits ----
+
+/** The picture on screen: its top left corner and pixels per picture pixel. */
+let layerView: { c0: number; r0: number; scale: number; w: number; h: number } | null = null
+/** Middle of the view (layer pixels); null = the middle of the print. */
+let centre: { c: number; r: number } | null = null
+export const layerAt = () => layerView
+export const pixelMm = () => (resin.result ? resin.result.printer.sizeX / resin.result.printer.resX : 0.02)
+/** Picture position (0–1) to layer pixels. */
+const toPixel = (x: number, y: number) => ({ col: layerView!.c0 + x * layerView!.w * layerView!.scale, row: layerView!.r0 + y * layerView!.h * layerView!.scale })
+
+export function resetView() {
+  resin.layerZoom = 1
+  centre = null
+  showLayer(resin.layer)
+}
+export function zoomLayer(by: number, x: number, y: number) {
+  if (!layerView) return
+  const z = Math.max(1, Math.min(60, resin.layerZoom * by))
+  const at = toPixel(x, y)
+  const k = resin.layerZoom / z
+  // The spot under the pointer stays put.
+  const mid = { c: layerView.c0 + (layerView.w * layerView.scale) / 2, r: layerView.r0 + (layerView.h * layerView.scale) / 2 }
+  centre = z === 1 ? null : { c: at.col + (mid.c - at.col) * k, r: at.row + (mid.r - at.row) * k }
+  resin.layerZoom = z
+  showLayer(resin.layer)
+}
+export function panLayer(dx: number, dy: number) {
+  if (!layerView || resin.layerZoom === 1) return
+  centre = { c: layerView.c0 + (0.5 + dx) * layerView.w * layerView.scale, r: layerView.r0 + (0.5 + dy) * layerView.h * layerView.scale }
+  showLayer(resin.layer)
+}
+
+/** Records replaced by each edit, for Undo. */
+let layerUndo: Map<number, Uint8Array>[] = []
+
+function geometry(r: ResinResult): LayerGeometry {
+  const { resX, resY, sizeX, sizeY } = r.printer
+  const w = sizeX / resX
+  const h = sizeY / resY
+  const o = r.origin
+  return {
+    resX,
+    resY,
+    pxArea: w * h,
+    layerHeight: r.layerHeight,
+    toX: r.mirror ? (c) => (resX - c) * w + o.cx - sizeX / 2 : (c) => c * w + o.cx - sizeX / 2,
+    toY: (row) => o.cy + sizeY / 2 - row * h,
+    minZ: o.minZ,
+  }
+}
+
+/** Puts changed layers in place and works out what that changes: islands, volume, score. */
+function putLayers(changed: Map<number, Uint8Array>) {
+  const r = resin.result
+  if (!parts || !r) return
+  const g = geometry(r)
+  const look = new Set<number>()
+  for (const [l, rec] of changed) {
+    r.bytes += rec.length - parts[l + 1]!.length
+    parts[l + 1] = rec
+    r.areas[l] = litPixels(rec) * g.pxArea
+    look.add(l)
+    if (l + 1 < r.layers) look.add(l + 1)
+  }
+  const kept = r.islands.filter((i) => !look.has(i.layer))
+  const dropped = r.islands.length - kept.length
+  const fresh: ResinIsland[] = []
+  for (const l of look) if (l > 0) fresh.push(...islandsOn(parts[l + 1]!, parts[l]!, l, g))
+  r.islands = [...kept, ...fresh].sort((a, b) => a.layer - b.layer)
+  r.islandCount += fresh.length - dropped
+  r.volumeMm3 = r.areas.reduce((a, x) => a + x, 0) * r.layerHeight
+  r.weightG = (r.volumeMm3 / 1000) * resin.settings.density
+  resin.island = -1
+  resin.savedPath = null
+  recheck()
+  showIslands()
+  showLayer(resin.layer)
+}
+function editLayers(changed: Map<number, Uint8Array>) {
+  const before = new Map<number, Uint8Array>()
+  for (const l of changed.keys()) before.set(l, parts![l + 1]!)
+  layerUndo.push(before)
+  if (layerUndo.length > 40) layerUndo.shift()
+  resin.layerEdits = layerUndo.length
+  putLayers(changed)
+}
+export function undoLayerEdit() {
+  const was = layerUndo.pop()
+  resin.layerEdits = layerUndo.length
+  if (was) putLayers(was)
+}
+
+/** Draws or erases along a path in the picture, `width` mm wide, on this layer and the next ones up. */
+export function dabLayers(path: { x: number; y: number }[], width: number, on: boolean, reach: number) {
+  const r = resin.result
+  if (!parts || !r || !layerView || !path.length) return
+  const rad = Math.max(0.5, Math.min(2000, width / 2 / pixelMm()))
+  const dabs: Dab[] = []
+  let prev: { col: number; row: number } | null = null
+  for (const p of path) {
+    const q = toPixel(p.x, p.y)
+    const n = prev ? Math.max(1, Math.ceil(Math.hypot(q.col - prev.col, q.row - prev.row) / Math.max(0.5, rad / 2))) : 1
+    for (let i = 1; i <= n; i++) {
+      const k = i / n
+      dabs.push({ col: prev ? prev.col + (q.col - prev.col) * k : q.col, row: prev ? prev.row + (q.row - prev.row) * k : q.row, r: rad })
+    }
+    prev = q
+  }
+  const changed = new Map<number, Uint8Array>()
+  for (let l = resin.layer; l < Math.min(r.layers, resin.layer + Math.max(1, Math.round(reach))); l++) changed.set(l, dabLayer(parts[l + 1]!, r.printer.resX, r.printer.resY, dabs, on))
+  editLayers(changed)
+}
+
+/** Takes out the patch under a spot in the picture; returns how many layers it reached. */
+export function clickIsland(x: number, y: number) {
+  if (!layerView) return 0
+  const p = toPixel(x, y)
+  return takeOut(resin.layer, p.col, p.row)
+}
+/** Takes out an island from the list. */
+export function deleteIsland(i: number) {
+  const isl = resin.result?.islands[i]
+  return isl ? takeOut(isl.layer, isl.col, isl.row) : 0
+}
+function takeOut(l: number, col: number, row: number) {
+  const r = resin.result
+  if (!parts || !r) return 0
+  const list = parts
+  const changed = removeIsland((n) => list[n + 1], r.layers, l, col, row, r.printer.resX, r.printer.resY)
+  if (!changed) return 0
+  resin.layer = l
+  editLayers(changed)
+  return changed.size
+}
+
 /** Draws layer `n` of the sliced file, scaled down, in the neon colour. */
 export function showLayer(n: number) {
   const r = resin.result
@@ -684,19 +917,21 @@ export function showLayer(n: number) {
   resin.layer = n
   const rec = parts[n + 1]
   if (!rec) return
-  const view = new DataView(rec.buffer, rec.byteOffset, rec.byteLength)
-  const len = view.getUint32(66)
-  const image = rec.subarray(71, 71 + len - 2)
+  const image = layerImage(rec)
   const { resX, resY, sizeX, sizeY } = r.printer
   // Show the part of the plate the print is on (it is centred), with a margin, not the whole screen.
   const margin = 6
-  const cropW = Math.min(resX, Math.ceil(((r.size.x + margin * 2) / sizeX) * resX))
-  const cropH = Math.min(resY, Math.ceil(((r.size.y + margin * 2) / sizeY) * resY))
-  const c0 = Math.floor((resX - cropW) / 2)
-  const r0 = Math.floor((resY - cropH) / 2)
-  const scale = Math.max(cropW / 720, cropH / 400, 1)
+  const wide = Math.min(resX, Math.ceil(((r.size.x + margin * 2) / sizeX) * resX))
+  const tall = Math.min(resY, Math.ceil(((r.size.y + margin * 2) / sizeY) * resY))
+  const zoom = resin.layerZoom
+  const cropW = Math.max(8, Math.ceil(wide / zoom))
+  const cropH = Math.max(8, Math.ceil(tall / zoom))
+  const c0 = Math.max(0, Math.min(resX - cropW, Math.floor((centre?.c ?? resX / 2) - cropW / 2)))
+  const r0 = Math.max(0, Math.min(resY - cropH, Math.floor((centre?.r ?? resY / 2) - cropH / 2)))
+  const scale = Math.max(cropW / (resin.layerBig ? 1600 : 720), cropH / (resin.layerBig ? 1000 : 400), 1)
   const w = Math.max(1, Math.ceil(cropW / scale))
   const h = Math.max(1, Math.ceil(cropH / scale))
+  layerView = { c0, r0, scale, w, h }
   const cells = new Uint8Array(w * h)
   let pos = 0
   decodeLayer(image, (length, value) => {

@@ -13,7 +13,7 @@ import { Library } from './library'
 import { chooseSlicer, listSlicers, openInSlicer, setDefaultSlicer } from './slicer-launcher'
 import { DownloadManager } from './download-manager'
 import { openModelDialog, readDroppedModel, reopenSaved, saveModel, workspaceDirs } from './file-system'
-import { revealResinFile, saveResinFile } from './resin-save'
+import { revealResinFile, pickBatchFolder, saveResinFile } from './resin-save'
 import { openProject, saveProject } from './project-files'
 import { PrintHistory } from './history'
 import { notifyDesktop, notifyPhone, PrintQueue } from './workshop'
@@ -237,6 +237,7 @@ function registerIpc(exportsDir: string) {
   handle('files:open-model', async () => (win ? openModelDialog(win) : null))
   handle('files:save-model', async (req) => (win ? saveModel(win, req as SaveRequest, exportsDir) : { ok: false }))
   handle('resin:save', async (req) => (win ? saveResinFile(win, req, exportsDir) : { ok: false }))
+  handle('resin:batch-folder', async () => (win ? pickBatchFolder(win, exportsDir) : null))
   on('resin:reveal', (path) => revealResinFile(path))
   handle('project:save', async (req) => (win ? saveProject(win, req, exportsDir) : { ok: false }))
   handle('project:open', async () => (win ? openProject(win, exportsDir) : null))

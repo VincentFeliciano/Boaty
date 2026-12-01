@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resin } from '../features/slicing/resin.svelte'
   import { initHistory } from '../features/history/history.svelte'
   import { initWorkshop } from '../features/workshop/workshop.svelte'
   import { onMount } from 'svelte'
@@ -140,7 +141,7 @@
 
   // The website is a native view; hide it while resizing so the divider keeps the pointer.
   $effect(() => {
-    window.api.layout.setWebVisible((ws.layout === 'browse' || ws.layout === 'split') && !dragging && !fileDrag && !ui.palette && !ui.shortcuts && !ui.tour && !ui.settings && !sl.editor && !sl.allSettings)
+    window.api.layout.setWebVisible((ws.layout === 'browse' || ws.layout === 'split') && !dragging && !fileDrag && !ui.palette && !ui.shortcuts && !ui.tour && !ui.settings && !sl.editor && !sl.allSettings && !resin.layerBig)
   })
 
   function startDrag(e: PointerEvent) {

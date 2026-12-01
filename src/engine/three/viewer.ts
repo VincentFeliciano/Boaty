@@ -11,7 +11,7 @@ import type { MarkKey, PrintMarks } from '../geometry/printCheck'
 // 3D printing convention: Z is up, the build plate is the XY plane, units are millimetres.
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1)
 
-export type Tool = 'select' | 'move' | 'rotate' | 'scale' | 'paint' | 'measure' | 'pin'
+export type Tool = 'select' | 'move' | 'rotate' | 'scale' | 'paint' | 'measure' | 'pin' | 'sculpt'
 
 /** Where a pointer meets the model: the part (a direct child of the model), the world point and
  * normal, and the triangle's index in the part's own triangle order (as worldTriangles lists them). */
@@ -590,16 +590,34 @@ export class Viewer {
   setPins(points: { x: number; y: number; z: number; color: string; big?: boolean }[]) {
     for (const child of [...this.pins.children]) {
       this.pins.remove(child)
+      if ((child as THREE.Points).isPoints) (child as THREE.Points).geometry.dispose()
       ;((child as THREE.Sprite).material as THREE.Material).dispose()
     }
+    // Small pins share one object per colour, so thousands of supports stay quick.
+    const small = new Map<string, number[]>()
     for (const p of points) {
+      if (!p.big) {
+        const list = small.get(p.color)
+        if (list) list.push(p.x, p.y, p.z)
+        else small.set(p.color, [p.x, p.y, p.z])
+        continue
+      }
       const sprite = new THREE.Sprite(
         new THREE.SpriteMaterial({ map: getRingTexture(), color: new THREE.Color(p.color).multiplyScalar(2.2), sizeAttenuation: false, depthTest: false, transparent: true, toneMapped: false }),
       )
       sprite.position.set(p.x, p.y, p.z)
-      sprite.scale.setScalar(p.big ? 0.05 : 0.03)
+      sprite.scale.setScalar(0.05)
       sprite.renderOrder = 14
       this.pins.add(sprite)
+    }
+    for (const [color, xyz] of small) {
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3))
+      const mat = new THREE.PointsMaterial({ map: getRingTexture(), color: new THREE.Color(color).multiplyScalar(2.2), size: 15, sizeAttenuation: false, depthTest: false, transparent: true, toneMapped: false })
+      const dots = new THREE.Points(geo, mat)
+      dots.renderOrder = 14
+      dots.frustumCulled = false
+      this.pins.add(dots)
     }
   }
 
@@ -768,7 +786,32 @@ export class Viewer {
   }
 
   private surfaceTool() {
-    return this.tool === 'paint' || this.tool === 'measure' || this.tool === 'pin'
+    return this.tool === 'paint' || this.tool === 'measure' || this.tool === 'pin' || this.tool === 'sculpt'
+  }
+
+  /** Spots on downward-facing surface within `r` of a point, about `step` apart. */
+  surfaceNear(at: { x: number; y: number; z: number }, r: number, step: number): { x: number; y: number; z: number }[] {
+    if (!this.model) return []
+    const out: { x: number; y: number; z: number }[] = []
+    const ray = new THREE.Raycaster()
+    ray.layers.set(0)
+    ray.far = r * 2
+    const n = Math.ceil(r / step)
+    for (let i = -n; i <= n; i++)
+      for (let j = -n; j <= n; j++) {
+        // On a fixed grid, so strokes over the same place agree.
+        const x = Math.round(at.x / step + i) * step
+        const y = Math.round(at.y / step + j) * step
+        if (Math.hypot(x - at.x, y - at.y) > r) continue
+        ray.set(new THREE.Vector3(x + 1e-4, y + 2e-4, at.z - r), new THREE.Vector3(0, 0, 1))
+        for (const h of ray.intersectObject(this.model, true)) {
+          if (!h.face || !(h.object as THREE.Mesh).isMesh) continue
+          if (h.face.normal.clone().transformDirection(h.object.matrixWorld).z > -0.05) continue
+          out.push({ x: h.point.x, y: h.point.y, z: h.point.z })
+          break
+        }
+      }
+    return out
   }
 
   /** The model's surface under a screen point (isolated-away parts don't count). */

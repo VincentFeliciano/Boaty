@@ -24,6 +24,8 @@
     ws,
   } from './store.svelte'
   import { clearPaint, drawPaint, paint, PAINT_LAYERS, paintOverhangs } from './paint.svelte'
+  import { sculpt, SCULPT_MODES } from './sculpt.svelte'
+  import type { SculptMode } from '../../engine/geometry/sculpt'
   import { clearMeasure, measure, measured } from './measure.svelte'
 
   // Options for the active tool, shown beside the tool rail.
@@ -50,7 +52,7 @@
   const AXES = ['x', 'y', 'z'] as const
 </script>
 
-{#if xf && size && ws.tool !== 'select' && ws.toolPanel}
+{#if xf && size && ws.tool !== 'select' && ws.tool !== 'pin' && ws.toolPanel}
   <div class="opts" role="group" aria-label="{ws.tool} options">
     {#if ws.tool === 'scale'}
       <div class="head">
@@ -164,6 +166,20 @@
         <button class="chip" onclick={() => clearPaint(paint.layer)}>Clear {layer.label.toLowerCase()}</button>
         <button class="chip" onclick={() => clearPaint('all')}>Clear all</button>
       </div>
+    {:else if ws.tool === 'sculpt'}
+      <div class="head"><span class="t">Sculpt</span></div>
+      <div class="chips">
+        {#each Object.entries(SCULPT_MODES) as [id, sm]}
+          <button class="chip" class:on={sculpt.mode === id} aria-pressed={sculpt.mode === id} title={sm.what} onclick={() => (sculpt.mode = id as SculptMode)}>{sm.label}</button>
+        {/each}
+      </div>
+      <label class="row"><i>⌀</i><input type="range" min="0.5" max="30" step="0.5" bind:value={sculpt.radius} aria-label="Brush size" /><span class="u">{sculpt.radius} mm</span></label>
+      <label class="row"><i>%</i><input type="range" min="5" max="100" step="5" bind:value={sculpt.strength} aria-label="Strength" /><span class="u">{sculpt.strength}%</span></label>
+      <label class="check"><input type="checkbox" bind:checked={sculpt.detail} />Add detail under the brush</label>
+      {#if sculpt.detail}
+        <label class="row"><i>△</i><input type="range" min="0.06" max="0.4" step="0.02" bind:value={sculpt.fine} aria-label="Finest triangle" /><span class="u">{(sculpt.radius * sculpt.fine).toFixed(2)} mm</span></label>
+      {/if}
+      <span class="note">{SCULPT_MODES[sculpt.mode].what}. Each stroke can be undone.</span>
     {:else if ws.tool === 'measure'}
       <div class="head"><span class="t">Measure</span></div>
       {#if m}
@@ -253,6 +269,9 @@
     gap: 6px;
   }
   .check input {
+    flex: none;
+    width: 14px;
+    height: 14px;
     accent-color: var(--accent);
   }
   .measure {
@@ -380,6 +399,10 @@
     font-size: 11px;
     padding: 0 6px;
   }
+  input[type='range'] {
+    padding: 0;
+    accent-color: var(--accent);
+  }
   select {
     flex: 0 0 44px;
   }
@@ -423,5 +446,9 @@
   }
   .pad .chip {
     padding: 0;
+  }
+  .chip.on {
+    border-color: var(--accent);
+    color: var(--accent);
   }
 </style>

@@ -5,7 +5,7 @@
 // Layer images use Chitubox's 7-bit grey run-length coding, XOR-scrambled per layer with the file key.
 
 import { decodeLayer, type HeaderInfo } from './goo.ts'
-import { layerMotion } from './printers.ts'
+import { layerMotion, perLayer } from './printers.ts'
 
 const MAGIC_CTB = 0x12fd0086
 const VERSION = 3
@@ -183,6 +183,8 @@ export function ctbPreview(rgba: Uint8ClampedArray | undefined, size: number): U
 export interface CtbLayer {
   z: number
   exposure: number
+  /** Lift speed of this layer (mm/min). */
+  liftSpeed?: number
   bottom: boolean
   /** RLE image, not yet scrambled. */
   image: Uint8Array
@@ -268,7 +270,7 @@ export function buildCtb(h: HeaderInfo, layers: CtbLayer[], seed: number, date =
   head.u32(name.length)
   head.u8(s.antialias ? 0x0f : 0x07)
   head.u16(0)
-  head.u8(0) // no per-layer settings
+  head.u8(perLayer(s) ? VERSION * 0x10 : 0) // per-layer settings
   head.u32(Math.floor(date.getTime() / 60000))
   head.u32(s.antialias ? (s.aaLevel > 1 ? s.aaLevel : 8) : 1)
   head.u32(0x01060300) // Chitubox-compatible software version for v3
@@ -306,7 +308,7 @@ export function buildCtb(h: HeaderInfo, layers: CtbLayer[], seed: number, date =
     const m = l.bottom ? mb : mn
     rec.u32(LAYER_DEF_EX + image.length)
     rec.f32(m.lift1)
-    rec.f32(m.speed1)
+    rec.f32(l.liftSpeed ?? m.speed1)
     rec.f32(m.lift2)
     rec.f32(m.speed2)
     rec.f32(m.retractSpeed1)
@@ -334,7 +336,7 @@ export function gooToCtb(gooParts: Uint8Array[], h: HeaderInfo, seed = randomSee
     const len = view.getUint32(66)
     const enc = new CtbLayerEncoder()
     decodeLayer(rec.subarray(71, 71 + len - 2), (n, v) => enc.run(n, v))
-    layers.push({ z: view.getFloat32(6), exposure: view.getFloat32(10), bottom: i - 1 < h.settings.bottomLayers, image: enc.finish() })
+    layers.push({ z: view.getFloat32(6), exposure: view.getFloat32(10), liftSpeed: view.getFloat32(34), bottom: i - 1 < h.settings.bottomLayers, image: enc.finish() })
   }
   return buildCtb(h, layers, seed)
 }

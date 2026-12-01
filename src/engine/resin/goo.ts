@@ -1,7 +1,7 @@
 // Elegoo .goo (V3.0) writer and layer reader. Big-endian throughout.
 // Layout follows Elegoo's published GOO format as implemented by the open-source msla_format crate.
 
-import { layerMotion, type ResinPrinter, type ResinSettings } from './printers.ts'
+import { layerMotion, perLayer, type ResinPrinter, type ResinSettings } from './printers.ts'
 
 const DELIM = [0x0d, 0x0a]
 const MAGIC = [0x07, 0x00, 0x00, 0x00, 0x44, 0x4c, 0x50, 0x00]
@@ -142,12 +142,14 @@ export interface LayerInfo {
   z: number
   exposure: number
   bottom: boolean
+  /** Lift slowly: a big layer. */
+  slow?: boolean
 }
 
 /** One layer record: settings, then the encoded image between its marker and checksum. */
 export function layerRecord(s: ResinSettings, info: LayerInfo, image: Uint8Array) {
   const w = writer(74 + image.length)
-  const m = layerMotion(s, info.bottom)
+  const m = layerMotion(s, info.bottom, info.slow)
   w.u16(0) // pause
   w.f32(200) // pause position z
   w.f32(info.z)
@@ -264,7 +266,7 @@ export function gooHeader(h: HeaderInfo) {
   w.f32(mn.retractSpeed2)
   w.u16(Math.round(s.bottomLightPwm ?? 255)) // bottom light PWM
   w.u16(Math.round(s.lightPwm ?? 255)) // light PWM
-  w.u8(0) // per-layer settings
+  w.u8(perLayer(s) ? 1 : 0) // per-layer settings
   w.u32(Math.round(h.printSeconds))
   w.f32(h.volumeMm3)
   w.f32(h.weightG)

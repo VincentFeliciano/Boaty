@@ -2,6 +2,7 @@
 // those pins to a ring around the hole and slice again with the hole where it was.
 
 import { sliceResin, type ResinJob, type ResinOutput } from './slice.ts'
+import type { Vent } from './vents.ts'
 import { generateSupports, type SupportResult, type SupportSettings } from './supports.ts'
 
 export interface SupportedOutput extends ResinOutput {
@@ -72,11 +73,22 @@ export function sliceSupported(
   supports: SupportSettings | undefined,
   progress?: (done: number) => boolean | void,
 ): SupportedOutput {
+  // Automatic supports stay off the drain holes' mouths.
+  const tipR = Math.max(0.1, Math.min(1.5, supports?.tip ?? 0.4)) / 2
+  if (supports && job.vents?.length) supports = { ...supports, block: [...(supports.block ?? []), ...job.vents.map((v) => ({ x: v.b[0], y: v.b[1], z: v.b[2], r: v.r + tipR + 0.4 }))] }
   if (!supports?.enabled) return sliceResin({ ...job, positions: model }, progress)
   const auto = supports.autoIslands ? 0.3 : 0
   const first = supportsWithoutIslands(model, supports, job.settings.layerHeight, job.settings, progress ? (d) => progress(d * auto) : undefined)
   supports = { ...supports, extra: first.extra }
   let gen = first.gen
+  if (job.vents?.length) {
+    // Vents are in the model's coordinates; the model is raised.
+    let z0 = Infinity
+    for (let i = 2; i < model.length; i += 3) z0 = Math.min(z0, model[i]!)
+    const up = gen.lift - z0
+    const raise = (v: Vent): Vent => ({ a: [v.a[0], v.a[1], v.a[2] + up], b: [v.b[0], v.b[1], v.b[2] + up], r: v.r })
+    job = { ...job, vents: job.vents.map(raise) }
+  }
   const twoPass = !!job.hollow?.drain
   const part = (from: number, span: number) => (progress ? (d: number) => progress(auto + (from + d * span) * (1 - auto)) : undefined)
   let out = sliceResin({ ...job, positions: gen.positions }, part(0, twoPass ? 0.5 : 1))

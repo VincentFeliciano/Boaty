@@ -120,6 +120,7 @@ const api: Api = {
   },
   resin: {
     save: (req) => ipcRenderer.invoke('resin:save', req),
+    batchFolder: () => ipcRenderer.invoke('resin:batch-folder'),
     reveal: (path) => ipcRenderer.send('resin:reveal', path),
     send: (req) => ipcRenderer.invoke('resin:send', req),
   },

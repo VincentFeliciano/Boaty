@@ -4,6 +4,8 @@
   import Icon from '../../components/Icon.svelte'
   import ResinOrient from './ResinOrient.svelte'
   import ResinSupports from './ResinSupports.svelte'
+  import ResinLayers from './ResinLayers.svelte'
+  import ResinBatch from './ResinBatch.svelte'
   import ResinCheck from './ResinCheck.svelte'
   import PricesEditor from '../../components/PricesEditor.svelte'
   import { fmtMoney, prices, printCost } from '../../app/costs.svelte'
@@ -30,7 +32,7 @@
     deleteProfile,
     saveProfile,
     supportIslands,
-    showLayer,
+    deleteIsland,
     sliceResinModel,
   } from './resin.svelte'
   import { clearPicks, pick, startPick, stopPick, type PickKind } from './resinPick.svelte'
@@ -49,11 +51,16 @@
     saveProfile(profileName)
     profileName = ''
   }
-  function setHol(key: 'wall' | 'diameter' | 'infillCell' | 'infillBar', e: Event, min: number, max: number) {
+  function setHol(key: 'wall' | 'wallTop' | 'diameter' | 'infillCell' | 'infillBar', e: Event, min: number, max: number) {
     const el = e.currentTarget as HTMLInputElement
     const v = Number(el.value)
     if (Number.isFinite(v) && v >= min && v <= max) setHollow(key, v)
     else el.value = String(resin.hollow[key])
+  }
+  function band(i: number, key: 'from' | 'to' | 'exposure', e: Event) {
+    const v = Number((e.currentTarget as HTMLInputElement).value)
+    if (!Number.isFinite(v) || v < 0) return
+    setSetting('bands', s.bands.map((b, k) => (k === i ? { ...b, [key]: v } : b)))
   }
   const r = $derived(resin.result)
   const pxUm = $derived(`${((printer.sizeX / printer.resX) * 1000).toFixed(0)} × ${((printer.sizeY / printer.resY) * 1000).toFixed(0)} µm`)
@@ -116,6 +123,7 @@
   </section>
 
   <ResinOrient />
+  <ResinBatch />
 
   <section>
     <h3 class="hud-label row-head">
@@ -181,6 +189,23 @@
       <label class="field" title="Extra on the bottom layers only. Their long exposure makes them bulge (elephant foot): try −0.1"><span>Bottom layers XY <i>mm</i></span><input type="number" min="-0.5" max="0.3" step="0.01" value={s.bottomXyComp ?? 0} onchange={(e) => setNum('bottomXyComp', e, -0.5, 0.3)} /></label>
       <label class="field" title="Softens every edge over this many pixels into grey, which hides layer-image pixel steps on most resins"><span>Edge blur <i>px</i></span><input type="number" min="0" max="4" step="1" value={s.blur} onchange={(e) => setNum('blur', e, 0, 4)} /></label>
     </div>
+    <details class="more">
+      <summary>Different settings on some layers</summary>
+      <p class="hint small">Exposure between two heights, for example longer on thin pins or shorter on fine text.</p>
+      {#each s.bands ?? [] as b, i}
+        <div class="band">
+          <input type="number" min="0" step="0.5" aria-label="From height" value={b.from} onchange={(e) => band(i, 'from', e)} />–<input type="number" min="0" step="0.5" aria-label="To height" value={b.to} onchange={(e) => band(i, 'to', e)} />
+          <span>mm</span><input type="number" min="0.1" max="120" step="0.1" aria-label="Exposure" value={b.exposure} onchange={(e) => band(i, 'exposure', e)} /><span>s</span>
+          <button class="link" aria-label="Remove" onclick={() => setSetting('bands', s.bands.filter((_, k) => k !== i))}>✕</button>
+        </div>
+      {/each}
+      <button class="ghost mini-btn" onclick={() => setSetting('bands', [...(s.bands ?? []), { from: (s.bands ?? []).at(-1)?.to ?? 0, to: ((s.bands ?? []).at(-1)?.to ?? 0) + 5, exposure: s.exposure }])}>Add a height range</button>
+      <div class="grid2">
+        <label class="field" title="Layers bigger than this lift slowly, so big flat areas peel gently. 0 turns it off."><span>Lift slowly above <i>cm²</i></span><input type="number" min="0" max="500" step="1" value={s.slowArea ?? 0} onchange={(e) => setNum('slowArea', e, 0, 500)} /></label>
+        <label class="field"><span>Slow lift <i>mm/min</i></span><input type="number" min="5" max="300" step="5" value={s.slowSpeed ?? 30} disabled={!s.slowArea} onchange={(e) => setNum('slowSpeed', e, 5, 300)} /></label>
+      </div>
+      <p class="hint small">These use the printer’s per-layer settings. Some older firmware ignores them.</p>
+    </details>
     <label class="check">
       <input type="checkbox" checked={s.mirror} onchange={(e) => setSetting('mirror', e.currentTarget.checked)} />
       Mirror layer images
@@ -197,7 +222,8 @@
     </label>
     {#if hol.enabled}
       <div class="grid2">
-        <label class="field"><span>Wall <i>mm</i></span><input type="number" min="0.8" max="10" step="0.1" value={hol.wall} onchange={(e) => setHol('wall', e, 0.8, 10)} /></label>
+        <label class="field"><span>{hol.wallTop ? 'Wall at the bottom' : 'Wall'} <i>mm</i></span><input type="number" min="0.8" max="10" step="0.1" value={hol.wall} onchange={(e) => setHol('wall', e, 0.8, 10)} /></label>
+        <label class="field" title="Walls change evenly from bottom to top. 0 keeps them even."><span>Wall at the top <i>mm, 0 = same</i></span><input type="number" min="0" max="10" step="0.1" value={hol.wallTop ?? 0} onchange={(e) => setHol('wallTop', e, 0, 10)} /></label>
         <label class="field"><span>Drain hole <i>mm</i></span><input type="number" min="1" max="10" step="0.5" value={hol.diameter} disabled={!hol.drain} onchange={(e) => setHol('diameter', e, 1, 10)} /></label>
       </div>
       <div class="grid2">
@@ -302,18 +328,11 @@
             {/each}
           </ul>
           {#if r.islandCount > 60}<p class="hint small">Showing the first 60.</p>{/if}
+          {#if resin.island >= 0}<button class="ghost test-btn wide" onclick={() => deleteIsland(resin.island)} title="Takes it out of the layers, with everything above it that stands on nothing else">Take out the picked island</button>{/if}
           <button class="ghost test-btn wide" onclick={supportIslands} title="Put a support under each island and slice again">Add supports to islands</button>
         </div>
       {/if}
-      {#if resin.layerUrl}
-        <div class="layer">
-          <img src={resin.layerUrl} alt="Layer {resin.layer + 1}" />
-        </div>
-        <label class="field slider">
-          <span>Layer <b class="mono">{resin.layer + 1}</b> / {r.layers} <i>· {((resin.layer + 1) * s.layerHeight).toFixed(2)} mm</i></span>
-          <input type="range" min="0" max={r.layers - 1} value={resin.layer} oninput={(e) => showLayer(Number(e.currentTarget.value))} />
-        </label>
-      {/if}
+      <ResinLayers />
       <button class="primary wide" disabled={resin.saving} onclick={saveResin}>
         {#if resin.saving}<span class="spinner"></span>{:else}<Icon name="save" size={15} />{/if}Save .{RESIN_FORMATS[formatOf(r.printer)].ext} file
       </button>
@@ -509,10 +528,6 @@
     font-style: normal;
     color: var(--faint);
   }
-  .field b {
-    color: var(--text);
-    font-weight: 600;
-  }
   select,
   input[type='text'],
   input[type='number'] {
@@ -535,10 +550,6 @@
   }
   select option {
     background: var(--panel);
-  }
-  input[type='range'] {
-    width: 100%;
-    accent-color: var(--accent);
   }
   .grid2 {
     display: grid;
@@ -724,22 +735,6 @@
     flex: 1;
     color: var(--faint);
   }
-  .layer {
-    margin-top: 10px;
-    border-radius: var(--r-md);
-    border: 1px solid var(--neon-line);
-    background: #0c0d10;
-    overflow: hidden;
-    box-shadow: var(--glow-sm);
-  }
-  .layer img {
-    display: block;
-    width: 100%;
-    image-rendering: auto;
-  }
-  .slider {
-    margin-top: 8px;
-  }
   .foot {
     padding: 12px;
     border-top: 1px solid var(--neon-soft);
@@ -753,5 +748,25 @@
     font-size: 10px;
     color: var(--faint);
     text-align: center;
+  }
+  .band {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .band input {
+    width: 0;
+    flex: 1;
+    height: 26px;
+    padding: 0 4px;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
   }
 </style>

@@ -3,11 +3,12 @@ import type { ResinPrinter, ResinSettings } from './printers'
 import { sliceSupported } from './pipeline'
 import { measureResin, rankResin, type OrientJob, type ResinOrient } from './orient'
 import type { HollowSettings, ResinOutput } from './slice'
+import { planVents, type Vec, type Vent } from './vents'
 import type { SupportSettings } from './supports'
 
 export interface ResinWorkerJob {
   /** 'test' builds the exposure test print instead of slicing a model. */
-  kind?: 'slice' | 'test' | 'orient'
+  kind?: 'slice' | 'test' | 'orient' | 'vents'
   /** For 'orient': what to aim for and with which triangles. */
   orient?: OrientJob
   /** Binary STL of the model as placed in the workspace (not used for the test print). */
@@ -18,12 +19,16 @@ export interface ResinWorkerJob {
   smallPreview?: Uint8ClampedArray
   bigPreview?: Uint8ClampedArray
   supports?: SupportSettings
+  /** Drain holes to drill (model coordinates). */
+  vents?: Vent[]
+  /** For 'vents': a spot inside each hollow to drain (model coordinates), and the hole radius. */
+  drain?: { at: Vec[]; r: number; lift?: number }
   hollow?: HollowSettings
 }
 
 export interface ResinWorkerOutput extends ResinOutput {
   /** Supports Boaty added: how many, how many stand on the model, the lift, and their triangles for the 3D view. */
-  support?: { count: number; onModel: number; missed: number; lift: number; preview: Float32Array }
+  support?: { count: number; onModel: number; missed: number; lift: number; preview: Float32Array; spots: Float32Array }
   islandFixes?: number
 }
 
@@ -59,6 +64,18 @@ self.onmessage = (e: MessageEvent<ResinWorkerJob>) => {
       self.postMessage({ result })
       return
     }
+    if (job.kind === 'vents' && job.drain) {
+      const tri = stlTriangles(job.stl)
+      // Spots from a supported slice are on the raised model.
+      let up = 0
+      if (job.drain.lift !== undefined) {
+        let z0 = Infinity
+        for (let i = 2; i < tri.length; i += 3) z0 = Math.min(z0, tri[i]!)
+        up = job.drain.lift - z0
+      }
+      self.postMessage({ result: planVents(tri, job.drain.at.map(([x, y, z]) => [x, y, z - up]), job.drain.r) })
+      return
+    }
     let last = 0
     const { support: gen, ...sliced } = sliceSupported({ ...job, cups: true }, stlTriangles(job.stl), job.supports, (done) => {
       if (done - last >= 0.01 || done === 1) {
@@ -66,7 +83,7 @@ self.onmessage = (e: MessageEvent<ResinWorkerJob>) => {
         self.postMessage({ progress: done })
       }
     })
-    const support = gen ? { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports } : undefined
+    const support = gen ? { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports, spots: gen.spots } : undefined
     const result: ResinWorkerOutput = { ...sliced, support }
     const transfer = result.parts.map((p) => p.buffer as ArrayBuffer)
     if (support) transfer.push(support.preview.buffer as ArrayBuffer)
