@@ -9,8 +9,9 @@ the whole app, the logo included: mustard yellow by default, seven other presets
 
 ## Install
 
-Download `Boaty-Setup-x.y.z.exe` from [Releases](../../releases) and run it.
-The installer is not code-signed yet, so Windows SmartScreen may ask you to confirm (More info → Run anyway).
+Get the latest version from the [download page](https://vincentfeliciano.github.io/Boaty/), or download
+`Boaty-Setup-x.y.z.exe` from [Releases](../../releases) and run it.
+The installer is not code-signed yet, so Windows SmartScreen may ask you to confirm (More info → Run anyway). [Step-by-step pictures](https://vincentfeliciano.github.io/Boaty/#install).
 
 **Updates**: Boaty checks its GitHub releases shortly after it starts and every few hours. When a new
 version is out, a strip at the bottom offers it; download it, then *Restart and update*. You can also

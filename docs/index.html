@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boaty: a browser that becomes a 3D-printing workspace</title>
+<meta name="description" content="Boaty is a Windows web browser that opens 3D models beside the page: check them, fix them, add supports and slice for filament and resin printers.">
+<link rel="icon" href="boaty-logo.png">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0c0f;
+    --panel: #121419;
+    --surface: #1a1d23;
+    --elevated: #252931;
+    --accent: #f5c400;
+    --ink: #0b0c0f;
+    --text: #e6e8eb;
+    --muted: #8b9097;
+    --border: rgba(255, 255, 255, 0.08);
+    --glow: 0 0 6px rgba(245, 196, 0, 0.55), 0 0 22px rgba(245, 196, 0, 0.28);
+    --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 var(--font); }
+  a { color: var(--accent); }
+  main { max-width: 1060px; margin: 0 auto; padding: 48px 24px 64px; }
+
+  .top { display: flex; align-items: center; gap: 12px; margin-bottom: 56px; }
+  .top img { width: 40px; height: auto; }
+  .top b { font: 700 18px/1 var(--mono); letter-spacing: 0.18em; color: var(--accent); text-shadow: var(--glow); }
+
+  .hero { display: grid; grid-template-columns: 1fr 1.1fr; gap: 48px; align-items: center; }
+  h1 { font-size: clamp(32px, 4.4vw, 52px); line-height: 1.08; margin: 0 0 18px; letter-spacing: -0.01em; }
+  h1 em { font-style: normal; color: var(--accent); }
+  .lede { color: var(--muted); font-size: 18px; margin: 0 0 28px; max-width: 34em; }
+  .get { display: inline-flex; align-items: center; gap: 10px; padding: 14px 26px; border: 0; border-radius: 10px; background: var(--accent); color: var(--ink); font: 600 17px var(--font); cursor: pointer; box-shadow: var(--glow); text-decoration: none; }
+  .get:hover { filter: brightness(1.08); }
+  .get:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+  .meta { margin-top: 12px; color: var(--muted); font-size: 13px; }
+  .shot { width: 100%; border-radius: 12px; border: 1px solid var(--border); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55); }
+
+  .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 72px 0 0; padding: 0; list-style: none; }
+  .features li { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; }
+  .features b { display: block; margin-bottom: 4px; }
+  .features span { color: var(--muted); font-size: 14px; }
+
+  footer { margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
+  footer p { margin: 0 0 6px; }
+
+  /* ---- The install guide ---- */
+  dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); color: var(--text); box-shadow: 0 40px 120px rgba(0, 0, 0, 0.7); }
+  dialog::backdrop { background: rgba(5, 6, 8, 0.72); backdrop-filter: blur(3px); }
+  .guide { padding: 30px 32px 26px; }
+  .guide header { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; padding-right: 40px; }
+  .guide header .dot { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: var(--ink); font-weight: 700; box-shadow: var(--glow); }
+  .guide h2 { margin: 0; font-size: 22px; line-height: 1.25; }
+  .guide .why { color: var(--muted); margin: 0 0 22px; font-size: 14px; }
+  .close { position: absolute; top: 14px; right: 14px; width: 34px; height: 34px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 20px; cursor: pointer; }
+  .close:hover { background: var(--elevated); color: var(--text); }
+  .steps { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 18px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+  .steps li { counter-increment: step; }
+  .steps p { display: flex; gap: 10px; margin: 10px 0 0; font-size: 14px; font-weight: 600; }
+  .steps p::before { content: counter(step); flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--ink); font-size: 12px; font-weight: 700; }
+  .steps p small { display: block; font-weight: 400; color: var(--muted); }
+  .pic { position: relative; height: 172px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); font-family: 'Segoe UI', system-ui, sans-serif; }
+  .hl { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: var(--glow); }
+  .cursor { position: absolute; width: 16px; height: 22px; background: #111; clip-path: polygon(0 0, 0 78%, 26% 60%, 44% 100%, 58% 94%, 40% 56%, 76% 56%); filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff); }
+
+  /* Browser downloads panel */
+  .pic.dl { background: #f3f3f3; color: #1b1b1b; padding: 12px; }
+  .dl .bar { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; margin-bottom: 8px; }
+  .dl .card { background: #fff; border-radius: 6px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18); padding: 10px 12px; font-size: 10.5px; }
+  .dl .card b { display: block; font-size: 11px; margin-bottom: 4px; }
+  .dl .card .faint { color: #6b6b6b; }
+  .dl .row { display: flex; justify-content: flex-end; align-items: center; gap: 6px; margin-top: 10px; }
+  .dl .btn { padding: 4px 10px; border-radius: 4px; border: 1px solid #c9c9c9; background: #fff; font-size: 10.5px; }
+  .dl .btn.dark { background: #1b1b1b; color: #fff; border-color: #1b1b1b; }
+  .dl .menu { position: relative; margin-right: auto; background: #fff; border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); padding: 5px 12px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+
+  /* The downloaded file */
+  .pic.file { background: #f7f7f7; display: grid; place-items: center; color: #1b1b1b; font-size: 12px; }
+  .file .ico { display: grid; place-items: center; width: 62px; height: 62px; margin: 0 auto 10px; border-radius: 12px; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15); }
+  .file .ico img { width: 40px; }
+
+  /* SmartScreen */
+  .pic.ss { background: #0a5fb4; color: #fff; padding: 14px 16px; }
+  .ss b { display: block; font-size: 14px; margin-bottom: 6px; }
+  .ss .txt { font-size: 10.5px; opacity: 0.92; max-width: 92%; }
+  .ss .link { display: inline-block; margin-top: 10px; font-size: 10.5px; font-weight: 600; text-decoration: underline; padding: 1px 3px; }
+  .ss .row { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 8px; }
+  .ss .btn { border: 1px solid rgba(255, 255, 255, 0.85); padding: 6px 12px; font-size: 10.5px; }
+
+  .after { margin: 20px 0 0; color: var(--muted); font-size: 13px; }
+  .after p { margin: 0 0 4px; }
+  .guide footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 20px; padding-top: 0; border: 0; font-size: 13px; }
+  .guide footer button.link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+  .done { padding: 10px 30px; border: 0; border-radius: 10px; background: var(--accent); color: var(--ink); font: 600 15px var(--font); cursor: pointer; }
+
+  @media (max-width: 820px) {
+    .hero { grid-template-columns: 1fr; }
+    .features { grid-template-columns: 1fr; }
+    .steps { grid-template-columns: 1fr; }
+    .guide { padding: 24px 18px 20px; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    dialog[open] { animation: rise 0.18s ease-out; }
+    @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="top"><img src="boaty-logo.png" alt=""><b>BOATY</b></div>
+
+  <section class="hero">
+    <div>
+      <h1>A browser that turns into a <em>3D-printing workspace</em>.</h1>
+      <p class="lede">Browse any model site and download an STL: it opens beside the page. Check it, fix scale and orientation, add supports, and slice for filament or resin printers without switching apps.</p>
+      <a class="get" id="get" href="https://github.com/VincentFeliciano/Boaty/releases">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6V3zM4 19h16v2H4z"/></svg>
+        Download for Windows
+      </a>
+      <p class="meta" id="meta">Windows 10 and 11, 64-bit · free</p>
+    </div>
+    <img class="shot" src="screenshot.jpg" alt="Boaty with a knot model on organic resin supports, cut at a layer to show the slice">
+  </section>
+
+  <ul class="features">
+    <li><b>Opens what you download</b><span>STL, 3MF, OBJ, GLB and PLY open beside the page the moment they finish.</span></li>
+    <li><b>Resin, start to finish</b><span>Orientation, hollowing, supports sized for the pull on them, and .goo, .ctb and Photon files.</span></li>
+    <li><b>Filament slicing built in</b><span>Slices with the OrcaSlicer engine and sends to your printer over Wi-Fi.</span></li>
+  </ul>
+
+  <footer>
+    <p>Filament slicing uses the <a href="https://github.com/OrcaSlicer/OrcaSlicer">OrcaSlicer</a> engine (AGPL-3.0), downloaded once on request.</p>
+    <p>Source and every release: <a href="https://github.com/VincentFeliciano/Boaty">github.com/VincentFeliciano/Boaty</a></p>
+  </footer>
+</main>
+
+<dialog id="guide" aria-labelledby="guide-title">
+  <div class="guide">
+    <button class="close" id="close" aria-label="Close">×</button>
+    <header><span class="dot" aria-hidden="true">↓</span><h2 id="guide-title">Your Boaty download has started</h2></header>
+    <p class="why">Boaty isn't signed with a Microsoft certificate yet, so Windows and your browser warn you while you download and install it. The installer comes straight from Boaty's own GitHub releases. Here's how to get past the warnings:</p>
+
+    <ol class="steps">
+      <li>
+        <div class="pic dl" aria-hidden="true">
+          <div class="bar"><span>Downloads</span><span>⋯</span></div>
+          <div class="card">
+            <b>Make sure you trust <span class="file-name">Boaty-Setup.exe</span> before you open it</b>
+            <span class="faint">It isn't commonly downloaded.</span>
+            <div class="row"><span class="menu hl">Keep anyway<i class="cursor" style="right: -10px; bottom: -12px"></i></span><span class="btn">Delete</span><span class="btn dark hl">⋯</span></div>
+          </div>
+        </div>
+        <p><span>If your browser warns you, keep the file<small>Edge: ⋯ next to Delete, then Keep anyway. Chrome: Keep.</small></span></p>
+      </li>
+      <li>
+        <div class="pic file" aria-hidden="true">
+          <div><div class="ico hl"><img src="boaty-logo.png" alt=""></div><span class="file-name">Boaty-Setup.exe</span></div>
+          <i class="cursor" style="left: calc(50% + 22px); top: 70px"></i>
+        </div>
+        <p><span>Open the downloaded installer<small>From your browser's downloads, or the Downloads folder.</small></span></p>
+      </li>
+      <li>
+        <div class="pic ss" aria-hidden="true">
+          <b>Windows protected your PC</b>
+          <div class="txt">Microsoft Defender SmartScreen prevented an unrecognized app from starting.</div>
+          <span class="link hl">More info</span>
+          <div class="row"><span class="btn">Don't run</span></div>
+          <i class="cursor" style="left: 74px; top: 86px"></i>
+        </div>
+        <p><span>Click More info</span></p>
+      </li>
+      <li>
+        <div class="pic ss" aria-hidden="true">
+          <b>Windows protected your PC</b>
+          <div class="txt">App: <span class="file-name">Boaty-Setup.exe</span><br>Publisher: Unknown publisher</div>
+          <div class="row"><span class="btn hl">Run anyway</span><span class="btn">Don't run</span></div>
+          <i class="cursor" style="right: 96px; bottom: 6px"></i>
+        </div>
+        <p><span>Then click Run anyway</span></p>
+      </li>
+    </ol>
+
+    <div class="after">
+      <p>If your antivirus stops it, allow Boaty.</p>
+      <p>After that, Boaty tells you when there's a new version and updates itself.</p>
+    </div>
+    <footer>
+      <span>Download didn't start? <button class="link" id="again">Try again</button></span>
+      <button class="done" id="done">Done</button>
+    </footer>
+  </div>
+</dialog>
+
+<script>
+  const RELEASES = 'https://github.com/VincentFeliciano/Boaty/releases'
+  const get = document.getElementById('get')
+  const guide = document.getElementById('guide')
+  let file = null
+
+  // The newest release with an installer (Boaty's releases are marked as pre-releases).
+  fetch('https://api.github.com/repos/VincentFeliciano/Boaty/releases?per_page=10')
+    .then((r) => (r.ok ? r.json() : []))
+    .then((list) => {
+      for (const rel of list) {
+        if (rel.draft) continue
+        const exe = rel.assets.find((a) => /^Boaty-Setup-.*\.exe$/.test(a.name))
+        if (!exe) continue
+        file = exe
+        get.href = exe.browser_download_url
+        document.getElementById('meta').textContent = `Version ${rel.tag_name.replace(/^v/, '')} · ${Math.round(exe.size / 1048576)} MB · Windows 10 and 11, 64-bit · free`
+        for (const n of document.querySelectorAll('.file-name')) n.textContent = exe.name
+        return
+      }
+    })
+    .catch(() => {})
+
+  const start = () => {
+    const a = document.createElement('a')
+    a.href = file.browser_download_url
+    a.download = file.name
+    document.body.append(a)
+    a.click()
+    a.remove()
+  }
+  get.addEventListener('click', (e) => {
+    // Without the installer's address the link just opens the releases page.
+    if (!file) return
+    e.preventDefault()
+    start()
+    guide.showModal()
+  })
+  document.getElementById('again').addEventListener('click', () => (file ? start() : (location.href = RELEASES)))
+  for (const id of ['done', 'close']) document.getElementById(id).addEventListener('click', () => guide.close())
+  guide.addEventListener('click', (e) => { if (e.target === guide) guide.close() })
+  // boaty …/#install shows the steps without starting a download, to link to from elsewhere.
+  if (location.hash === '#install') guide.showModal()
+</script>
+</body>
+</html>
