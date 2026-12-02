@@ -61,6 +61,11 @@ export interface SupportSettings {
    * support to hold, so the first layers start flat. Sanded off after printing.
    */
   starter: boolean
+  /**
+   * Keep holes and gaps clear: no automatic supports inside narrow holes, slots and gaps (hinge
+   * pins, sockets, clearances), where cured supports can't be taken out.
+   */
+  clearHoles: boolean
   /** Thicker supports under the lowest couple of millimetres, which take the first hard pulls. */
   anchors: boolean
   /** Cross-braces between tall neighbours. */
@@ -100,6 +105,7 @@ export const DEFAULT_SUPPORTS: SupportSettings = {
   onModel: true,
   edges: true,
   starter: true,
+  clearHoles: true,
   anchors: true,
   brace: true,
   foot: 0,
@@ -141,6 +147,8 @@ export interface SupportResult {
   load: number
   /** Where a starter bump was added (model coordinates), if one was. */
   starter: V3 | null
+  /** Spots inside holes and gaps left without supports, so nothing gets trapped (model coordinates). */
+  keptClear: Float32Array
 }
 
 const SIDES = 8
@@ -545,6 +553,39 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     return force && h0 ? { x, y, h: h0, hits } : force ? { x, y, h: { z, nx: 0, ny: 0, nz: -1 }, hits } : null
   }
 
+  // ---- Holes and gaps ----
+  /** Spots left free because a support there would be shut in. */
+  const kept: V3[] = []
+  const SHUT = 4
+  const COMPASS: [number, number][] = Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4), Math.sin((i * Math.PI) / 4)])
+  /** Whether model wall lies within `far` of (x, y, z) going (dx, dy). */
+  const wall = (x: number, y: number, z: number, dx: number, dy: number, far: number) => {
+    for (let d = 0.4; d <= far; d += 0.4) if (inside(x + dx * d, y + dy * d, z)) return true
+    return false
+  }
+  /**
+   * Whether a support would be shut in: along its way down it runs through a narrow hole (walls all
+   * round) or, where it stands on the model, between two walls close on both sides (a hinge bore,
+   * a slot, the gap between moving parts).
+   */
+  const trapped = (q: Pin) => {
+    const path: V3[] = []
+    const seg = (a: V3, b: V3, from = 0) => {
+      const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 1.5))
+      for (let i = from; i <= n; i++) path.push({ x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n, z: a.z + ((b.z - a.z) * i) / n })
+    }
+    seg(q.c, q.e, 1)
+    seg(q.e, q.f, 1)
+    seg(q.f, { x: q.f.x, y: q.f.y, z: Math.max(q.base, lift) }, 1)
+    for (const p of path.slice(0, 14)) {
+      if (p.z < lift) break
+      const hit = COMPASS.map(([dx, dy]) => wall(p.x, p.y, p.z, dx, dy, SHUT))
+      if (hit.filter(Boolean).length >= 7) return true
+      if (q.base > 0 && p.z - q.base < SHUT * 2 && [0, 1, 2, 3].some((i) => hit[i] && hit[i + 4])) return true
+    }
+    return false
+  }
+
   /** `must`: a lowest point, which starts in mid-air: held even where nothing near is flat. */
   const add = (x: number, y: number, z: number, n: V3, hits: Hit[], force = false, size = 1, must = false) => {
     if (pins.length >= MAX_SUPPORTS || (flat && z < 0.6)) return
@@ -565,6 +606,11 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     const pin = route({ x, y, z }, n, hits, s.anchors && !flat && z < lift + 2, force, size)
     if (!pin) {
       noRoom.push({ x, y, z })
+      return
+    }
+    // Inside a hinge hole, a socket or a narrow gap a cured support can't be taken out again.
+    if (!force && !must && !s.fixed && s.clearHoles !== false && trapped(pin)) {
+      if (!kept.some((o) => Math.hypot(o.x - x, o.y - y, o.z - z) < spacing)) kept.push({ x, y, z })
       return
     }
     const k = key(x, y)
@@ -907,7 +953,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     contacts[i * 2 + 1] = q.c.y
     spots.set([q.c.x, q.c.y, q.c.z + minZ - lift, q.k], i * 4)
   })
-  return { positions, supports, count: pins.length, onModel, missed, lift, contacts, spots, load, starter: starter && { x: starter.x, y: starter.y, z: starter.z + minZ - lift } }
+  return { positions, supports, count: pins.length, onModel, missed, lift, contacts, spots, load, keptClear: new Float32Array(kept.flatMap((k) => [k.x, k.y, k.z + minZ - lift])), starter: starter && { x: starter.x, y: starter.y, z: starter.z + minZ - lift } }
 }
 
 function faceNormal(p: Float32Array, v: number): V3 {

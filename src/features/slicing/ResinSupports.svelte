@@ -55,6 +55,7 @@
   </button>
   {#if now && any}
     <p class="state"><b>{now.count}</b> supports{now.onModel ? ` · ${now.onModel} standing on the model` : ''}{now.fixes ? ` · ${now.fixes} under islands` : ''}{now.missed ? ` · ${now.missed} spots had no room` : ''}</p>
+    {#if now.kept}<p class="state" title="Narrow holes, slots and gaps, like hinge pins, sockets and the clearance between moving parts: supports cured in there can't be taken out. Small hole ceilings print fine without them.">{now.kept} spot{now.kept === 1 ? '' : 's'} inside holes or gaps left free, so no support gets trapped there.</p>{/if}
     {#if now.starter}<p class="state" title="The model starts on an edge or a point, so a small pip under it starts the first layers flat. The first support holds the pip.">Starter bump under the lowest point: sand it off after printing.</p>{/if}
     {#if now.load > 0}<p class="state" class:weak={now.load > 1 / 1.5} title="Worked out from the hardest pull of any layer leaving the film, and the weight hanging from the plate. An estimate: resins and films differ.">{now.load > 1 / 1.5 ? 'May be too weak' : 'Strong enough'}: the hardest-pulled tip holds <b>{(1 / now.load).toFixed(1)}×</b> the pull expected{now.load > 1 / 1.5 ? '. Tilt the model, hollow it, or pick a heavier strength' : ''}.</p>{/if}
     <label class="check"><input type="checkbox" checked={resin.showSupports} onchange={(e) => toggleSupportView(e.currentTarget.checked)} />Show in 3D</label>
@@ -187,6 +188,7 @@
       {@render check('follow', 'Tips square to the surface', 'Tips meet slopes head on, for cleaner marks and a better hold')}
       {@render check('avoid', 'Lean around the model', 'Posts lean out to reach the plate instead of standing on the model')}
       {@render check('onModel', 'Allow standing on the model', 'Where the plate can’t be reached. Off leaves those spots without a support.')}
+      {@render check('clearHoles', 'Keep holes and gaps clear', 'No supports inside narrow holes, slots and gaps (hinge pins, sockets, clearances), where they cure in and can’t be taken out')}
       {@render check('starter', 'Starter bump', 'Where the model starts on an edge or a point, a small pip there starts the first layers flat. Sand it off after printing.')}
       {@render check('edges', 'Support lower edges', 'A row of supports along sharp edges that start in mid-air')}
       {@render check('anchors', 'Heavier at the bottom', 'Thicker supports under the lowest 2 mm, which take the first hard pulls')}

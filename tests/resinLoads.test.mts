@@ -126,6 +126,38 @@ for (const [name, p] of Object.entries(models)) {
   assert.equal(flat.support!.starter, null, 'a flat base needs none')
   console.log('    starter bump: under the middle of a round base, none on a flat one')
 }
+// Holes and gaps stay clear: nothing in a hinge pin hole, where it would cure in for good.
+{
+  const flip = (g: BufferGeometry) => {
+    const a = new Float32Array(g.toNonIndexed().getAttribute('position').array)
+    for (let t = 0; t < a.length; t += 9) for (let k = 0; k < 3; k++) [a[t + 3 + k], a[t + 6 + k]] = [a[t + 6 + k]!, a[t + 3 + k]!]
+    return a
+  }
+  const block = new BoxGeometry(40, 20, 16).toNonIndexed()
+  block.translate(0, 0, 8)
+  const bore = new CylinderGeometry(2, 2, 39.9, 32)
+  bore.rotateZ(Math.PI / 2)
+  bore.translate(0, 0, 8)
+  const a = new Float32Array(block.getAttribute('position').array), b = flip(bore)
+  const hinge = new Float32Array(a.length + b.length)
+  hinge.set(a)
+  hinge.set(b, a.length)
+  const inBore = (sp: Float32Array) => {
+    let n = 0
+    for (let i = 0; i < sp.length; i += 4) if (Math.abs(sp[i + 1]!) < 2.2 && Math.abs(sp[i + 2]! - 8) < 2.2) n++
+    return n
+  }
+  for (const style of ['pins', 'organic'] as const) {
+    const on = { ...DEFAULT_SUPPORTS, enabled: true, style, lift: 6 }
+    const before = sliceSupported({ printer, settings, softwareVersion: 't' }, hinge, { ...on, clearHoles: false })
+    const after = sliceSupported({ printer, settings, softwareVersion: 't' }, hinge, on)
+    assert.ok(inBore(before.support!.spots) > 0, 'without it the bore fills')
+    assert.equal(inBore(after.support!.spots), 0, `${style}: supports in the pin hole`)
+    assert.ok(after.support!.keptClear.length > 0)
+    assert.equal(after.islandCount, 0)
+  }
+  console.log('    hinge pin hole kept clear')
+}
 // The printer's picture goes into the header without touching anything else.
 {
   const r = sliceSupported({ printer, settings, softwareVersion: 't' }, models['cone on its point'], { ...DEFAULT_SUPPORTS, enabled: true })

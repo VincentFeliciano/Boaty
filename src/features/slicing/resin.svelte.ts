@@ -49,7 +49,7 @@ export interface ResinResult {
   islandCount: number
   /** For the exposure test print: each piece's exposure, left to right. */
   test?: number[]
-  support?: { count: number; onModel: number; missed: number; lift: number; fixes: number; spots: Float32Array; tip: number; load: number; starter: boolean }
+  support?: { count: number; onModel: number; missed: number; lift: number; fixes: number; spots: Float32Array; tip: number; load: number; starter: boolean; kept: number }
   /** Middle of the print and its bottom, in the model's coordinates. */
   origin: { cx: number; cy: number; minZ: number }
   mirror: boolean
@@ -77,6 +77,7 @@ export interface BuiltSupports {
   spots: Float32Array
   load: number
   starter: boolean
+  kept: number
 }
 
 export const resin = $state({
@@ -571,7 +572,7 @@ export async function addSupports(keep = false) {
     const out = await runResin({ kind: 'supports', stl, printer: $state.snapshot(resinPrinter()), settings: $state.snapshot(resin.settings), softwareVersion: '', supports }, (p) => (resin.progress = p))
     if (ws.activeId !== modelId) return
     const g = out.support
-    resin.built = { modelId, count: g.count, onModel: g.onModel, missed: g.missed, lift: g.lift, fixes: out.islandFixes, spots: g.spots, load: g.load, starter: g.starter }
+    resin.built = { modelId, count: g.count, onModel: g.onModel, missed: g.missed, lift: g.lift, fixes: out.islandFixes, spots: g.spots, load: g.load, starter: g.starter, kept: g.kept }
     resin.outdated = false
     resin.showSupports = true
     supportPreview = { triangles: g.preview, lift: g.lift }
@@ -716,7 +717,7 @@ export async function sliceResinModel() {
       name: model.name.replace(/\.[^.]+$/, ''),
       islands: out.islands,
       islandCount: out.islandCount,
-      support: out.support ? { count: out.support.count, onModel: out.support.onModel, missed: out.support.missed, lift: out.support.lift, fixes: out.islandFixes ?? 0, spots: out.support.spots, tip: resin.supports.tip, load: out.support.load, starter: out.support.starter } : undefined,
+      support: out.support ? { count: out.support.count, onModel: out.support.onModel, missed: out.support.missed, lift: out.support.lift, fixes: out.islandFixes ?? 0, spots: out.support.spots, tip: resin.supports.tip, load: out.support.load, starter: out.support.starter, kept: out.support.kept } : undefined,
       origin: out.origin,
       mirror: settings.mirror,
       layerHeight: settings.layerHeight,
