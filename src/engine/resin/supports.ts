@@ -149,6 +149,12 @@ export interface SupportResult {
   starter: V3 | null
   /** Spots inside holes and gaps left without supports, so nothing gets trapped (model coordinates). */
   keptClear: Float32Array
+  /** Tiny ledges left to print on their own. */
+  ledges: number
+  /** Overhangs just steeper than the limit, long enough to get supports anyway. */
+  longRuns: number
+  /** A wide model held up from a small patch under it: better tilted, or held under its overhangs. */
+  narrow: boolean
 }
 
 const SIDES = 8
@@ -242,6 +248,8 @@ function ball(t: Tris, c: V3, r: number) {
 
 interface Hit {
   z: number
+  /** The triangle crossed (-1: none). */
+  t: number
   nx: number
   ny: number
   nz: number
@@ -300,7 +308,7 @@ class Columns {
       const vx = cx - ax, vy = cy - ay, vz = cz - az
       const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
       const len = Math.hypot(nx, ny, nz) || 1
-      out.push({ z: l1 * az + l2 * bz + l3 * cz, nx: nx / len, ny: ny / len, nz: nz / len })
+      out.push({ z: l1 * az + l2 * bz + l3 * cz, t, nx: nx / len, ny: ny / len, nz: nz / len })
     }
     return out.sort((a, b) => a.z - b.z)
   }
@@ -550,7 +558,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     if (best) return best
     // Nothing flat close by: left out where others hold the area, else the least rough spot.
     if (!force) return rough && !pins.some((q) => Math.hypot(q.c.x - x, q.c.y - y) < spacing * 1.2 && Math.abs(q.c.z - z) < spacing) ? rough : null
-    return force && h0 ? { x, y, h: h0, hits } : force ? { x, y, h: { z, nx: 0, ny: 0, nz: -1 }, hits } : null
+    return force && h0 ? { x, y, h: h0, hits } : force ? { x, y, h: { z, t: -1, nx: 0, ny: 0, nz: -1 }, hits } : null
   }
 
   // ---- Holes and gaps ----
@@ -652,6 +660,115 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   for (let t = 0; t < vid.length; t += 3)
     for (let v = 0; v < 3; v++)
       for (let u = 0; u < 3; u++) if (u !== v) low[vid[t + v]!] = Math.min(low[vid[t + v]!]!, vz[vid[t + u]!]!)
+
+  // ---- Which overhangs need holding ----
+  // A tiny ledge hanging off the model cures fine on its own: a support there only leaves a mark. A
+  // long run just steeper than the limit sags as it grows outward, so it is held all the same.
+  const TINY = 1.5
+  const LONG = Math.max(6, spacing * 2)
+  const cosLoose = Math.cos((Math.min(80, clamp(s.angle, 10, 80) + 15) * Math.PI) / 180)
+  const nTri = vid.length / 3
+  const tn: V3[] = []
+  for (let t = 0; t < nTri; t++) tn.push(faceNormal(p, t * 3))
+  const links: number[] = []
+  {
+    const firstOn = new Map<number, number>()
+    for (let t = 0; t < nTri; t++) {
+      if (tn[t]!.z > -cosLoose) continue
+      for (let e = 0; e < 3; e++) {
+        const a = vid[t * 3 + e]!, b = vid[t * 3 + ((e + 1) % 3)]!
+        if (a === b) continue
+        const k = Math.min(a, b) * 67108864 + Math.max(a, b)
+        const o = firstOn.get(k)
+        if (o === undefined) firstOn.set(k, t)
+        else links.push(o, t)
+      }
+    }
+  }
+  /** Patches of triangles in `inSet` joined by edges: each triangle's patch. */
+  const patches = (inSet: (t: number) => boolean) => {
+    const par = new Int32Array(nTri)
+    for (let t = 0; t < nTri; t++) par[t] = t
+    const find = (x: number) => {
+      while (par[x] !== x) x = par[x] = par[par[x]!]!
+      return x
+    }
+    for (let i = 0; i < links.length; i += 2) if (inSet(links[i]!) && inSet(links[i + 1]!)) par[find(links[i]!)] = find(links[i + 1]!)
+    const stats = new Map<number, { a: number; run: number; x0: number; x1: number; y0: number; y1: number; z0: number; z1: number; tris: number[] }>()
+    for (let t = 0; t < nTri; t++) {
+      if (!inSet(t)) continue
+      const r = find(t)
+      let g = stats.get(r)
+      if (!g) stats.set(r, (g = { a: 0, run: 0, x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, z0: Infinity, z1: -Infinity, tris: [] }))
+      const o = t * 9
+      const ux = p[o + 3]! - p[o]!, uy = p[o + 4]! - p[o + 1]!, vx2 = p[o + 6]! - p[o]!, vy2 = p[o + 7]! - p[o + 1]!
+      const flatA = Math.abs(ux * vy2 - uy * vx2) / 2
+      const n = tn[t]!
+      g.a += flatA
+      g.run += flatA * Math.min(20, -n.z / Math.max(0.05, Math.hypot(n.x, n.y)))
+      for (let j = 0; j < 9; j += 3) {
+        g.x0 = Math.min(g.x0, p[o + j]!)
+        g.x1 = Math.max(g.x1, p[o + j]!)
+        g.y0 = Math.min(g.y0, p[o + j + 1]!)
+        g.y1 = Math.max(g.y1, p[o + j + 1]!)
+        g.z0 = Math.min(g.z0, p[o + j + 2]!)
+        g.z1 = Math.max(g.z1, p[o + j + 2]!)
+      }
+      g.tris.push(t)
+    }
+    return stats
+  }
+  const tiny = new Uint8Array(nTri), long = new Uint8Array(nTri)
+  const tinyV = new Uint8Array(vx.length)
+  let ledges = 0, longRuns = 0
+  if (auto && !flat) {
+    // Tiny: narrow across (area over length), and sticking out of a wall beside it.
+    for (const g of patches((t) => tn[t]!.z <= -cosLoose).values()) {
+      const across = g.a / Math.max(1e-6, g.x1 - g.x0, g.y1 - g.y0)
+      if (across > TINY || g.a <= 0) continue
+      let held = false
+      for (const t of g.tris.slice(0, 16)) {
+        const o = t * 9
+        const cx = (p[o]! + p[o + 3]! + p[o + 6]!) / 3, cy = (p[o + 1]! + p[o + 4]! + p[o + 7]!) / 3
+        const z0 = Math.min(p[o + 2]!, p[o + 5]!, p[o + 8]!) - 0.3, z1 = Math.max(p[o + 2]!, p[o + 5]!, p[o + 8]!) + 0.3
+        // The wall it sticks out of runs on above and below it; another part passing underneath doesn't.
+        for (const d of [0.6, 1.2, TINY + 0.8]) {
+          for (const [dx, dy] of COMPASS) if (inside(cx + dx * d, cy + dy * d, z0) && inside(cx + dx * d, cy + dy * d, z1)) held = true
+          if (held) break
+        }
+        if (held) break
+      }
+      if (!held) continue
+      ledges++
+      for (const t of g.tris) {
+        tiny[t] = 1
+        for (let j = 0; j < 3; j++) tinyV[vid[t * 3 + j]!] = 1
+      }
+    }
+    // Long: how far a run just past the limit reaches out the way it faces. Bands that curve round
+    // (under a tube or a ball) face every way and hold themselves up as they go.
+    for (const g of patches((t) => tn[t]!.z > -cosLimit && tn[t]!.z <= -cosLoose).values()) {
+      if (g.a <= 0 || ((g.z1 - g.z0) * g.run) / g.a < LONG) continue
+      let hx = 0, hy = 0
+      for (const t of g.tris) {
+        const n = tn[t]!, h = Math.hypot(n.x, n.y) || 1
+        hx += n.x / h
+        hy += n.y / h
+      }
+      const hl = Math.hypot(hx, hy)
+      if (hl < g.tris.length * 0.8) continue
+      let lo = Infinity, hi = -Infinity
+      for (const t of g.tris)
+        for (let j = 0; j < 9; j += 3) {
+          const d = (p[t * 9 + j]! * hx + p[t * 9 + j + 1]! * hy) / hl
+          lo = Math.min(lo, d)
+          hi = Math.max(hi, d)
+        }
+      if (hi - lo < LONG) continue
+      longRuns++
+      for (const t of g.tris) long[t] = 1
+    }
+  }
   // 0. Starter bump: a model that starts on an edge or a point would start as a sliver that warps.
   //    A small pip under that lowest point starts it flat; the first support holds the pip.
   let starter: V3 | null = null
@@ -691,6 +808,8 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     // The floor of a cavity is a lowest point too, but there is solid under it: nothing to hold up.
     const at = hits.filter((h) => Math.abs(h.z - vz[i]!) < 0.02)
     if (at.length && at.every((h) => h.nz > 0)) continue
+    // The corner of a tiny ledge that hangs off the model.
+    if (tinyV[i] && pins.length) continue
     // Even on a spot to keep clear: without it the first layers of the model stick to the film.
     add(vx[i]!, vy[i]!, vz[i]!, DOWN, hits, !pins.length && !inHole(vx[i]!, vy[i]!), 1, true)
   }
@@ -721,7 +840,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
           const px = vx[o]! - vx[a]!, py = vy[o]! - vy[a]!, pz = vz[o]! - vz[a]!
           return pz - (ez * (px * ex + py * ey + pz * ez)) / (len * len) > 1e-4
         }
-        if (!rises(other) || !rises(t)) continue
+        if (!rises(other) || !rises(t) || tiny[other / 3] || tiny[t / 3]) continue
         const n = Math.max(1, Math.round(len / (spacing * 0.8)))
         for (let i = 0; i < n; i++) {
           const f = (i + 0.5) / n
@@ -735,7 +854,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   for (let x = minX + spacing / 2; auto && x < maxX; x += spacing)
     for (let y = minY + spacing / 2; y < maxY; y += spacing) {
       const hits = cols.hits(x, y)
-      for (const h of hits) if (h.nz <= -cosLimit) add(x, y, h.z, { x: h.nx, y: h.ny, z: h.nz }, hits)
+      for (const h of hits) if (h.nz <= -cosLimit ? !tiny[h.t] : long[h.t]) add(x, y, h.z, { x: h.nx, y: h.ny, z: h.nz }, hits)
     }
 
   // 4. Extra supports asked for (islands): under the downward surface nearest the given height.
@@ -953,7 +1072,21 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     contacts[i * 2 + 1] = q.c.y
     spots.set([q.c.x, q.c.y, q.c.z + minZ - lift, q.k], i * 4)
   })
-  return { positions, supports, count: pins.length, onModel, missed, lift, contacts, spots, load, keptClear: new Float32Array(kept.flatMap((k) => [k.x, k.y, k.z + minZ - lift])), starter: starter && { x: starter.x, y: starter.y, z: starter.z + minZ - lift } }
+  // Held only from a small patch under a much wider model: the long overhangs pull off-centre on it.
+  let narrow = false
+  const holding = pins.filter((q) => q.base === 0)
+  if (!flat && holding.length && (maxX - minX) * (maxY - minY) > 400) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+    for (const q of holding) {
+      x0 = Math.min(x0, q.c.x)
+      x1 = Math.max(x1, q.c.x)
+      y0 = Math.min(y0, q.c.y)
+      y1 = Math.max(y1, q.c.y)
+    }
+    // Along either way across: a wedge standing on its edge is wide one way only.
+    narrow = (maxX - minX > 20 && x1 - x0 + spacing < (maxX - minX) * 0.35) || (maxY - minY > 20 && y1 - y0 + spacing < (maxY - minY) * 0.35)
+  }
+  return { positions, supports, count: pins.length, onModel, missed, lift, contacts, spots, load, ledges, longRuns, narrow, keptClear: new Float32Array(kept.flatMap((k) => [k.x, k.y, k.z + minZ - lift])), starter: starter && { x: starter.x, y: starter.y, z: starter.z + minZ - lift } }
 }
 
 function faceNormal(p: Float32Array, v: number): V3 {

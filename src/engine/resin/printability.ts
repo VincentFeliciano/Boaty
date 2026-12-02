@@ -24,7 +24,7 @@ export interface Printability {
 
 export function printability(
   r: Pick<ResinOutput, 'areas' | 'islandCount' | 'islands' | 'cups' | 'hollow'>,
-  o: { plateArea: number; bottomLayers: number; layerHeight: number; supports?: { count: number; missed: number; load: number }; height: number; drain?: boolean },
+  o: { plateArea: number; bottomLayers: number; layerHeight: number; supports?: { count: number; missed: number; load: number; narrow?: boolean }; height: number; drain?: boolean },
 ): Printability {
   const f: PrintFinding[] = []
   let score = 100
@@ -68,6 +68,7 @@ export function printability(
     if (load > 1) lose(20, 'bad', `The supports look too weak: the hardest-pulled tip would take about ${Math.round(load * 100)}% of what it holds. Tilt or hollow the model, or use a heavier preset.`, peakLayer)
     else if (load > 0.67) lose(8, 'warn', `The hardest-pulled tip takes about ${Math.round(load * 100)}% of what it holds. A heavier preset would be safer.`, peakLayer)
     else if (load > 0) f.push({ level: 'good', text: `${o.supports.count} supports: the hardest-pulled tip takes about ${Math.max(1, Math.round(load * 100))}% of what it holds.` })
+    if (o.supports.narrow) lose(6, 'warn', 'A wide model held up from a small patch under it: every layer pulls off-centre. Tilt it so the long overhangs face the plate and get supports.')
     if (o.supports.missed) lose(Math.min(8, 2 + o.supports.missed), 'warn', `${o.supports.missed} spot${o.supports.missed === 1 ? '' : 's'} had no room for a support.`)
   }
   const order = { bad: 0, warn: 1, good: 2 }

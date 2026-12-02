@@ -1,7 +1,7 @@
 // Run with: node tests/resinLoads.test.mts
 // Supports hold what pulls on them, start at the lowest point, and waste nothing.
 import assert from 'node:assert/strict'
-import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, Euler, Matrix4, SphereGeometry, Vector3 } from 'three'
+import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, Euler, ExtrudeGeometry, Shape, Matrix4, SphereGeometry, Vector3 } from 'three'
 import { BIG_PREVIEW, setGooPreviews, SMALL_PREVIEW } from '../src/engine/resin/goo.ts'
 import { buckleRadius, SAFETY, sections, tipLoads } from '../src/engine/resin/loads.ts'
 import { sliceSupported } from '../src/engine/resin/pipeline.ts'
@@ -157,6 +157,54 @@ for (const [name, p] of Object.entries(models)) {
     assert.equal(after.islandCount, 0)
   }
   console.log('    hinge pin hole kept clear')
+}
+// The support guide's rules: tiny ledges print on their own, long runs near 45° are held, and a wide
+// model on a small base is pointed out.
+{
+  const at = (w: number, d: number, h: number, x: number, y: number, z: number) => {
+    const g = new BoxGeometry(w, d, h).toNonIndexed()
+    g.translate(x, y, z + h / 2)
+    return new Float32Array(g.getAttribute('position').array)
+  }
+  const join = (...a: Float32Array[]) => {
+    const o = new Float32Array(a.reduce((n, x) => n + x.length, 0))
+    let k = 0
+    for (const x of a) (o.set(x, k), (k += x.length))
+    return o
+  }
+  // A standing sign with a 1 mm lip and a deep shelf.
+  const sign = join(at(40, 4, 25, 0, 0, 0), at(30, 1.4, 2, 0, 2.3, 10), at(30, 8, 2, 0, 5.5, 18))
+  const on = { ...DEFAULT_SUPPORTS, enabled: true, lift: 5 }
+  const r = sliceSupported({ printer, settings, softwareVersion: 't' }, sign, on)
+  const sp = r.support!.spots
+  let lip = 0, shelf = 0
+  for (let i = 0; i < sp.length; i += 4) {
+    if (Math.abs(sp[i + 2]! - 10) < 0.3 && sp[i + 1]! > 2) lip++
+    if (Math.abs(sp[i + 2]! - 18) < 0.3 && sp[i + 1]! > 2) shelf++
+  }
+  assert.equal(lip, 0, 'the 1 mm lip needs no supports')
+  assert.ok(shelf >= 8, `the shelf is held (${shelf})`)
+  assert.equal(r.islandCount, 0)
+  // An upside-down wedge with 56° sides: held along its sides, not only under its narrow base.
+  const wedge = (() => {
+    const sh = new Shape()
+    sh.moveTo(-5, 0)
+    sh.lineTo(5, 0)
+    sh.lineTo(25, 30)
+    sh.lineTo(-25, 30)
+    sh.closePath()
+    const g = new ExtrudeGeometry(sh, { depth: 20, bevelEnabled: false })
+    return solid(g, Math.PI / 2)
+  })()
+  const w = sliceSupported({ printer, settings, softwareVersion: 't' }, wedge, on)
+  let high = 0
+  for (let i = 0; i < w.support!.spots.length; i += 4) if (w.support!.spots[i + 2]! > 8) high++
+  assert.ok(high > 10, `sides held (${high})`)
+  assert.equal(w.islandCount, 0)
+  // With a low angle limit it stands on its base alone, and that is pointed out.
+  const steep = sliceSupported({ printer, settings, softwareVersion: 't' }, wedge, { ...on, angle: 25 })
+  assert.equal(steep.support!.narrow, true)
+  console.log(`    tiny lip left alone, shelf held by ${shelf}; wedge sides held by ${high}`)
 }
 // The printer's picture goes into the header without touching anything else.
 {
