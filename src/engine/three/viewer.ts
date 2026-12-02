@@ -695,7 +695,7 @@ export class Viewer {
   /** Height above the plate printed so far (mm); null shows the whole print. */
   private printedTo: number | null = null
   private printedView: THREE.Group | null = null
-  private printedMats = new Map<THREE.Material, THREE.Plane[] | null>()
+  private printedMats = new Map<THREE.Material, { planes: THREE.Plane[] | null; side: THREE.Side }>()
   private below = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)
   private above = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
 
@@ -716,7 +716,11 @@ export class Viewer {
       this.printedView.traverse((o) => ((o as THREE.Mesh).material as THREE.Material | undefined)?.dispose?.())
       this.printedView = null
     }
-    for (const [m, was] of this.printedMats) m.clippingPlanes = was
+    for (const [m, was] of this.printedMats) {
+      m.clippingPlanes = was.planes
+      m.side = was.side
+      m.needsUpdate = true
+    }
     this.printedMats.clear()
     if (h === null || !root) return
     root.updateMatrixWorld(true)
@@ -724,15 +728,18 @@ export class Viewer {
     const plate = this.supportView ? 0 : new THREE.Box3().setFromObject(root, true).min.z
     this.below.constant = plate + h
     this.above.constant = -(plate + h)
-    const cap = new THREE.MeshBasicMaterial({ color: this.accent, side: THREE.BackSide, clippingPlanes: [this.below], polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, toneMapped: false })
+    const cap = new THREE.MeshBasicMaterial({ color: this.accent, side: THREE.BackSide, clippingPlanes: [this.below], polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4, toneMapped: false })
     const ghost = new THREE.MeshBasicMaterial({ color: 0x9fb3c8, transparent: true, opacity: 0.1, depthWrite: false, clippingPlanes: [this.above], toneMapped: false })
     const g = new THREE.Group()
     root.traverse((o) => {
       const m = o as THREE.Mesh
       if (!m.isMesh || (!m.visible && root !== this.supportView)) return
       for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
-        if (!this.printedMats.has(mat)) this.printedMats.set(mat, mat.clippingPlanes)
+        if (!this.printedMats.has(mat)) this.printedMats.set(mat, { planes: mat.clippingPlanes, side: mat.side })
         mat.clippingPlanes = [this.below]
+        // Outsides only, so the filled cut shows through the opening.
+        mat.side = THREE.FrontSide
+        mat.needsUpdate = true
       }
       for (const mat of [cap, ghost]) {
         const copy = new THREE.Mesh(m.geometry, mat)

@@ -25,6 +25,8 @@ export interface RaftShape {
   cell: number
 }
 
+import { ShapeUtils, Vector2 } from 'three'
+
 type Pt = [number, number]
 type Push = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number) => void
 
@@ -45,6 +47,36 @@ function prism(push: Push, poly: Pt[], z0: number, z1: number, cut = false) {
     tri(ax, ay, z0, bx, by, z0, bx, by, z1)
     tri(ax, ay, z0, bx, by, z1, ax, ay, z1)
   }
+}
+
+/**
+ * Closed plate over a convex polygon (counter-clockwise) with round holes right through it. Real
+ * faces with openings, so the 3D view shows the holes as the printer will make them.
+ */
+function plate(push: Push, poly: Pt[], holes: Pt[][], z0: number, z1: number) {
+  if (!holes.length) return prism(push, poly, z0, z1)
+  const all = [poly, ...holes].flat()
+  const faces = ShapeUtils.triangulateShape(
+    poly.map(([x, y]) => new Vector2(x, y)),
+    holes.map((h) => h.map(([x, y]) => new Vector2(x, y))),
+  )
+  for (const [i, j, k] of faces) {
+    let a = all[i]!, b = all[j]!
+    const c = all[k]!
+    if ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0) [a, b] = [b, a]
+    push(a[0], a[1], z1, b[0], b[1], z1, c[0], c[1], z1)
+    push(a[0], a[1], z0, c[0], c[1], z0, b[0], b[1], z0)
+  }
+  const wall = (ring: Pt[], out: boolean) => {
+    for (let i = 0; i < ring.length; i++) {
+      let a = ring[i]!, b = ring[(i + 1) % ring.length]!
+      if (!out) [a, b] = [b, a]
+      push(a[0], a[1], z0, b[0], b[1], z0, b[0], b[1], z1)
+      push(a[0], a[1], z0, b[0], b[1], z1, a[0], a[1], z1)
+    }
+  }
+  wall(poly, true)
+  for (const h of holes) wall(h, false)
 }
 
 const circle = (x: number, y: number, r: number, n = 14): Pt[] =>
@@ -128,7 +160,7 @@ export function buildRaft(push: Push, feet: { x: number; y: number; r: number }[
     const slope = Math.tan((Math.max(0, Math.min(60, s.slope)) * Math.PI) / 180)
     const inset = Math.min(s.margin * 0.8, slope * T)
     const steps = inset > 0.02 ? Math.max(1, Math.round(T / 0.1)) : 1
-    for (let i = 0; i < steps; i++) prism(push, grownHull(pts, s.margin - inset * (1 - (i + 1) / steps)), (i / steps) * T, ((i + 1) / steps) * T)
+    const holes: Pt[][] = []
     if (s.type === 'holes') {
       const inside = grownHull(pts, s.margin - inset)
       const r = Math.max(0.5, (s.cell - s.bar) / 2)
@@ -143,9 +175,10 @@ export function buildRaft(push: Push, feet: { x: number; y: number; r: number }[
             return ((x - px) * -(qy - py) + (y - py) * (qx - px)) / len > r + s.bar
           })
           // A foot over a hole would have nothing to stand on.
-          if (keep && feet.every((f) => Math.hypot(f.x - x, f.y - y) > r + f.r * 0.9)) prism(push, circle(x, y, r), 0, T, true)
+          if (keep && feet.every((f) => Math.hypot(f.x - x, f.y - y) > r + f.r * 0.9)) holes.push(circle(x, y, r))
         }
     }
+    for (let i = 0; i < steps; i++) plate(push, grownHull(pts, s.margin - inset * (1 - (i + 1) / steps)), holes, (i / steps) * T, ((i + 1) / steps) * T)
     return
   }
   const w = s.bar / 2

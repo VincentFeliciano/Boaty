@@ -1,7 +1,7 @@
 // Run with: node tests/resinLoads.test.mts
 // Supports hold what pulls on them, start at the lowest point, and waste nothing.
 import assert from 'node:assert/strict'
-import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, SphereGeometry } from 'three'
+import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, Euler, Matrix4, SphereGeometry, Vector3 } from 'three'
 import { BIG_PREVIEW, setGooPreviews, SMALL_PREVIEW } from '../src/engine/resin/goo.ts'
 import { buckleRadius, SAFETY, sections, tipLoads } from '../src/engine/resin/loads.ts'
 import { sliceSupported } from '../src/engine/resin/pipeline.ts'
@@ -64,6 +64,42 @@ for (const [name, p] of Object.entries(models)) {
       for (let i = 0; i < s.contacts.length; i += 2) for (let q = 0; q < low.length; q += 2) near = Math.min(near, Math.hypot(s.contacts[i]! - low[q]!, s.contacts[i + 1]! - low[q + 1]!))
       assert.ok(near < 0.6, `${name} ${style}: lowest point is ${near} mm from a support`)
     }
+}
+// Tips sit on flat ground, clear of edges, so they snap off without taking the print with them.
+{
+  const R = new Matrix4().makeRotationFromEuler(new Euler(0.5, 0.4, 0))
+  const g = new BoxGeometry(30, 20, 12).toNonIndexed().applyMatrix4(R)
+  g.computeBoundingBox()
+  const dz = -g.boundingBox!.min.z
+  g.translate(0, 0, dz)
+  const p = new Float32Array(g.getAttribute('position').array)
+  const back = R.clone().invert()
+  for (const style of ['pins', 'organic'] as const) {
+    const r = sliceSupported({ printer, settings, softwareVersion: 't' }, p, { ...DEFAULT_SUPPORTS, enabled: true, style, lift: 6 })
+    const s = r.support!
+    assert.equal(r.islandCount, 0)
+    const tip = DEFAULT_SUPPORTS.tip / 2
+    let onEdge = 0
+    for (let i = 0; i < s.contacts.length; i += 2) {
+      const x = s.contacts[i]!, y = s.contacts[i + 1]!
+      // A box is convex: the tip touches its lowest surface there.
+      let z = Infinity
+      for (let t = 0; t < p.length; t += 9) {
+        const [ax, ay, az, bx, by, bz, cx, cy, cz] = p.subarray(t, t + 9) as unknown as number[]
+        const d = (by! - cy!) * (ax! - cx!) + (cx! - bx!) * (ay! - cy!)
+        if (Math.abs(d) < 1e-12) continue
+        const l1 = ((by! - cy!) * (x - cx!) + (cx! - bx!) * (y - cy!)) / d, l2 = ((cy! - ay!) * (x - cx!) + (ax! - cx!) * (y - cy!)) / d
+        if (l1 < 0 || l2 < 0 || l1 + l2 > 1) continue
+        z = Math.min(z, l1 * az! + l2 * bz! + (1 - l1 - l2) * cz!)
+      }
+      const v = new Vector3(x, y, z - dz).applyMatrix4(back)
+      const room = [15 - Math.abs(v.x), 10 - Math.abs(v.y), 6 - Math.abs(v.z)].sort((a, b) => a - b)[1]!
+      if (room < tip + 0.3) onEdge++
+    }
+    console.log(`    tilted box ${style}: ${s.count} tips, ${onEdge} near an edge`)
+    // Only the lowest corner, which has to be held.
+    assert.ok(onEdge <= 1, `${style}: ${onEdge} tips on edges`)
+  }
 }
 // The printer's picture goes into the header without touching anything else.
 {

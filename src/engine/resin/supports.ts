@@ -455,11 +455,82 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   const inHole = (x: number, y: number) => holes.some((d) => Math.hypot(x - d.x, y - d.y) <= d.r + tipR + 0.3)
   const blocks = s.block ?? []
   const blocked = (x: number, y: number, z: number) => blocks.some((b) => Math.hypot(x - b.x, y - b.y, z - (b.z - minZ + lift)) < b.r)
-  const add = (x: number, y: number, z: number, n: V3, hits: Hit[], force = false, size = 1) => {
+  // ---- Flat ground for every tip ----
+  // A tip on an edge, a ridge or a bump tears a piece of the print off with it. Around each tip a
+  // ring as wide as the tip plus a margin has to lie on one plane, so it snaps off cleanly.
+  const clearR = tipR + 0.5
+  const flatTol = 0.04 + 0.08 * clearR
+  const RING: [number, number][] = []
+  for (let i = 0; i < 6; i++) RING.push([Math.cos((i * Math.PI) / 3) * tipR, Math.sin((i * Math.PI) / 3) * tipR])
+  for (let i = 0; i < 12; i++) RING.push([Math.cos(((i + 0.5) * Math.PI) / 6) * clearR, Math.sin(((i + 0.5) * Math.PI) / 6) * clearR])
+  /** The surface facing down through (x, y) nearest height z. */
+  const under = (hits: Hit[], z: number, most = Infinity) => {
+    let best: Hit | null = null
+    for (const h of hits) if (h.nz < -0.05 && Math.abs(h.z - z) <= most && (!best || Math.abs(h.z - z) < Math.abs(best.z - z))) best = h
+    return best
+  }
+  /** How far the ground around a tip at (x, y, z) strays from flat (mm); Infinity at an edge. */
+  const unevenAt = (x: number, y: number, h: Hit) => {
+    let worst = 0
+    for (const [dx, dy] of RING) {
+      const want = h.z - (h.nx * dx + h.ny * dy) / h.nz
+      const o = under(cols.hits(x + dx, y + dy), want, 0.6)
+      if (!o) return Infinity
+      worst = Math.max(worst, Math.abs(o.z - want) * -h.nz, (1 - (o.nx * h.nx + o.ny * h.ny + o.nz * h.nz)) * clearR)
+      if (worst > flatTol * 3) return worst
+    }
+    return worst
+  }
+  /**
+   * The flattest spot close to (x, y, z). Spots that must be held (lowest points, islands) only move
+   * where the model is barely higher; they stay put if nothing near is flat. Others are left out.
+   */
+  const settle = (x: number, y: number, z: number, force: boolean): { x: number; y: number; h: Hit; hits: Hit[] } | null => {
+    const hits = cols.hits(x, y)
+    const h0 = under(hits, z, 0.05)
+    const u0 = h0 ? unevenAt(x, y, h0) : Infinity
+    if (u0 <= flatTol) return { x, y, h: h0!, hits }
+    let rough: { x: number; y: number; h: Hit; hits: Hit[] } | null = h0 && u0 < Infinity ? { x, y, h: h0, hits } : null, roughest = u0
+    // A spot that must be held stays under the tip: it only slides within the tip itself.
+    const reach = force ? tipR * 0.8 : Math.max(clearR, spacing * 0.35)
+    let best: { x: number; y: number; h: Hit; hits: Hit[] } | null = null, score = Infinity
+    for (const [ring, n] of [[1 / 3, 8], [2 / 3, 12], [1, 16]] as const)
+      for (let i = 0; i < n; i++) {
+        const a = ((i + ring) / n) * Math.PI * 2
+        const cx = x + Math.cos(a) * reach * ring, cy = y + Math.sin(a) * reach * ring
+        if (inHole(cx, cy)) continue
+        const hs = cols.hits(cx, cy)
+        const h = under(hs, z, force ? 0.06 : reach)
+        if (!h || h.nz > -cosLimit * 0.7 || (force ? false : h.z < z - reach) || blocked(cx, cy, h.z)) continue
+        const u = unevenAt(cx, cy, h)
+        if (u < roughest) (roughest = u), (rough = { x: cx, y: cy, h, hits: hs })
+        if (u > flatTol) continue
+        const sc = u + Math.hypot(cx - x, cy - y) * 0.01 + Math.abs(h.z - z) * 0.05
+        if (sc < score) (score = sc), (best = { x: cx, y: cy, h, hits: hs })
+      }
+    if (best) return best
+    // Nothing flat close by: left out where others hold the area, else the least rough spot.
+    if (!force) return rough && !pins.some((q) => Math.hypot(q.c.x - x, q.c.y - y) < spacing * 1.2 && Math.abs(q.c.z - z) < spacing) ? rough : null
+    return force && h0 ? { x, y, h: h0, hits } : force ? { x, y, h: { z, nx: 0, ny: 0, nz: -1 }, hits } : null
+  }
+
+  /** `must`: a lowest point, which starts in mid-air: held even where nothing near is flat. */
+  const add = (x: number, y: number, z: number, n: V3, hits: Hit[], force = false, size = 1, must = false) => {
     if (pins.length >= MAX_SUPPORTS || (flat && z < 0.6)) return
     if (!force && (taken(x, y, z) || inHole(x, y) || blocked(x, y, z))) return
     // Buried in another part of the model (overlapping shells): nothing to hold up.
     if (inside(x, y, z - 0.02)) return
+    if (!s.fixed) {
+      const at = settle(x, y, z, force || must)
+      if (!at) return
+      if (at.x !== x || at.y !== y) {
+        if (!force && taken(at.x, at.y, at.h.z)) return
+        ;({ x, y } = at)
+        z = at.h.z
+        hits = at.hits
+        if (n !== DOWN) n = { x: at.h.nx, y: at.h.ny, z: at.h.nz }
+      }
+    }
     const pin = route({ x, y, z }, n, hits, s.anchors && !flat && z < lift + 2, force, size)
     if (!pin) {
       noRoom.push({ x, y, z })
@@ -512,7 +583,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     const at = hits.filter((h) => Math.abs(h.z - vz[i]!) < 0.02)
     if (at.length && at.every((h) => h.nz > 0)) continue
     // Even on a spot to keep clear: without it the first layers of the model stick to the film.
-    add(vx[i]!, vy[i]!, vz[i]!, DOWN, hits, !pins.length && !inHole(vx[i]!, vy[i]!))
+    add(vx[i]!, vy[i]!, vz[i]!, DOWN, hits, !pins.length && !inHole(vx[i]!, vy[i]!), 1, true)
   }
 
   // 2. Along sharp edges with the model rising on both sides (the bottom edge of a tilted part).
