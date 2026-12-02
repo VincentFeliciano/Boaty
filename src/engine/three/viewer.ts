@@ -198,6 +198,7 @@ export class Viewer {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.localClippingEnabled = true
     container.appendChild(this.renderer.domElement)
 
     this.scene.background = new THREE.Color('#0D0F13')
@@ -687,6 +688,61 @@ export class Viewer {
     this.model.visible = false
     this.gizmo.getHelper().visible = false
     this.supportView = g
+    this.scene.add(g)
+    this.showPrinted()
+  }
+
+  /** Height above the plate printed so far (mm); null shows the whole print. */
+  private printedTo: number | null = null
+  private printedView: THREE.Group | null = null
+  private printedMats = new Map<THREE.Material, THREE.Plane[] | null>()
+  private below = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)
+  private above = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
+
+  /**
+   * Shows the print as far as layer height `h` (mm above the plate): solid up to there with the cut
+   * face filled, the rest as a faint ghost. Null shows it whole again.
+   */
+  setPrintedTo(h: number | null) {
+    this.printedTo = h
+    this.showPrinted()
+  }
+
+  private showPrinted() {
+    const h = this.printedTo
+    const root = this.supportView ?? this.model
+    if (this.printedView) {
+      this.scene.remove(this.printedView)
+      this.printedView.traverse((o) => ((o as THREE.Mesh).material as THREE.Material | undefined)?.dispose?.())
+      this.printedView = null
+    }
+    for (const [m, was] of this.printedMats) m.clippingPlanes = was
+    this.printedMats.clear()
+    if (h === null || !root) return
+    root.updateMatrixWorld(true)
+    // The plate: under the supports, or the bottom of a model printed flat on it.
+    const plate = this.supportView ? 0 : new THREE.Box3().setFromObject(root, true).min.z
+    this.below.constant = plate + h
+    this.above.constant = -(plate + h)
+    const cap = new THREE.MeshBasicMaterial({ color: this.accent, side: THREE.BackSide, clippingPlanes: [this.below], polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, toneMapped: false })
+    const ghost = new THREE.MeshBasicMaterial({ color: 0x9fb3c8, transparent: true, opacity: 0.1, depthWrite: false, clippingPlanes: [this.above], toneMapped: false })
+    const g = new THREE.Group()
+    root.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh || (!m.visible && root !== this.supportView)) return
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+        if (!this.printedMats.has(mat)) this.printedMats.set(mat, mat.clippingPlanes)
+        mat.clippingPlanes = [this.below]
+      }
+      for (const mat of [cap, ghost]) {
+        const copy = new THREE.Mesh(m.geometry, mat)
+        copy.matrixAutoUpdate = false
+        copy.matrix.copy(m.matrixWorld)
+        copy.raycast = () => {}
+        g.add(copy)
+      }
+    })
+    this.printedView = g
     this.scene.add(g)
   }
 

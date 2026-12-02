@@ -9,7 +9,7 @@ import { setFavsOnly, setQuery, toggleFav } from '../features/models/store.svelt
 import { browser as browserState } from '../stores/browser.svelte'
 import { bar, refreshPrinters, setBarHidden, togglePrinter } from '../features/printers/status.svelte'
 import { activeParts, addShape, setTool, setSizeUnit, scaleBy, moveBy, rotateBy, undo, redo, setUniform, setDimension, writeTextOnPart, setPartColor, alignParts, splitToFit, combineParts, cutPart, hollowPart, rebuildPart, simplifyPart, smoothPart, undoEdit, arrangePlate, autoOrient, settleModel, setIsolate, splitIntoParts, checkNow, getViewer, duplicatePart, exportActive, focusMark, openModelFile, repairActive, selectPart, setXForm, ws } from '../features/workspace/store.svelte'
-import { addSupports, goStep, removeSupports, type ResinStep, autoPrepare, drainCups, pickOrientation, resetSupports, zoomLayer, dabLayers, undoLayerEdit, clickIsland, deleteIsland, choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel, setSetting as setResinSetting } from '../features/slicing/resin.svelte'
+import { addSupports, goStep, removeSupports, type ResinStep, autoPrepare, drainCups, pickOrientation, resetSupports, zoomLayer, dabLayers, undoLayerEdit, clickIsland, deleteIsland, choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel, showLayer, setSetting as setResinSetting } from '../features/slicing/resin.svelte'
 import { draw as drawPicks, pick, startPick, stopPick, editSupports, automaticSupports, onResinPick, undoPick } from '../features/slicing/resinPick.svelte'
 import { chooseGcodeFolder, chooseMachine, clearOverrides, folderLabel, importFrom, installEngine, loadCatalog, openPrinterEditor, restartPlayback, saveGcode, seekPlayback, setPlaySpeed, setPreset, setPreviewLayer, sl, slice, togglePlayback } from '../features/slicing/store.svelte'
 import { BED, addModifier, closeModel, plateForSlicing } from '../features/workspace/store.svelte'
@@ -98,6 +98,12 @@ async function showResinEdit(what: string) {
       const built = resin.built?.count
       await sliceResinModel()
       console.log(`resin add then slice: built=${built} sliced=${resin.result?.support?.count}`)
+    }
+    if (how === 'layer') {
+      await addSupports()
+      await sliceResinModel()
+      await new Promise((r) => setTimeout(r, 300))
+      showLayer(Math.round((resin.result?.layers ?? 0) * 0.55))
     }
     if (how === 'hand') {
       await addSupports()

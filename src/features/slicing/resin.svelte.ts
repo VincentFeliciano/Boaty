@@ -104,6 +104,8 @@ export const resin = $state({
   savedPath: null as string | null,
   saveError: null as string | null,
   layer: 0,
+  /** The 3D view follows the layer slider. */
+  cut3d: true,
   layerUrl: null as string | null,
   /** Layer preview: zoom, drawn large, and how many edits were made by hand. */
   layerZoom: 1,
@@ -633,6 +635,7 @@ export function clearResult() {
   parts = null
   supportPreview = null
   getViewer()?.setSupports(null)
+  getViewer()?.setPrintedTo(null)
   slicedAt = null
   resin.island = -1
   getViewer()?.setIslands(null, null)
@@ -1003,6 +1006,8 @@ export function showLayer(n: number) {
   if (!parts || !r) return
   n = Math.max(0, Math.min(r.layers - 1, Math.round(n)))
   resin.layer = n
+  // The 3D view printed as far as this layer, to see both together.
+  if (resin.cut3d) getViewer()?.setPrintedTo((n + 1) * r.layerHeight)
   const rec = parts[n + 1]
   if (!rec) return
   const image = layerImage(rec)
