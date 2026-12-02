@@ -56,6 +56,11 @@ export interface SupportSettings {
   onModel: boolean
   /** Supports along sharp lower edges. */
   edges: boolean
+  /**
+   * Starter bump: where the model starts on an edge or a point, a small pip there for the first
+   * support to hold, so the first layers start flat. Sanded off after printing.
+   */
+  starter: boolean
   /** Thicker supports under the lowest couple of millimetres, which take the first hard pulls. */
   anchors: boolean
   /** Cross-braces between tall neighbours. */
@@ -94,6 +99,7 @@ export const DEFAULT_SUPPORTS: SupportSettings = {
   avoid: true,
   onModel: true,
   edges: true,
+  starter: true,
   anchors: true,
   brace: true,
   foot: 0,
@@ -133,6 +139,8 @@ export interface SupportResult {
   lift: number
   /** The hardest-pulled tip: share of what it holds that the estimated pull takes (0 = not worked out). */
   load: number
+  /** Where a starter bump was added (model coordinates), if one was. */
+  starter: V3 | null
 }
 
 const SIDES = 8
@@ -598,6 +606,38 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   for (let t = 0; t < vid.length; t += 3)
     for (let v = 0; v < 3; v++)
       for (let u = 0; u < 3; u++) if (u !== v) low[vid[t + v]!] = Math.min(low[vid[t + v]!]!, vz[vid[t + u]!]!)
+  // 0. Starter bump: a model that starts on an edge or a point would start as a sliver that warps.
+  //    A small pip under that lowest point starts it flat; the first support holds the pip.
+  let starter: V3 | null = null
+  const BUMP = 0.6
+  const bumpR = clearR
+  if (s.starter !== false && !flat && vz.length) {
+    let k = 0
+    for (let i = 1; i < vz.length; i++) if (vz[i]! < vz[k]!) k = i
+    const z = vz[k]!
+    // Starts on a flat face already (its corner may be the lowest point): no bump needed.
+    let x0 = vx[k]!, x1 = x0, y0 = vy[k]!, y1 = y0
+    for (let i = 0; i < vz.length; i++)
+      if (vz[i]! < z + 0.03) {
+        x0 = Math.min(x0, vx[i]!)
+        x1 = Math.max(x1, vx[i]!)
+        y0 = Math.min(y0, vy[i]!)
+        y1 = Math.max(y1, vy[i]!)
+      }
+    const face = Math.min(x1 - x0, y1 - y0) > bumpR * 3
+    // Along a bottom edge (a round base lying down), the middle of it.
+    for (let i = 0; i < vz.length; i++)
+      if (vz[i]! < z + 0.03 && Math.hypot(vx[i]! - (x0 + x1) / 2, vy[i]! - (y0 + y1) / 2) < Math.hypot(vx[k]! - (x0 + x1) / 2, vy[k]! - (y0 + y1) / 2)) k = i
+    let x = vx[k]!, y = vy[k]!
+    const mx = (x0 + x1) / 2, my = (y0 + y1) / 2
+    if (under(cols.hits(mx, my), z, 0.03)) (x = mx), (y = my)
+    // A point or a line starts as a sliver, however smooth it is there.
+    if (!face && !inHole(x, y) && z - BUMP - RAFT > 1) {
+      starter = { x, y, z: z - BUMP }
+      if (auto) add(x, y, z - BUMP, DOWN, cols.hits(x, y), true, 1, true)
+    }
+  }
+
   // Lowest of all first: the print starts there, and a higher one close by can't hold that.
   const lows = auto ? vx.map((_, i) => i).filter((i) => low[i]! >= vz[i]! - 1e-4).sort((a, b) => vz[a]! - vz[b]!) : []
   for (const i of lows) {
@@ -854,6 +894,8 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     bar: clamp(s.raftBar, 0.4, 5),
     cell: clamp(s.raftCell, 1.5, 25),
   })
+  // Wide and flat underneath for the tip, narrower where it runs up into the model.
+  if (starter) cone(t, starter, bumpR, { ...starter, z: starter.z + BUMP + 0.4 }, bumpR * 0.7)
   const supports = t.out()
   const positions = new Float32Array(p.length + supports.length)
   positions.set(p)
@@ -865,7 +907,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     contacts[i * 2 + 1] = q.c.y
     spots.set([q.c.x, q.c.y, q.c.z + minZ - lift, q.k], i * 4)
   })
-  return { positions, supports, count: pins.length, onModel, missed, lift, contacts, spots, load }
+  return { positions, supports, count: pins.length, onModel, missed, lift, contacts, spots, load, starter: starter && { x: starter.x, y: starter.y, z: starter.z + minZ - lift } }
 }
 
 function faceNormal(p: Float32Array, v: number): V3 {

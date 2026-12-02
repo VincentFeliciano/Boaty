@@ -101,6 +101,31 @@ for (const [name, p] of Object.entries(models)) {
     assert.ok(onEdge <= 1, `${style}: ${onEdge} tips on edges`)
   }
 }
+// Starter bump: a model that starts on a line or a point gets a small pip there; a flat base doesn't.
+{
+  const lying = (() => {
+    const g = new CylinderGeometry(10, 10, 30, 48).toNonIndexed()
+    g.rotateZ(Math.PI / 2)
+    g.translate(0, 0, 10)
+    return new Float32Array(g.getAttribute('position').array)
+  })()
+  const on = { ...DEFAULT_SUPPORTS, enabled: true, lift: 8 }
+  const r = sliceSupported({ printer, settings, softwareVersion: 't' }, lying, on)
+  const b = r.support!.starter!
+  assert.ok(b, 'a round base lying down gets a starter bump')
+  assert.ok(Math.abs(b.x) < 1 && Math.abs(b.y) < 1 && Math.abs(b.z + 0.6) < 0.05, JSON.stringify(b))
+  assert.equal(r.islandCount, 0)
+  const off = sliceSupported({ printer, settings, softwareVersion: 't' }, lying, { ...on, starter: false })
+  assert.equal(off.support!.starter, null)
+  // The pip itself: support solid running up into the model's bottom line.
+  const sup = r.support!.supports
+  let up = 0
+  for (let i = 0; i < sup.length; i += 3) if (Math.hypot(sup[i]!, sup[i + 1]!) < 0.8) up = Math.max(up, sup[i + 2]!)
+  assert.ok(up > 8.2, `pip reaches ${up}`)
+  const flat = sliceSupported({ printer, settings, softwareVersion: 't' }, solid(new BoxGeometry(20, 20, 4)), on)
+  assert.equal(flat.support!.starter, null, 'a flat base needs none')
+  console.log('    starter bump: under the middle of a round base, none on a flat one')
+}
 // The printer's picture goes into the header without touching anything else.
 {
   const r = sliceSupported({ printer, settings, softwareVersion: 't' }, models['cone on its point'], { ...DEFAULT_SUPPORTS, enabled: true })
