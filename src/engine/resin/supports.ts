@@ -379,6 +379,29 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     }
     return w > 0
   }
+  /**
+   * Whether a strand from a to b keeps `gap` mm of air to the model all round (above, below and to
+   * every side), so it never runs along a curve of the model. Near its ends, where it meets a tip or
+   * the web, the gap eases off.
+   */
+  const AROUND: V3[] = []
+  for (const [x, y, z] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1], [1, 1, 1], [1, 1, -1], [1, -1, 1], [1, -1, -1], [-1, 1, 1], [-1, 1, -1], [-1, -1, 1], [-1, -1, -1]] as const) {
+    const l = Math.hypot(x, y, z)
+    AROUND.push({ x: x / l, y: y / l, z: z / l })
+  }
+  const gapClear = (a: V3, b: V3, r: number, gap: number) => {
+    const len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
+    const n = Math.max(2, Math.ceil(len / 0.4))
+    for (let i = 0; i <= n; i++) {
+      const k = i / n
+      const x = a.x + (b.x - a.x) * k, y = a.y + (b.y - a.y) * k, z = a.z + (b.z - a.z) * k
+      if (inside(x, y, z)) return false
+      const g = r + Math.min(gap, Math.min(k, 1 - k) * len * 0.8)
+      if (g < 0.05) continue
+      for (const d of AROUND) if (inside(x + d.x * g, y + d.y * g, z + d.z * g)) return false
+    }
+    return true
+  }
   /** Whether a straight bar fits, up to the share `upTo` of its length. */
   const barClear = (a: V3, b: V3, r: number, upTo = 1) => {
     const n = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 0.5))
@@ -425,7 +448,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
             const a = (q / 16) * Math.PI * 2
             const f = { x: e.x + Math.cos(a) * len, y: e.y + Math.sin(a) * len, z: e.z - len }
             if (apart && pins.some((o) => o.base === 0 && Math.abs(o.f.x - f.x) < apart && Math.abs(o.f.y - f.y) < apart)) continue
-            if (columnClear(f.x, f.y, f.z, sr) && barClear(f, e, sr * 0.8, 0.95)) return { c, e, f, base: 0, tr, sr, k, pull: 0 }
+            if (columnClear(f.x, f.y, f.z, sr) && gapClear(f, e, sr, 0.8)) return { c, e, f, base: 0, tr, sr, k, pull: 0 }
           }
         }
     }
@@ -766,10 +789,8 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     if (web) {
       // Ones that stand on the model can hang on the web instead.
       const want = pins.filter((q) => q.base === 0 || q.e.z - RAFT > 4)
-      const clearOf = (a: V3, b: V3, r: number) => {
-        const up = (v: V3, d: number) => ({ x: v.x, y: v.y, z: v.z + d })
-        return barClear(a, b, r + 0.35, 0.9) && barClear(up(a, r + 0.3), up(b, r + 0.3), 0, 0.9)
-      }
+      // A good millimetre of air between every strand and the model, so none hugs a curve of it.
+      const clearOf = (a: V3, b: V3, r: number) => gapClear(a, b, r, 1)
       const strand = clamp(s.webStrand ?? 0.8, 0.4, 3) / 2
       const slim = (q: Pin) => Math.max(q.tr, Math.min(q.sr * 0.8, strand * 1.1))
       const w = voronoiWeb(
