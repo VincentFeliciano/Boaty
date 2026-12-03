@@ -88,6 +88,7 @@ async function showResinEdit(what: string) {
     if (how === 'slime') {
       setSupport('style', 'organic')
       setSupport('pattern', 'slime')
+      setSupport('lift', 15)
       await addSupports()
       console.log(`resin slime: ${resin.built?.count} error=${resin.error}`)
     }

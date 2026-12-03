@@ -1002,10 +1002,14 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
       const slim = (q: Pin) => Math.max(q.tr, Math.min(q.sr * 0.8, strand * 1.1))
       const w = voronoiWeb(
         want.map((q) => ({ ...q.e, r: slim(q), tr: q.tr, pull: q.pull })),
-        // Slime: wide, puddled feet, as if it ran down onto the raft.
-        { cell: clamp(s.webCell ?? 5.5, 2.5, 15), strand, fill: s.webFill ?? 'balanced', raft: RAFT, clear: clearOf, column: columnClear, flare: slime ? (r) => footR(r) * 1.5 : footR },
+        { cell: clamp(s.webCell ?? 5.5, 2.5, 15), strand, fill: s.webFill ?? 'balanced', raft: RAFT, clear: clearOf, column: columnClear, flare: footR },
       )
-      strands.push(...(slime ? slimeStrands(w.strands, { raft: RAFT, cell: clamp(s.webCell ?? 5.5, 2.5, 15), clear: clearOf }) : w.strands))
+      if (slime) {
+        const g = slimeStrands(w.strands, { raft: RAFT, cell: clamp(s.webCell ?? 5.5, 2.5, 15), clear: clearOf, column: columnClear, feet: w.feet })
+        strands.push(...g.strands)
+        // The raft reaches out under every anchor line.
+        for (const f of g.feet) posts.push({ x: f.x, y: f.y, top: RAFT, r: f.r })
+      } else strands.push(...w.strands)
       for (const f of w.feet) posts.push({ x: f.x, y: f.y, top: f.z, r: f.r })
       const hung = new Set(want.filter((_, i) => w.held[i]))
       for (const q of hung) {
@@ -1027,7 +1031,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
       strands.push(post)
     }
     if (!web) strands.push(...weaveStrands(posts, RAFT, s.weave ?? 'medium', barClear))
-    meltStrands(strands, RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v), web ? (slime ? 0.4 : 0.1) + 0.24 * clamp(s.webBlend ?? 0.5, 0, 1) : undefined)
+    meltStrands(strands, RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v), web ? (slime ? 0.2 : 0.1) + 0.24 * clamp(s.webBlend ?? 0.5, 0, 1) : undefined)
   } else for (const q of left) {
     posts.push({ x: q.f.x, y: q.f.y, top: q.f.z, r: q.sr })
     tip(t, q, depth, s.tipShape)

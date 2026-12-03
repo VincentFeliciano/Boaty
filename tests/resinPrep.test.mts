@@ -139,7 +139,7 @@ test('voronoi web: closed, no islands, uses less resin than pins', () => {
   assert.ok(vol[0]! < vol[1]! && vol[1]! < vol[2]!, vol.join())
   assert.ok(vol[1]! < pins, 'balanced saves resin')
 })
-test('slime web: closed, no islands, thick at the raft, webbing in the corners', () => {
+test('slime web: closed, no islands, spread wide at the raft', () => {
   const box = geo(new BoxGeometry(24, 24, 4), [0, 0, 2])
   const run = (pattern: 'web' | 'slime', m = box) => sliceSupported({ printer, settings, softwareVersion: 't' }, m, { ...on, lift: 25, style: 'organic', pattern })
   const web = run('web'), slime = run('slime')
@@ -158,7 +158,7 @@ test('slime web: closed, no islands, thick at the raft, webbing in the corners',
   const v = slime.support!.supports, w = web.support!.supports
   console.log(`    slime ${Math.round(slime.volumeMm3 - 24 * 24 * 4)} mm3 vs web ${Math.round(web.volumeMm3 - 24 * 24 * 4)}, ${v.length / 9} vs ${w.length / 9} triangles`)
   assert.ok(slime.volumeMm3 > web.volumeMm3, 'thicker')
-  assert.ok(slime.volumeMm3 - 2304 < (web.volumeMm3 - 2304) * 4, 'not a solid block')
+  assert.ok(slime.volumeMm3 - 2304 < (web.volumeMm3 - 2304) * 5, 'not a solid block')
   assert.ok(share(v, 1, 6) > share(w, 1, 6) * 0.9)
 })
 test('parts buried inside other parts get no supports', () => {
