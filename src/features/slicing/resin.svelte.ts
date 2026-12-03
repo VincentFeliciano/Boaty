@@ -96,9 +96,8 @@ export const resin = $state({
   settings: load('birdy.resinSettings', DEFAULT_RESIN),
   supports: { ...DEFAULT_SUPPORTS, ...load<Partial<SupportSettings>>('birdy.resinSupports', {}) } as SupportSettings,
   hollow: { ...DEFAULT_HOLLOW, ...load<Partial<HollowChoice>>('birdy.resinHollow', {}) } as HollowChoice,
-  /** Draw the supports in the 3D view, and upside down, hanging from the build platform as it prints. */
+  /** Draw the supports in the 3D view, on the printer's build platform. */
   showSupports: true,
-  hanging: localStorage.getItem('boaty.resinHanging') === '1',
   slicing: false,
   progress: 0,
   error: null as string | null,
@@ -659,13 +658,7 @@ let supportPreview: { triangles: Float32Array; lift: number } | null = null
 function showSupports() {
   const p = resinPrinter()
   getViewer()?.setPlatform({ w: p.sizeX, d: p.sizeY })
-  getViewer()?.setHanging(resin.hanging)
   getViewer()?.setSupports(resin.showSupports && supportPreview ? supportPreview.triangles : null, supportPreview?.lift ?? 0)
-}
-export function setHanging(on: boolean) {
-  resin.hanging = on
-  localStorage.setItem('boaty.resinHanging', on ? '1' : '0')
-  showSupports()
 }
 export function toggleSupportView(on: boolean) {
   resin.showSupports = on

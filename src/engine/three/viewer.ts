@@ -1,5 +1,8 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { buildPlate } from './buildPlate'
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
@@ -119,6 +122,12 @@ export class Viewer {
   private ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -50000, 50000)
   private camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = this.persp
   private controls: OrbitControls
+  /** Free tumbling for the support view: drag past the top or bottom to turn the print upside down. */
+  private tumble: TrackballControls
+  private tumbling = false
+  private navOn = true
+  /** Reflections for the build platform's metal, made the first time it is drawn. */
+  private metalEnv: THREE.Texture | null = null
   private gizmo: TransformControls
   private bed = new THREE.Group()
   private neon = new THREE.Group()
@@ -172,9 +181,8 @@ export class Viewer {
   private pins = new THREE.Group()
   /** Support preview: the supports plus raised stand-ins of the model's meshes. */
   private supportView: THREE.Group | null = null
-  /** The printer's build platform drawn under the raft (mm), and whether the print is shown hanging from it. */
+  /** The printer's build platform drawn under the raft (mm). */
   private platform: { w: number; d: number } | null = null
-  private hanging = false
   private islandCenters: THREE.Vector3[] = []
   private islandAtInv = new THREE.Matrix4()
   private islandFocus = -1
@@ -228,11 +236,20 @@ export class Viewer {
     this.controls.dampingFactor = 0.12
     this.controls.screenSpacePanning = true
     this.controls.target.set(0, 0, 20)
+    this.tumble = new TrackballControls(this.camera, this.renderer.domElement)
+    // Both share one target, so switching between them never jumps.
+    this.tumble.target = this.controls.target
+    this.tumble.rotateSpeed = 3
+    this.tumble.zoomSpeed = 1.2
+    this.tumble.panSpeed = 0.6
+    this.tumble.dynamicDampingFactor = 0.15
+    this.tumble.keys = ['', '', '']
+    this.tumble.enabled = false
 
     this.gizmo = new TransformControls(this.camera, this.renderer.domElement)
     this.gizmo.setSize(0.85)
     this.gizmo.addEventListener('dragging-changed', (e) => {
-      this.controls.enabled = !e.value
+      this.setNav(!e.value)
       if (e.value) {
         this.onTransformStart?.()
         if (this.target) this.scaleAtStart.copy(this.target.scale)
@@ -267,7 +284,7 @@ export class Viewer {
         if (!this.surfaceTool() || e.button !== 0 || this.preview?.visible) return
         const hit = this.surfaceHit(e.clientX, e.clientY)
         if (!hit) return
-        this.controls.enabled = false
+        this.setNav(false)
         this.surfDrag = true
         canvas.setPointerCapture(e.pointerId)
         this.onSurface?.('down', hit, e)
@@ -282,7 +299,7 @@ export class Viewer {
     const endDrag = (e: PointerEvent) => {
       if (!this.surfDrag) return
       this.surfDrag = false
-      this.controls.enabled = true
+      this.setNav(true)
       this.onSurface?.('up', null, e)
     }
     canvas.addEventListener('pointerup', endDrag)
@@ -397,6 +414,7 @@ export class Viewer {
     this.persp.aspect = w / h
     this.persp.updateProjectionMatrix()
     this.applyOrthoFrustum()
+    this.tumble?.handleResize()
   }
 
   private applyOrthoFrustum() {
@@ -410,7 +428,7 @@ export class Viewer {
 
   private loop = () => {
     this.raf = requestAnimationFrame(this.loop)
-    this.controls.update()
+    ;(this.tumbling ? this.tumble : this.controls).update()
     this.fitDepthRange()
     this.updateMarks()
     this.updateIslands()
@@ -664,9 +682,14 @@ export class Viewer {
   setSupports(triangles: Float32Array | null, lift = 0) {
     if (this.supportView) {
       this.scene.remove(this.supportView)
-      for (const o of this.supportView.children) if (o.userData.own) (o as THREE.Mesh).geometry.dispose()
+      for (const o of this.supportView.children) {
+        if (o.userData.platform) disposeObject(o)
+        else if (o.userData.own) (o as THREE.Mesh).geometry.dispose()
+      }
       this.supportView = null
       if (this.model) this.model.visible = true
+      this.bed.visible = true
+      this.setTumble(false)
       this.gizmo.getHelper().visible = true
     }
     if (!triangles?.length || !this.model) return
@@ -692,24 +715,22 @@ export class Viewer {
     sup.userData.own = true
     g.add(sup)
     if (this.platform) {
-      // The build platform the raft is printed on: a brushed metal slab the size of the printer's plate.
-      const { w, d } = this.platform
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(w, d, 8), new THREE.MeshStandardMaterial({ color: 0xaab0b8, roughness: 0.5, metalness: 0.6 }))
-      slab.position.z = -4.02
-      slab.userData.own = true
-      slab.userData.platform = true
-      g.add(slab)
-    }
-    if (this.hanging) {
-      // Upside down, as it comes out of the vat: the platform on top, the print hanging under it.
-      const top = new THREE.Box3().setFromObject(g, true).max.z
-      g.rotation.x = Math.PI
-      g.position.z = top + 4
+      // The build platform the raft is printed on, in place of the workspace's flat bed.
+      if (!this.metalEnv) {
+        const pm = new THREE.PMREMGenerator(this.renderer)
+        this.metalEnv = pm.fromScene(new RoomEnvironment(), 0.04).texture
+        pm.dispose()
+      }
+      const plate = buildPlate(this.platform.w, this.platform.d, this.metalEnv)
+      plate.userData.platform = true
+      g.add(plate)
+      this.bed.visible = false
     }
     this.model.visible = false
     this.gizmo.getHelper().visible = false
     this.supportView = g
     this.scene.add(g)
+    this.setTumble(true)
     this.showPrinted()
   }
 
@@ -718,9 +739,41 @@ export class Viewer {
     this.platform = size
   }
 
-  /** Shows the print upside down, hanging from the build platform as it does in the printer. */
-  setHanging(on: boolean) {
-    this.hanging = on
+  /** Turns the support view over: looking from the side with the platform on top, as it prints. */
+  turnOver() {
+    if (!this.tumbling) return
+    const t = this.controls.target
+    const dist = this.camera.position.distanceTo(t)
+    this.camera.position.copy(t).add(new THREE.Vector3(0.75, -1, -0.35).normalize().multiplyScalar(dist))
+    this.camera.up.set(0, 0, -1)
+    this.camera.lookAt(t)
+  }
+
+  /** Turns camera dragging on or off, for whichever control is in use. */
+  private setNav(on: boolean) {
+    this.navOn = on
+    ;(this.tumbling ? this.tumble : this.controls).enabled = on
+  }
+
+  /**
+   * The support view tumbles freely, so dragging can turn the print over to see it hanging from
+   * the platform as it prints. Everywhere else the view orbits with Z kept up.
+   */
+  private setTumble(on: boolean) {
+    if (on === this.tumbling) return
+    this.tumbling = on
+    if (on) {
+      this.controls.enabled = false
+      this.tumble.enabled = this.navOn
+      this.tumble.handleResize()
+      return
+    }
+    this.tumble.enabled = false
+    // Stand the camera back upright before the orbit control takes over again.
+    for (const cam of [this.persp, this.ortho]) cam.up.set(0, 0, 1)
+    this.camera.lookAt(this.controls.target)
+    this.controls.enabled = this.navOn
+    this.controls.update()
   }
 
   /** Height above the plate printed so far (mm); null shows the whole print. */
@@ -753,8 +806,7 @@ export class Viewer {
       m.needsUpdate = true
     }
     this.printedMats.clear()
-    // Upside down the cut would run the wrong way: the whole print is shown.
-    if (h === null || !root || (this.hanging && this.supportView)) return
+    if (h === null || !root) return
     root.updateMatrixWorld(true)
     // The plate: under the supports, or the bottom of a model printed flat on it.
     const plate = this.supportView ? 0 : new THREE.Box3().setFromObject(root, true).min.z
@@ -1063,6 +1115,7 @@ export class Viewer {
     const dist = this.camera.position.distanceTo(this.controls.target)
     next.position.copy(this.camera.position)
     next.quaternion.copy(this.camera.quaternion)
+    next.up.copy(this.camera.up)
     if (next === this.ortho) {
       // Match the visible area of the perspective view at the target distance.
       this.orthoHalf = dist * Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2))
@@ -1072,6 +1125,7 @@ export class Viewer {
     this.camera = next
     this.renderPass.camera = next
     this.controls.object = next
+    this.tumble.object = next
     this.gizmo.camera = next
     this.controls.update()
   }
@@ -1134,6 +1188,8 @@ export class Viewer {
     this.ortho.zoom = 1
     this.ortho.position.copy(this.camera.position)
     this.applyOrthoFrustum()
+    // Preset views and Fit stand the view upright again after tumbling.
+    for (const cam of [this.persp, this.ortho]) cam.up.set(0, 0, 1)
     this.camera.lookAt(center)
     this.controls.update()
   }
@@ -1516,6 +1572,8 @@ export class Viewer {
     this.ro.disconnect()
     this.gizmo.dispose()
     this.controls.dispose()
+    this.tumble.dispose()
+    this.metalEnv?.dispose()
     this.composer.dispose()
     this.renderer.dispose()
     this.renderer.domElement.remove()

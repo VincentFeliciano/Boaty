@@ -7,7 +7,7 @@
   import { RAFT_TYPES, type RaftType } from '../../engine/resin/rafts'
   import { SUPPORT_PRESETS, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
   import { activeModel, ws } from '../workspace/store.svelte'
-  import { addSupports, removeSupports, toggleSupportView, setHanging, applySupportPreset, applySupportProfile, clearIslandSupports, deleteSupportProfile, resetSupports, resin, saveSupportProfile, setSupport, supportPresetOf } from './resin.svelte'
+  import { addSupports, removeSupports, toggleSupportView, applySupportPreset, applySupportProfile, clearIslandSupports, deleteSupportProfile, resetSupports, resin, saveSupportProfile, setSupport, supportPresetOf } from './resin.svelte'
   import { automaticSupports, clearPicks, editSupports, pick, startPick, stopPick, undoPick, type PickKind } from './resinPick.svelte'
 
   const sup = $derived(resin.supports)
@@ -61,7 +61,7 @@
     {#if now.starter}<p class="state" title="The model starts on an edge or a point, so a small pip under it starts the first layers flat. The first support holds the pip.">Starter bump under the lowest point: sand it off after printing.</p>{/if}
     {#if now.load > 0}<p class="state" class:weak={now.load > 1 / 1.5} title="Worked out from the hardest pull of any layer leaving the film, and the weight hanging from the plate. An estimate: resins and films differ.">{now.load > 1 / 1.5 ? 'May be too weak' : 'Strong enough'}: the hardest-pulled tip holds <b>{(1 / now.load).toFixed(1)}×</b> the pull expected{now.load > 1 / 1.5 ? '. Tilt the model, hollow it, or pick a heavier strength' : ''}.</p>{/if}
     <label class="check"><input type="checkbox" checked={resin.showSupports} onchange={(e) => toggleSupportView(e.currentTarget.checked)} />Show in 3D</label>
-    {#if resin.showSupports}<label class="check" title="Turns the whole print over, the build platform on top, to see it hanging the way it comes out of the vat"><input type="checkbox" checked={resin.hanging} onchange={(e) => setHanging(e.currentTarget.checked)} />Upside down, as it prints</label>{/if}
+    {#if resin.showSupports}<p class="hint">Drag the view over the top to turn the print upside down and see it hanging from the platform.</p>{/if}
   {:else if any && resin.outdated}
     <p class="hint">Something changed. Update to see the new supports, or just slice: they are made again either way.</p>
   {:else if sup.enabled}
