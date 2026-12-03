@@ -136,7 +136,7 @@
         </select>
       </label>
       {#if sup.style === 'organic'}
-        <label class="field" title="Voronoi web: an open foam of rounded cells that shares the load. Woven posts: a post under each tip, with strands flowing between them.">
+        <label class="field" title="Voronoi web: an open foam of rounded cells that shares the load. Slime web: the same foam made to look like slime, thick at the raft and thinning towards the model, with sagging braces and webbing in the corners. Woven posts: a post under each tip, with strands flowing between them.">
           <span>Pattern</span>
           <select value={sup.pattern ?? 'web'} onchange={(e) => setSupport('pattern', e.currentTarget.value as OrganicPattern)}>
             {#each Object.entries(PATTERNS) as [id, label]}<option value={id}>{label}</option>{/each}

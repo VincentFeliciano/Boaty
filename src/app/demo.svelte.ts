@@ -85,6 +85,12 @@ async function showResinEdit(what: string) {
     setSupport('enabled', false)
     const [, step, how] = what.split('-')
     goStep(step as ResinStep)
+    if (how === 'slime') {
+      setSupport('style', 'organic')
+      setSupport('pattern', 'slime')
+      await addSupports()
+      console.log(`resin slime: ${resin.built?.count} error=${resin.error}`)
+    }
     if (how === 'boost') {
       toggleBoost('adhesion')
       toggleBoost('support')

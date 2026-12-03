@@ -11,9 +11,9 @@ export interface Bead extends P3 {
   r: number
 }
 export type Strand = Bead[]
-/** A foam of rounded cells, or posts with strands woven between them. */
-export type OrganicPattern = 'web' | 'woven'
-export const PATTERNS: Record<OrganicPattern, string> = { web: 'Voronoi web', woven: 'Woven posts' }
+/** A foam of rounded cells, the same foam hanging like slime, or posts with strands woven between them. */
+export type OrganicPattern = 'web' | 'slime' | 'woven'
+export const PATTERNS: Record<OrganicPattern, string> = { web: 'Voronoi web', slime: 'Slime web', woven: 'Woven posts' }
 export type Weave = 'open' | 'medium' | 'dense'
 export const WEAVES: Record<Weave, string> = { open: 'Open', medium: 'Medium', dense: 'Dense' }
 
