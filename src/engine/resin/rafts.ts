@@ -1,11 +1,12 @@
 // Rafts for resin prints: the part that holds every support to the plate. Solid, perforated, or an
 // open lattice (waffle, cross-hatch, honeycomb, beams), all closed solids the slicer merges.
 
-export type RaftType = 'solid' | 'holes' | 'waffle' | 'cross' | 'honeycomb' | 'beams' | 'pads'
+export type RaftType = 'solid' | 'holes' | 'slime' | 'waffle' | 'cross' | 'honeycomb' | 'beams' | 'pads'
 
 export const RAFT_TYPES: Record<RaftType, { label: string; what: string }> = {
   solid: { label: 'Solid', what: 'One plate with a sloped edge to get a scraper under. Sticks the best, but pulls hardest on the film.' },
   holes: { label: 'Perforated', what: 'A solid plate with round holes: still strong, with less suction and resin.' },
+  slime: { label: 'Slime', what: 'A plate full of rounded holes of every size, like a Voronoi web laid flat. Goes with the slime web.' },
   waffle: { label: 'Waffle', what: 'A square grid with a rim. Strong, low suction, easy to pop off. A good everyday choice.' },
   cross: { label: 'Cross-hatch', what: 'A diagonal grid with a rim: stiff against twisting as big prints shrink.' },
   honeycomb: { label: 'Honeycomb', what: 'Hexagon cells with a rim: very stiff for the resin it uses.' },
@@ -155,7 +156,7 @@ export function buildRaft(push: Push, feet: { x: number; y: number; r: number }[
     feet.forEach(disc)
     return
   }
-  if (s.type === 'solid' || s.type === 'holes') {
+  if (s.type === 'solid' || s.type === 'holes' || s.type === 'slime') {
     // The rim slopes outward going up, so a scraper slides under it.
     const slope = Math.tan((Math.max(0, Math.min(60, s.slope)) * Math.PI) / 180)
     const inset = Math.min(s.margin * 0.8, slope * T)
@@ -178,6 +179,7 @@ export function buildRaft(push: Push, feet: { x: number; y: number; r: number }[
           if (keep && feet.every((f) => Math.hypot(f.x - x, f.y - y) > r + f.r * 0.9)) holes.push(circle(x, y, r))
         }
     }
+    if (s.type === 'slime') holes.push(...slimeHoles(grownHull(pts, s.margin - inset), feet, s.cell, s.bar))
     for (let i = 0; i < steps; i++) plate(push, grownHull(pts, s.margin - inset * (1 - (i + 1) / steps)), holes, (i / steps) * T, ((i + 1) / steps) * T)
     return
   }
@@ -278,4 +280,96 @@ function beams(pts: Pt[]): [number, number][] {
       for (const j of near.slice(0, 3)) put(i, j)
     }
   return [...out.values()]
+}
+
+/** The same scatter every time for the same place. */
+const rand = (i: number, j: number, k: number) => {
+  const v = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453
+  return v - Math.floor(v)
+}
+
+/** Keeps the part of a convex polygon where nx·x + ny·y ≤ c. */
+function cut(poly: Pt[], nx: number, ny: number, c: number): Pt[] {
+  const out: Pt[] = []
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!, b = poly[(i + 1) % poly.length]!
+    const da = nx * a[0] + ny * a[1] - c, db = nx * b[0] + ny * b[1] - c
+    if (da <= 0) out.push(a)
+    if (da <= 0 !== db <= 0) {
+      const t = da / (da - db)
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
+    }
+  }
+  return out
+}
+
+const area = (p: Pt[]) => p.reduce((s, a, i) => s + (a[0] * p[(i + 1) % p.length]![1] - p[(i + 1) % p.length]![0] * a[1]) / 2, 0)
+
+/**
+ * Holes for the slime raft: the cells of a scattered Voronoi pattern, each shrunk by its own web
+ * width and rounded off, so they come out as ovals of every size with organic webbing between.
+ * None comes near a foot or the rim.
+ */
+function slimeHoles(inside: Pt[], feet: { x: number; y: number; r: number }[], cell: number, bar: number): Pt[][] {
+  const { minX, maxX, minY, maxY } = bounds(inside)
+  const c = Math.max(2, cell)
+  const seeds: { x: number; y: number; w: number }[] = []
+  let j = 0
+  for (let y = minY - c; y <= maxY + c; y += c * 0.866, j++) {
+    let i = 0
+    for (let x = minX - c + (j % 2 ? c / 2 : 0); x <= maxX + c; x += c, i++) {
+      // Now and then a seed is left out, so some cells come out twice the size.
+      if (rand(i, j, 3) < 0.12) continue
+      seeds.push({ x: x + (rand(i, j, 1) - 0.5) * c * 0.9, y: y + (rand(i, j, 2) - 0.5) * c * 0.9, w: bar * (0.5 + rand(i, j, 4) * 0.8) })
+    }
+  }
+  const holes: Pt[][] = []
+  for (const p of seeds) {
+    let poly: Pt[] = [
+      [p.x - c * 3, p.y - c * 3],
+      [p.x + c * 3, p.y - c * 3],
+      [p.x + c * 3, p.y + c * 3],
+      [p.x - c * 3, p.y + c * 3],
+    ]
+    // Its Voronoi cell, pulled in from each neighbour by half the web between them.
+    for (const q of seeds) {
+      if (q === p) continue
+      const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy)
+      if (d > c * 3 || d < 1e-6) continue
+      poly = cut(poly, dx / d, dy / d, (dx * (p.x + q.x)) / (2 * d) + (dy * (p.y + q.y)) / (2 * d) - (p.w + q.w) / 4)
+      if (poly.length < 3) break
+    }
+    // Clear of every foot, and of the rim.
+    for (const f of feet) {
+      if (poly.length < 3) break
+      const dx = f.x - p.x, dy = f.y - p.y, d = Math.hypot(dx, dy)
+      if (d > c * 4) continue
+      if (d < f.r + p.w) {
+        poly = []
+        break
+      }
+      poly = cut(poly, dx / d, dy / d, (dx * f.x + dy * f.y) / d - f.r * 0.9 - p.w)
+    }
+    for (let i = 0; i < inside.length && poly.length >= 3; i++) {
+      const [ax, ay] = inside[i]!, [bx, by] = inside[(i + 1) % inside.length]!
+      const len = Math.hypot(bx - ax, by - ay) || 1
+      // The outward side of a counter-clockwise edge.
+      const nx = (by - ay) / len, ny = -(bx - ax) / len
+      poly = cut(poly, nx, ny, nx * ax + ny * ay - bar * 1.2)
+    }
+    if (poly.length < 3 || Math.abs(area(poly)) < Math.max(0.6, bar * bar)) continue
+    // Rounded off: corners cut four times over.
+    for (let k = 0; k < 4; k++)
+      poly = poly.flatMap((a, i): Pt[] => {
+        const b = poly[(i + 1) % poly.length]!
+        return [
+          [a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25],
+          [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75],
+        ]
+      })
+    // Every hole wound the same way as the round ones.
+    if (area(poly) < 0) poly.reverse()
+    holes.push(poly)
+  }
+  return holes
 }

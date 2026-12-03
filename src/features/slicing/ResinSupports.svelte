@@ -12,7 +12,7 @@
 
   const sup = $derived(resin.supports)
   const preset = $derived(supportPresetOf(sup))
-  const lattice = $derived(['waffle', 'cross', 'honeycomb', 'beams', 'holes'].includes(sup.raftType))
+  const lattice = $derived(['waffle', 'cross', 'honeycomb', 'beams', 'holes', 'slime'].includes(sup.raftType))
   let name = $state('')
   const placed = $derived(pick.modelId === ws.activeId ? { support: pick.supports.length, block: pick.blocks.length, only: pick.only } : { support: 0, block: 0, only: false })
   const picking = (k: PickKind) => pick.kind === k && ws.tool === 'pin'
