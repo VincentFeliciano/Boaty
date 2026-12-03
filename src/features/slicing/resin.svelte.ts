@@ -9,6 +9,7 @@ import { dabLayer, islandsOn, layerImage, litPixels, removeIsland, type Dab, typ
 import type { Vent } from '../../engine/resin/vents'
 import { printability, type Printability } from '../../engine/resin/printability'
 import type { CleanSide, OrientGoal, ResinOrient } from '../../engine/resin/orient'
+import { boostChange, type Boost, type BoostChange } from '../../engine/resin/boosts'
 import * as THREE from 'three'
 import { updates } from '../../app/updates.svelte'
 import { printCost } from '../../app/costs.svelte'
@@ -149,6 +150,8 @@ export const resin = $state({
   /** Saved resin profiles: name → exposure settings. */
   profiles: load<Record<string, ResinSettings>>('boaty.resinProfiles', {}),
   profile: localStorage.getItem('boaty.resinProfile') ?? '',
+  /** One-click boosts that are on: what each changed, from what to what. */
+  boosts: load<Partial<Record<Boost, { before: BoostChange; after: BoostChange }>>>('boaty.resinBoosts', {}),
 })
 
 export function goStep(step: ResinStep) {
@@ -342,6 +345,38 @@ export function applySupportPreset(id: SupportPreset) {
 export function supportPresetOf(s: SupportSettings): SupportPreset | null {
   for (const [id, p] of Object.entries(SUPPORT_PRESETS)) if (p.tip === s.tip && p.spacing === s.spacing && p.shaft === s.shaft) return id as SupportPreset
   return null
+}
+
+// ---- One-click boosts: extra adhesion, extra support ----
+
+/** A boost is on while something it set still has the value it set. */
+export function boostOn(b: Boost): boolean {
+  const on = resin.boosts[b]
+  if (!on) return false
+  const s = resin.settings as unknown as Record<string, unknown>, sup = resin.supports as unknown as Record<string, unknown>
+  return Object.entries(on.after.settings).some(([k, v]) => s[k] === v) || Object.entries(on.after.supports).some(([k, v]) => sup[k] === v)
+}
+
+/** Turns a boost on, or off again: off puts back whatever it changed that wasn't changed since. */
+export function toggleBoost(b: Boost) {
+  const s = resin.settings as unknown as Record<string, unknown>, sup = resin.supports as unknown as Record<string, unknown>
+  if (boostOn(b)) {
+    const { before, after } = resin.boosts[b]!
+    for (const [k, v] of Object.entries(after.settings)) if (s[k] === v) s[k] = before.settings[k as keyof ResinSettings]
+    for (const [k, v] of Object.entries(after.supports)) if (sup[k] === v) sup[k] = before.supports[k as keyof SupportSettings]
+    delete resin.boosts[b]
+  } else {
+    const after = boostChange(b, $state.snapshot(resin.settings), $state.snapshot(resin.supports))
+    const before: BoostChange = { settings: {}, supports: {} }
+    for (const k of Object.keys(after.settings)) (before.settings as Record<string, unknown>)[k] = s[k]
+    for (const k of Object.keys(after.supports)) (before.supports as Record<string, unknown>)[k] = sup[k]
+    Object.assign(resin.settings, after.settings)
+    Object.assign(resin.supports, after.supports)
+    resin.boosts[b] = { before, after }
+  }
+  localStorage.setItem('boaty.resinBoosts', JSON.stringify(resin.boosts))
+  persist()
+  clearResult()
 }
 
 // ---- Resin profiles: named exposure settings, like Chitubox's resin presets ----

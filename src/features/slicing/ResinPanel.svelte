@@ -4,6 +4,7 @@
   import Icon from '../../components/Icon.svelte'
   import ResinCard from './ResinCard.svelte'
   import ResinOrient from './ResinOrient.svelte'
+  import ResinBoosts from './ResinBoosts.svelte'
   import ResinSupports from './ResinSupports.svelte'
   import ResinLayers from './ResinLayers.svelte'
   import ResinBatch from './ResinBatch.svelte'
@@ -247,6 +248,7 @@
   {:else if resin.step === 'model'}
     <p class="lead">Turn the model the right way up, and hollow it to save resin.</p>
     <ResinOrient />
+    <ResinBoosts />
     <ResinCard title="Hollowing" note={hol.enabled ? `${hol.wall} mm walls` : 'off'} fold="hollow" open>
     <label class="check">
       <input type="checkbox" checked={hol.enabled} onchange={(e) => setHollow('enabled', e.currentTarget.checked)} />
