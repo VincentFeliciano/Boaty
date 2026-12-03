@@ -94,8 +94,8 @@ export function slimeStrands(web: Strand[], o: SlimeOptions): { strands: Strand[
       const bowed: Strand = Array.from({ length: n + 1 }, (_, i) => {
         const t = i / n
         const p = mix(a, b, t)
-        // Thinner in the middle, like a stretched drop.
-        const r = a.r * (1 - 0.3 * Math.sin(Math.PI * t))
+        // A bowed brace bends more easily than a straight one: a touch thicker in the middle, like a drop.
+        const r = a.r * (1 + 0.15 * Math.sin(Math.PI * t))
         return { ...p, z: p.z + SAG * l * 4 * t * (1 - t), r }
       })
       const fits = bowed.every((p, i) => i === 0 || o.clear(bowed[i - 1]!, p, Math.max(p.r, bowed[i - 1]!.r)))

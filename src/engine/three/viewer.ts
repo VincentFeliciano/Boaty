@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
@@ -171,6 +172,9 @@ export class Viewer {
   private pins = new THREE.Group()
   /** Support preview: the supports plus raised stand-ins of the model's meshes. */
   private supportView: THREE.Group | null = null
+  /** The printer's build platform drawn under the raft (mm), and whether the print is shown hanging from it. */
+  private platform: { w: number; d: number } | null = null
+  private hanging = false
   private islandCenters: THREE.Vector3[] = []
   private islandAtInv = new THREE.Matrix4()
   private islandFocus = -1
@@ -679,17 +683,44 @@ export class Viewer {
       copy.matrix.multiplyMatrices(shift, m.matrixWorld)
       g.add(copy)
     })
-    const geom = new THREE.BufferGeometry()
-    geom.setAttribute('position', new THREE.BufferAttribute(triangles, 3))
-    geom.computeVertexNormals()
+    const flat = new THREE.BufferGeometry()
+    flat.setAttribute('position', new THREE.BufferAttribute(triangles, 3))
+    // Smooth shading over the curves, crisp edges where faces meet at a real corner (raft rim, tip ends).
+    const geom = toCreasedNormals(flat, (40 * Math.PI) / 180)
+    flat.dispose()
     const sup = new THREE.Mesh(geom, new THREE.MeshStandardMaterial({ color: 0x9fb3c8, roughness: 0.55, metalness: 0.05 }))
     sup.userData.own = true
     g.add(sup)
+    if (this.platform) {
+      // The build platform the raft is printed on: a brushed metal slab the size of the printer's plate.
+      const { w, d } = this.platform
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(w, d, 8), new THREE.MeshStandardMaterial({ color: 0xaab0b8, roughness: 0.5, metalness: 0.6 }))
+      slab.position.z = -4.02
+      slab.userData.own = true
+      slab.userData.platform = true
+      g.add(slab)
+    }
+    if (this.hanging) {
+      // Upside down, as it comes out of the vat: the platform on top, the print hanging under it.
+      const top = new THREE.Box3().setFromObject(g, true).max.z
+      g.rotation.x = Math.PI
+      g.position.z = top + 4
+    }
     this.model.visible = false
     this.gizmo.getHelper().visible = false
     this.supportView = g
     this.scene.add(g)
     this.showPrinted()
+  }
+
+  /** Draws the printer's build platform under the supports, sized w × d (mm); null hides it. */
+  setPlatform(size: { w: number; d: number } | null) {
+    this.platform = size
+  }
+
+  /** Shows the print upside down, hanging from the build platform as it does in the printer. */
+  setHanging(on: boolean) {
+    this.hanging = on
   }
 
   /** Height above the plate printed so far (mm); null shows the whole print. */
@@ -722,7 +753,8 @@ export class Viewer {
       m.needsUpdate = true
     }
     this.printedMats.clear()
-    if (h === null || !root) return
+    // Upside down the cut would run the wrong way: the whole print is shown.
+    if (h === null || !root || (this.hanging && this.supportView)) return
     root.updateMatrixWorld(true)
     // The plate: under the supports, or the bottom of a model printed flat on it.
     const plate = this.supportView ? 0 : new THREE.Box3().setFromObject(root, true).min.z

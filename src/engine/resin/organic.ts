@@ -10,7 +10,8 @@ export interface P3 {
 export interface Bead extends P3 {
   r: number
 }
-export type Strand = Bead[]
+/** A strand, and optionally its own blend (mm): small on necks, so they stay slim where they meet a tip. */
+export type Strand = Bead[] & { blend?: number }
 /** A foam of rounded cells, the same foam hanging like slime, or posts with strands woven between them. */
 export type OrganicPattern = 'web' | 'slime' | 'woven'
 export const PATTERNS: Record<OrganicPattern, string> = { web: 'Voronoi web', slime: 'Slime web', woven: 'Woven posts' }
@@ -50,12 +51,13 @@ export function meltStrands(strands: Strand[], floor: number, push: (...v: [numb
   }
   for (const s of strands) {
     // The strand's own distance first (its pieces don't melt into each other), then blend it in.
+    const sb = Math.min(BLEND, s.blend ?? BLEND), reach = sb * 4.1
     const touched = new Map<Block, number[]>()
     for (let q = 1; q < s.length; q++) {
       const a = s[q - 1]!, b = s[q]!
       const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
       const ll = dx * dx + dy * dy + dz * dz || 1e-9
-      const g = Math.max(a.r, b.r) + REACH
+      const g = Math.max(a.r, b.r) + reach
       const x0 = Math.ceil((Math.min(a.x, b.x) - g) / v), x1 = Math.floor((Math.max(a.x, b.x) + g) / v)
       const y0 = Math.ceil((Math.min(a.y, b.y) - g) / v), y1 = Math.floor((Math.max(a.y, b.y) + g) / v)
       const z0 = Math.ceil((Math.min(a.z, b.z) - g) / v), z1 = Math.floor((Math.max(a.z, b.z) + g) / v)
@@ -65,7 +67,7 @@ export function meltStrands(strands: Strand[], floor: number, push: (...v: [numb
             const px = i * v - a.x, py = j * v - a.y, pz = k * v - a.z
             const t = Math.max(0, Math.min(1, (px * dx + py * dy + pz * dz) / ll))
             const d = Math.hypot(px - dx * t, py - dy * t, pz - dz * t) - (a.r + (b.r - a.r) * t)
-            if (d > REACH) continue
+            if (d > reach) continue
             const bl = blockAt(i >> 4, j >> 4, k >> 4, true)!
             const o = (((k & 15) << 8) | ((j & 15) << 4) | (i & 15)) >>> 0
             const c = bl.cur[o]!
@@ -79,7 +81,8 @@ export function meltStrands(strands: Strand[], floor: number, push: (...v: [numb
     }
     for (const [bl, list] of touched)
       for (const o of list) {
-        bl.sum[o]! += Math.exp(-bl.cur[o]! / BLEND)
+        // Scaled so a strand alone has its skin where its own blend puts it.
+        bl.sum[o]! += Math.exp(-bl.cur[o]! / sb)
         bl.cur[o] = Infinity
       }
   }
@@ -171,6 +174,7 @@ export function meltStrands(strands: Strand[], floor: number, push: (...v: [numb
     cells.set(key, p)
     return p
   }
+  const quads: [V, V, V, V][] = []
   for (const b of [...blocks.values()])
     for (let o = 0; o < B * B * B; o++) {
       const i = b.i * B + (o & 15), j = b.j * B + ((o >> 4) & 15), k = b.k * B + (o >> 8)
@@ -185,11 +189,42 @@ export function meltStrands(strands: Strand[], floor: number, push: (...v: [numb
             : ax === 1
               ? [point(i - 1, j, k - 1), point(i - 1, j, k), point(i, j, k), point(i, j, k - 1)]
               : [point(i - 1, j - 1, k), point(i, j - 1, k), point(i, j, k), point(i - 1, j, k)]
-        const [p0, p1, p2, p3] = (here ? q : [q[0]!, q[3]!, q[2]!, q[1]!]) as [V, V, V, V]
-        push(...p0, ...p1, ...p2)
-        push(...p0, ...p2, ...p3)
+        quads.push((here ? q : [q[0]!, q[3]!, q[2]!, q[1]!]) as [V, V, V, V])
       }
     }
+  // Smoothed (Taubin: in, then back out, so it doesn't shrink), so the grid doesn't show as facets.
+  // The flat cut at the floor stays where it is.
+  const near = new Map<V, Set<V>>()
+  for (const q of quads)
+    for (let n = 0; n < 4; n++) {
+      const a = q[n]!, b = q[(n + 1) % 4]!
+      if (!near.has(a)) near.set(a, new Set())
+      if (!near.has(b)) near.set(b, new Set())
+      near.get(a)!.add(b)
+      near.get(b)!.add(a)
+    }
+  const pts = [...near.keys()].filter((p) => p[2] > floor + v * 0.75)
+  const step = (f: number) => {
+    const moved = pts.map((p) => {
+      let x = 0, y = 0, z = 0
+      const ns = near.get(p)!
+      for (const q of ns) [x, y, z] = [x + q[0], y + q[1], z + q[2]]
+      return [p[0] + f * (x / ns.size - p[0]), p[1] + f * (y / ns.size - p[1]), p[2] + f * (z / ns.size - p[2])] as V
+    })
+    pts.forEach((p, n) => {
+      p[0] = moved[n]![0]
+      p[1] = moved[n]![1]
+      p[2] = Math.max(floor + v * 0.5, moved[n]![2])
+    })
+  }
+  for (let n = 0; n < 3; n++) {
+    step(0.5)
+    step(-0.53)
+  }
+  for (const [p0, p1, p2, p3] of quads) {
+    push(...p0, ...p1, ...p2)
+    push(...p0, ...p2, ...p3)
+  }
 }
 
 /** A post: flared foot, straight up, then bending smoothly through `f` to `e`. */

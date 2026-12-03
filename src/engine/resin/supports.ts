@@ -158,7 +158,7 @@ export interface SupportResult {
   narrow: boolean
 }
 
-const SIDES = 8
+const SIDES = 16
 const MAX_SUPPORTS = 6000
 /** Contact points closer than this (in XY, as a fraction of the spacing) are merged. */
 const MERGE = 0.6
@@ -233,7 +233,7 @@ function cone(t: Tris, a: V3, ra: number, b: V3, rb: number) {
 
 /** A closed ball, for joints and ball tips. */
 function ball(t: Tris, c: V3, r: number) {
-  const R = 4
+  const R = 8
   const at = (j: number, i: number): [number, number, number] => {
     const ph = (j / R) * Math.PI
     const q = j === 0 || j === R ? 0 : Math.sin(ph)
@@ -438,6 +438,71 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
       for (const [ox, oy] of [[0, 0], [g, 0], [-g, 0], [0, g], [0, -g]] as const) if (inside(x + ox, y + oy, z)) return false
     }
     return true
+  }
+
+  /**
+   * The last check before the skin is made: every strand keeps clear of the model by its own radius,
+   * plus what melting adds around joints, plus a little air. Only the neck, the last few millimetres
+   * into a tip, may come closer; it gets a small blend so it stays a slim neck down to the contact
+   * point. Strands that don't fit are slimmed; fine webbing that still doesn't fit is left out.
+   */
+  const clearOfModel = (all: Strand[], ends: V3[], blend: number): Strand[] => {
+    const NECK = 3
+    const margin = blend * 1.5 + 0.25
+    const isEnd = (p: V3) => ends.some((e) => Math.abs(e.x - p.x) < 1e-3 && Math.abs(e.y - p.y) < 1e-3 && Math.abs(e.z - p.z) < 1e-3)
+    const fits = (a: V3, b: V3, r: number) => {
+      const len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
+      const n = Math.max(1, Math.ceil(len / 0.4))
+      for (let i = 0; i <= n; i++) {
+        const k = i / n
+        const x = a.x + (b.x - a.x) * k, y = a.y + (b.y - a.y) * k, z = a.z + (b.z - a.z) * k
+        if (inside(x, y, z)) return false
+        for (const g of [r * 0.6, r + margin]) for (const d of AROUND) if (inside(x + d.x * g, y + d.y * g, z + d.z * g)) return false
+      }
+      return true
+    }
+    const out: Strand[] = []
+    for (const st of all) {
+      // Where it reaches a tip, if it does: the neck runs from NECK mm before that point on.
+      let m = -1
+      for (let i = st.length - 1; i >= 0; i--)
+        if (isEnd(st[i]!)) {
+          m = i
+          break
+        }
+      let cut = 0
+      if (m >= 0) {
+        let left = NECK
+        cut = m
+        while (cut > 0 && left > 0) {
+          left -= Math.hypot(st[cut]!.x - st[cut - 1]!.x, st[cut]!.y - st[cut - 1]!.y, st[cut]!.z - st[cut - 1]!.z)
+          cut--
+        }
+        const neck: Strand = st.slice(cut)
+        neck.blend = 0.08
+        out.push(neck)
+        if (cut === 0) continue
+      }
+      const body: Strand = m >= 0 ? st.slice(0, cut + 1) : st.slice()
+      body.blend = st.blend
+      const fine = body.every((p) => p.r <= 0.25)
+      let ok = true
+      for (let i = 1; i < body.length && ok; i++) {
+        const a = body[i - 1]!, b = body[i]!
+        const r = Math.max(a.r, b.r)
+        if (fits(a, b, r)) continue
+        if (fine) ok = false
+        else {
+          let k = 0.8
+          while (k > 0.2 && Math.max(0.3, r * k) < r && !fits(a, b, Math.max(0.3, r * k))) k -= 0.2
+          const to = Math.max(0.3, r * k)
+          body[i - 1] = { ...a, r: Math.min(a.r, to) }
+          body[i] = { ...b, r: Math.min(b.r, to) }
+        }
+      }
+      if (ok) out.push(body)
+    }
+    return out
   }
 
   /** The way down from a contact: straight, around the model, or onto the model; null if there is no room. */
@@ -975,22 +1040,32 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   const t = new Tris()
   const posts: Post[] = []
   const grounded = pins.filter((q) => q.base === 0)
-  const { trunks, left: rest } = s.style === 'tree' ? growTrees(grounded, spacing, RAFT, columnClear, barClear) : { trunks: [], left: grounded }
-  let left = rest
-  for (const tree of trunks) {
-    const top = Math.max(...tree.members.map((m) => m.z))
-    const r = Math.min(2.2, Math.max(...tree.members.map((m) => m.pin.sr)) * Math.sqrt(1 + 0.3 * tree.members.length))
-    posts.push({ x: tree.x, y: tree.y, top, r })
-    ball(t, { x: tree.x, y: tree.y, z: top }, r)
-    for (const { pin, z } of tree.members) {
-      tip(t, pin, depth, s.tipShape)
-      ball(t, pin.e, pin.sr * 1.02)
-      cone(t, { x: tree.x, y: tree.y, z }, pin.sr, pin.e, pin.sr)
-    }
-  }
+  const tree = s.style === 'tree' ? growTrees(grounded, spacing, RAFT, columnClear, barClear) : null
+  let left = tree ? tree.left : grounded
   const strands: Strand[] = []
   const footR = (r: number) => (s.foot > 0 ? Math.max(r, clamp(s.foot, 0.5, 12) / 2) : r * 2.2)
-  if (s.style === 'organic') {
+  if (tree) {
+    // One smooth tree: branches melt into limbs and limbs into trunks, with soft forks and flared feet.
+    for (const q of tree.held) {
+      tip(t, q, depth, s.tipShape)
+      // On into the lower half of the tip, so it grows out of its branch without a ridge.
+      strands.push([{ ...q.e, r: q.sr }, along(q, 0.25), along(q, 0.5)])
+    }
+    strands.push(...tree.branches)
+    for (const f of tree.roots) {
+      posts.push({ x: f.x, y: f.y, top: f.z, r: f.r })
+      strands.push(postStrand(f, f, RAFT, f.r, footR(f.r)))
+    }
+    for (const q of left) {
+      posts.push({ x: q.f.x, y: q.f.y, top: q.f.z, r: q.sr })
+      tip(t, q, depth, s.tipShape)
+      const post = postStrand(q.f, q.e, RAFT, q.sr, footR(q.sr))
+      post.push(along(q, 0.25), along(q, 0.5))
+      strands.push(post)
+    }
+    left = []
+    meltStrands(clearOfModel(strands, pins.filter((q) => q.base === 0).map((q) => q.e), 0.16), RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v), 0.16)
+  } else if (s.style === 'organic') {
     const web = s.pattern !== 'woven'
     const slime = s.pattern === 'slime'
     if (web) {
@@ -1031,7 +1106,8 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
       strands.push(post)
     }
     if (!web) strands.push(...weaveStrands(posts, RAFT, s.weave ?? 'medium', barClear))
-    meltStrands(strands, RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v), web ? (slime ? 0.2 : 0.1) + 0.24 * clamp(s.webBlend ?? 0.5, 0, 1) : undefined)
+    const blend = web ? (slime ? 0.2 : 0.1) + 0.24 * clamp(s.webBlend ?? 0.5, 0, 1) : 0.22
+    meltStrands(clearOfModel(strands, pins.filter((q) => q.base === 0).map((q) => q.e), blend), RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v), blend)
   } else for (const q of left) {
     posts.push({ x: q.f.x, y: q.f.y, top: q.f.z, r: q.sr })
     tip(t, q, depth, s.tipShape)
@@ -1055,7 +1131,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     cone(t, { x: q.x, y: q.y, z: foot - 0.02 }, q.r, { x: q.x, y: q.y, z: q.top + 0.02 }, q.r)
     cone(t, { x: q.x, y: q.y, z: RAFT - Math.min(0.1, RAFT / 2) }, footR(q.r), { x: q.x, y: q.y, z: foot }, q.r)
   }
-  if (s.brace && s.style !== 'organic') braces(t, posts, RAFT, barClear)
+  if (s.brace && s.style === 'pins') braces(t, posts, RAFT, barClear)
   // With the model itself on the plate a full raft would run under it, so each support gets its own foot.
   const type = flat ? 'pads' : s.raftType
   buildRaft((...v) => t.push(...v), posts.map((q) => ({ x: q.x, y: q.y, r: Math.max(footR(q.r), type === 'pads' ? 1.5 : 1) })), {
@@ -1119,43 +1195,93 @@ function tip(t: Tris, q: Pin, depth: number, shape: 'cone' | 'ball') {
 type ColumnClear = (x: number, y: number, z1: number, r: number) => boolean
 type BarClear = (a: V3, b: V3, r: number, upTo?: number) => boolean
 
-/** Groups nearby pins onto shared trunks, where branches at about 45° have room. */
+/**
+ * Grows trees under the pins: the two nearest branch ends meet at a fork below them, forks pair up
+ * again lower down, and so on until trunks reach the raft. Every branch rises at 45° or steeper, so
+ * it grows from the layer below. A limb is at least as thick as the branches it carries together,
+ * and thick enough not to buckle; pins with no neighbour in reach stay pins.
+ */
 function growTrees(pins: Pin[], spacing: number, raft: number, columnClear: ColumnClear, barClear: BarClear) {
-  const reach = Math.max(5, spacing * 2.2)
-  const left: Pin[] = []
-  const trunks: { x: number; y: number; members: { pin: Pin; z: number }[] }[] = []
-  const used = new Uint8Array(pins.length)
-  const grid = new Map<string, number[]>()
-  const cellOf = (v: number) => Math.floor(v / reach)
-  pins.forEach((q, i) => {
-    const k = `${cellOf(q.e.x)},${cellOf(q.e.y)}`
-    const list = grid.get(k)
-    if (list) list.push(i)
-    else grid.set(k, [i])
-  })
-  // Highest first: those have the most room to branch.
-  for (const i of pins.map((_, k) => k).sort((a, b) => pins[b]!.e.z - pins[a]!.e.z)) {
-    if (used[i]) continue
-    used[i] = 1
-    const s = pins[i]!
-    const group = [i]
-    for (let gx = -1; gx <= 1; gx++)
-      for (let gy = -1; gy <= 1; gy++)
-        for (const j of grid.get(`${cellOf(s.e.x) + gx},${cellOf(s.e.y) + gy}`) ?? []) if (!used[j] && Math.hypot(pins[j]!.e.x - s.e.x, pins[j]!.e.y - s.e.y) <= reach) group.push(j)
-    const x = group.reduce((a, j) => a + pins[j]!.e.x, 0) / group.length
-    const y = group.reduce((a, j) => a + pins[j]!.e.y, 0) / group.length
-    const members = group
-      .map((j) => ({ j, pin: pins[j]!, z: pins[j]!.e.z - Math.hypot(pins[j]!.e.x - x, pins[j]!.e.y - y) * 1.05 }))
-      .filter((m) => m.z > raft + 2 && barClear({ x, y, z: m.z }, m.pin.e, m.pin.sr * 0.8, 0.95))
-      .sort((a, b) => a.z - b.z)
-    // The trunk may only go as high as it has room for.
-    while (members.length && !columnClear(x, y, members[members.length - 1]!.z, 1.2)) members.pop()
-    if (members.length >= 2 && members.some((m) => m.j === i)) {
-      for (const m of members) used[m.j] = 1
-      trunks.push({ x, y, members: members.map(({ pin, z }) => ({ pin, z })) })
-    } else left.push(s)
+  interface Node extends V3 {
+    r: number
+    pull: number
+    pin?: Pin
   }
-  return { trunks, left }
+  const reach = Math.max(6, spacing * 3)
+  const branches: Strand[] = []
+  let active: Node[] = pins.map((q) => ({ ...q.e, r: q.sr, pull: q.pull, pin: q }))
+  const merged = new Set<Pin>()
+  const below = (n: Node) => {
+    // A leaf that can't drop straight down leans its own way, as a pin.
+    if (n.pin && !columnClear(n.x, n.y, n.z, n.r)) return false
+    return true
+  }
+  for (let round = 0; round < 40; round++) {
+    const cellOf = (v: number) => Math.floor(v / reach)
+    const grid = new Map<string, number[]>()
+    active.forEach((n, i) => {
+      const k = `${cellOf(n.x)},${cellOf(n.y)}`
+      if (!grid.has(k)) grid.set(k, [])
+      grid.get(k)!.push(i)
+    })
+    const pairs: { i: number; j: number; d: number }[] = []
+    active.forEach((a, i) => {
+      if (!below(a)) return
+      for (let gx = -1; gx <= 1; gx++)
+        for (let gy = -1; gy <= 1; gy++)
+          for (const j of grid.get(`${cellOf(a.x) + gx},${cellOf(a.y) + gy}`) ?? []) {
+            if (j <= i) continue
+            const d = Math.hypot(active[j]!.x - a.x, active[j]!.y - a.y)
+            if (d <= reach) pairs.push({ i, j, d: d + Math.abs(active[j]!.z - a.z) * 0.5 })
+          }
+    })
+    pairs.sort((p, q) => p.d - q.d)
+    const taken = new Uint8Array(active.length)
+    const next: Node[] = []
+    let joined = 0
+    for (const { i, j } of pairs) {
+      if (taken[i] || taken[j]) continue
+      const a = active[i]!, b = active[j]!
+      if (!below(b)) continue
+      // The fork sits nearer the heavier side, low enough for both to come in at 45° or steeper.
+      const wa = a.r * a.r, wb = b.r * b.r
+      const x = (a.x * wa + b.x * wb) / (wa + wb), y = (a.y * wa + b.y * wb) / (wa + wb)
+      const z = Math.min(a.z - Math.hypot(a.x - x, a.y - y) * 1.05, b.z - Math.hypot(b.x - x, b.y - y) * 1.05) - 0.3
+      if (z < raft + 2.5) continue
+      const pull = a.pull + b.pull
+      const r = Math.min(3, Math.max(Math.sqrt(wa + wb) * 1.05, buckleRadius(pull, z - raft)))
+      const m: Node = { x, y, z, r, pull }
+      if (!columnClear(x, y, z, r) || !barClear(m, a, a.r, 0.9) || !barClear(m, b, b.r, 0.9)) continue
+      taken[i] = taken[j] = 1
+      for (const n of [a, b]) {
+        if (n.pin) merged.add(n.pin)
+        branches.push(limb(m, n))
+      }
+      next.push(m)
+      joined++
+    }
+    active.forEach((n, i) => {
+      if (!taken[i]) next.push(n)
+    })
+    active = next
+    if (!joined) break
+  }
+  // Forks and leaves left at the top of a trunk stand on the raft; untouched pins stay as they were.
+  const roots = active.filter((n) => !n.pin).map((n) => ({ x: n.x, y: n.y, z: n.z, r: n.r }))
+  const held = pins.filter((q) => merged.has(q))
+  return { branches, roots, held, left: pins.filter((q) => !merged.has(q)) }
+}
+
+/** A branch from a fork up to what it carries, tapering on the way. */
+function limb(m: { x: number; y: number; z: number; r: number }, n: { x: number; y: number; z: number; r: number }): Strand {
+  const len = Math.hypot(n.x - m.x, n.y - m.y, n.z - m.z)
+  const steps = Math.max(6, Math.ceil(len / 0.5))
+  const c = { x: (m.x + n.x) / 2, y: (m.y + n.y) / 2, z: (m.z + n.z) / 2 }
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const k = i / steps, u = 1 - k
+    const bx = u * u * m.x + 2 * u * k * c.x + k * k * n.x, by = u * u * m.y + 2 * u * k * c.y + k * k * n.y, bz = u * u * m.z + 2 * u * k * c.z + k * k * n.z
+    return { x: bx, y: by, z: bz, r: m.r + (n.r - m.r) * Math.sqrt(k) }
+  })
 }
 
 /** Zigzag braces at 45° between tall neighbouring posts, so they don't sway as the plate lifts. */
