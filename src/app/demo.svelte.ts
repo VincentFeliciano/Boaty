@@ -8,7 +8,7 @@ import { isFdmKind, type SliceOverrides } from '../types/slicing'
 import { setFavsOnly, setQuery, toggleFav } from '../features/models/store.svelte'
 import { browser as browserState } from '../stores/browser.svelte'
 import { bar, refreshPrinters, setBarHidden, togglePrinter } from '../features/printers/status.svelte'
-import { activeParts, addShape, setTool, setSizeUnit, scaleBy, moveBy, rotateBy, undo, redo, setUniform, setDimension, writeTextOnPart, setPartColor, alignParts, splitToFit, combineParts, cutPart, hollowPart, rebuildPart, simplifyPart, smoothPart, undoEdit, arrangePlate, autoOrient, settleModel, setIsolate, splitIntoParts, checkNow, getViewer, duplicatePart, exportActive, focusMark, openModelFile, repairActive, selectPart, setXForm, ws } from '../features/workspace/store.svelte'
+import { activeParts, addShape, setTool, setSizeUnit, scaleBy, moveBy, rotateBy, undo, redo, setUniform, setDimension, writeTextOnPart, setPartColor, alignParts, splitToFit, combineParts, cutPart, hollowPart, rebuildPart, simplifyPart, smoothPart, undoEdit, arrangePlate, autoOrient, settleModel, setIsolate, splitIntoParts, checkNow, getViewer, duplicatePart, makeCopies, exportActive, focusMark, openModelFile, repairActive, selectPart, setXForm, ws } from '../features/workspace/store.svelte'
 import { addSupports, goStep, removeSupports, type ResinStep, autoPrepare, drainCups, pickOrientation, resetSupports, zoomLayer, dabLayers, undoLayerEdit, clickIsland, deleteIsland, choosePrinter as chooseResinPrinter, sendResin, makeExposureTest, pickIsland, resin, setMode as setSliceMode, setHollow, setSupport, sliceResinModel, showLayer, setSetting as setResinSetting, toggleBoost } from '../features/slicing/resin.svelte'
 import { draw as drawPicks, pick, startPick, stopPick, editSupports, automaticSupports, onResinPick, undoPick } from '../features/slicing/resinPick.svelte'
 import { chooseGcodeFolder, chooseMachine, clearOverrides, folderLabel, importFrom, installEngine, loadCatalog, openPrinterEditor, restartPlayback, saveGcode, seekPlayback, setPlaySpeed, setPreset, setPreviewLayer, sl, slice, togglePlayback } from '../features/slicing/store.svelte'
@@ -93,11 +93,11 @@ async function showResinEdit(what: string) {
       if (how === 'hang') getViewer()?.turnOver()
       console.log(`resin slime: ${resin.built?.count} error=${resin.error}`)
     }
-    if (how === 'explain' || how === 'raft' || how === 'overhang') {
+    if (how === 'explain' || how === 'raft' || how === 'overhang' || how === 'density') {
       // Opens one setting's explainer and points at it, so the 3D view lights up what it changes.
       await addSupports()
       await new Promise((r) => setTimeout(r, 500))
-      const name = how === 'raft' ? 'Thickness' : how === 'overhang' ? 'Support below' : 'Tip size'
+      const name = how === 'raft' ? 'Thickness' : how === 'overhang' ? 'Support below' : how === 'density' ? 'Density' : 'Tip size'
       const label = [...document.querySelectorAll<HTMLLabelElement>('label.field, label.check')].find((l) => l.textContent?.trim().startsWith(name))
       const fold = label?.closest('details')
       if (fold) fold.open = true
@@ -105,6 +105,11 @@ async function showResinEdit(what: string) {
       label?.dispatchEvent(new PointerEvent('pointerenter'))
       label?.scrollIntoView({ block: 'center' })
       console.log(`resin explain: ${name} found=${!!label} cards=${document.querySelectorAll('.ex-i').length}`)
+    }
+    if (how === 'copies') {
+      const fits = makeCopies(4)
+      ws.sidebarTab = 'model'
+      console.log(`resin copies: parts=${ws.parts.length} fits=${fits}`)
     }
     if (how === 'issues') {
       await new Promise((r) => setTimeout(r, 1500))

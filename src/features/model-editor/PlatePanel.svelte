@@ -1,11 +1,16 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte'
   import { fmtInt } from '../../app/format'
-  import { alignParts, setPartColor, addToPlateFromDialog, arrangePlate, duplicatePart, removePart, selectPart, setIsolate, splitIntoParts, ws } from '../workspace/store.svelte'
+  import { alignParts, setPartColor, addToPlateFromDialog, arrangePlate, duplicatePart, makeCopies, removePart, selectPart, setIsolate, splitIntoParts, ws } from '../workspace/store.svelte'
 
   let note = $state<string | null>(null)
   const SWATCHES = ['#e8e8e8', '#2b2b2b', '#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#8e24aa', '#f06292', '#8d6e63']
   const selColor = $derived(ws.parts[ws.selPart]?.color ?? null)
+  let copies = $state(4)
+  function copy() {
+    const n = Math.max(1, Math.min(100, Math.round(copies) || 1))
+    note = makeCopies(n) ? null : `The ${n} cop${n === 1 ? 'y' : 'ies'} don't all fit on the plate: undo (Ctrl+Z), make fewer, or scale the model down.`
+  }
   function arrange() {
     note = arrangePlate() ? null : "They don't all fit on the plate. Remove one or scale them down."
   }
@@ -31,7 +36,7 @@
   {/if}
   <div class="acts">
     <button class="ghost" title="Put another model file on this plate" onclick={addToPlateFromDialog}><Icon name="plus" size={13} />Add model</button>
-    <button class="ghost" title="Copy the selected model" onclick={() => duplicatePart()}><Icon name="folderplus" size={13} />Duplicate</button>
+    <button class="ghost" title="One copy of the selected model, beside it (Ctrl+D)" onclick={() => duplicatePart()}><Icon name="folderplus" size={13} />Duplicate</button>
     {#if ws.parts.length > 1}
       <button class="ghost" title="Lay all models out on the plate with a gap between them" onclick={arrange}><Icon name="grid" size={13} />Arrange</button>
       <button class="ghost danger" title="Take the selected model off the plate" onclick={removePart}><Icon name="trash" size={13} />Remove</button>
@@ -42,6 +47,11 @@
     {#if ws.parts.length > 1}
       <button class="ghost" class:on={ws.isolate} aria-pressed={ws.isolate} title="Show only the selected model in the 3D view" onclick={() => setIsolate(!ws.isolate)}><Icon name="eye" size={13} />{ws.isolate ? 'Show all' : 'Isolate'}</button>
     {/if}
+  </div>
+  <div class="copies" role="group" aria-label="Make copies">
+    <span class="lbl">Copies</span>
+    <input type="number" min="1" max="100" step="1" bind:value={copies} aria-label="How many copies" onkeydown={(e) => e.key === 'Enter' && copy()} />
+    <button class="ghost" title="Copies of the selected model, then every model laid out on the plate with a gap between" onclick={copy}><Icon name="folderplus" size={13} />Make {Math.max(1, Math.round(copies) || 1)} cop{Math.round(copies) === 1 ? 'y' : 'ies'}</button>
   </div>
   {#if note}<p class="err">{note}</p>{/if}
   <div class="colors" role="group" aria-label="Colour of the selected model">
@@ -63,6 +73,31 @@
 </section>
 
 <style>
+  .copies {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 8px 0 0;
+  }
+  .copies input {
+    width: 58px;
+    height: 28px;
+    padding: 0 6px;
+    border-radius: 6px;
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+  }
+  .copies input:focus {
+    border-color: var(--neon-line);
+    outline: none;
+  }
+  .copies button {
+    flex: 1;
+    justify-content: center;
+  }
   .colors,
   .align {
     display: flex;

@@ -219,7 +219,7 @@
       <div class="chips">
         <button class="chip" title="Rest it on the plate" onclick={dropToBed}>Drop to plate</button>
         <button class="chip" title="Centre it on the plate" onclick={centerOnBed}>Centre</button>
-        {#if ws.parts.length > 1}<button class="chip" title="Lay every model out on the plate" onclick={arrangePlate}>Arrange all</button>{/if}
+        {#if ws.parts.length > 1}<button class="chip" title="Lay every model out on the plate" onclick={() => arrangePlate()}>Arrange all</button>{/if}
       </div>
     {/if}
   </div>

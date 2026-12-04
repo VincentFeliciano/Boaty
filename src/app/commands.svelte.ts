@@ -174,7 +174,7 @@ export function commands(): Command[] {
     { id: 'reset', title: 'Reset position, rotation and scale', group: 'Model', words: 'transform undo', when: hasModel, run: resetTransform },
     { id: 'check', title: 'Run the print check again', group: 'Model', words: 'problems errors', when: hasModel, run: checkNow },
     { id: 'repair', title: 'Repair the model', group: 'Model', words: 'fix holes normals', when: hasModel, run: repairActive },
-    { id: 'duplicate', title: 'Duplicate the selected part', group: 'Model', words: 'copy plate', when: hasModel, run: () => duplicatePart(1) },
+    { id: 'duplicate', title: 'Duplicate the selected part', group: 'Model', keys: 'Ctrl+D', words: 'copy copies plate', when: hasModel, run: () => duplicatePart(1) },
     { id: 'arrange', title: 'Arrange the plate', group: 'Model', words: 'pack layout parts', when: () => ws.parts.length > 1, run: arrangePlate },
     { id: 'remove-part', title: 'Remove the selected part from the plate', group: 'Model', words: 'delete', when: () => ws.parts.length > 1, run: removePart },
 
@@ -279,6 +279,7 @@ export const SHORTCUTS: { group: string; items: [string, string][] }[] = [
       ['R', 'Scale'],
       ['F', 'Fit the model in view'],
       ['Delete', 'Remove the selected model from the plate'],
+      ['Ctrl+D', 'Duplicate the selected model'],
       ['Left drag', 'Orbit'],
       ['Right drag', 'Pan'],
       ['Wheel', 'Zoom'],

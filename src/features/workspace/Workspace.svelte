@@ -24,6 +24,7 @@
     focusMark,
     openFromDialog,
     deleteSelectedPart,
+    duplicatePart,
     redo,
     undo,
     remember,
@@ -124,7 +125,9 @@
       if (ws.models.length) void saveProject()
       return
     }
-    if (k === 'z' && !e.shiftKey) undo()
+    if (k === 'd' && !e.shiftKey) {
+      if (ws.activeId) duplicatePart(1)
+    } else if (k === 'z' && !e.shiftKey) undo()
     else if (k === 'y' || (k === 'z' && e.shiftKey)) redo()
     else return
     e.preventDefault()

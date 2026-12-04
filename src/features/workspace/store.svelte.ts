@@ -1208,6 +1208,16 @@ export function duplicatePart(count = 1) {
   afterPlateChange(doc)
 }
 
+/**
+ * Puts `count` copies of the selected model on the plate and lays everything out with a gap
+ * between, as one step to undo. False when they don't all fit on the plate.
+ */
+export function makeCopies(count: number): boolean {
+  const n = Math.max(1, Math.min(100, Math.round(count)))
+  duplicatePart(n)
+  return arrangePlate(false)
+}
+
 /** "knot.stl" → "knot.stl #2", the first free number on this plate. */
 function copyName(doc: Doc, name: string) {
   const base = name.replace(/ #\d+$/, '')
@@ -1698,10 +1708,10 @@ const SPACING = 5
  * Lays every model on the plate out in rows (largest first) with a gap between them, centred on
  * the plate, each standing on it. Returns false when they can't all fit.
  */
-export function arrangePlate(): boolean {
+export function arrangePlate(undoable = true): boolean {
   const doc = activeDoc()
   if (!doc) return false
-  pushUndo(doc, 'Arrange')
+  if (undoable) pushUndo(doc, 'Arrange')
   const parts = partsOf(doc)
   doc.wrapper.updateMatrixWorld(true)
   const items = parts.map((p) => {

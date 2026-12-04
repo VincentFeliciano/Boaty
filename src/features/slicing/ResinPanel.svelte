@@ -79,7 +79,7 @@
   const WHY: Record<ResinStep, string> = {
     setup: 'Pick your printer so the layers match its screen. The exposure decides how long each layer is cured: on a new resin, print the exposure test first.',
     model: 'Resin prints hang upside down from the plate, so the way the model faces decides where supports go and how hard each layer pulls. Auto-orient picks a good angle. Hollowing big solid parts saves resin.',
-    supports: 'Anything that would start in mid-air needs a support under it, or it prints onto the film and fails. Pick a strength, press Add supports and look them over in 3D. Point at a setting to see what it changes on the model.',
+    supports: 'Anything that would start in mid-air needs a support under it, or it prints onto the film and fails. Pick how thick the supports are and how many, press Add supports and look them over in 3D. Point at a setting to see what it changes on the model.',
     print: 'Slice to make the file your printer reads. Check “Will it print?” for islands, then save the file to the USB stick or send it over Wi-Fi.',
   }
   const STEPS: [ResinStep, string][] = [
