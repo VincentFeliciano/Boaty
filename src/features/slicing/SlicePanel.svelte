@@ -3,6 +3,7 @@
   import FdmPanel from './FdmPanel.svelte'
   import ResinPanel from './ResinPanel.svelte'
   import { initResin, resin, setMode } from './resin.svelte'
+  import './highlight'
   import PrinterManager from './PrinterManager.svelte'
   import { sl } from './store.svelte'
 

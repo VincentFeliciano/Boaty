@@ -5,6 +5,9 @@
   import { EXPORT_FORMATS, type SlicersState } from '../../types/ipc'
   import NumField from '../../components/NumField.svelte'
   import SlicePanel from '../slicing/SlicePanel.svelte'
+  import { resin } from '../slicing/resin.svelte'
+  import { explain } from '../../app/explain'
+  import { guide, setGuide } from '../../app/guide.svelte'
   import PlatePanel from './PlatePanel.svelte'
   import ModifyPanel from './ModifyPanel.svelte'
   import HeatmapControl from './HeatmapControl.svelte'
@@ -98,12 +101,18 @@
 </script>
 
 {#if model}
-  <aside class="sidebar">
+  <aside class="sidebar" use:explain={() => (ws.sidebarTab === 'slice' ? resin.mode : 'any')}>
     <div class="seg" role="tablist">
       <button role="tab" aria-selected={ws.sidebarTab === 'model'} class:on={ws.sidebarTab === 'model'} onclick={() => (ws.sidebarTab = 'model')}>Model</button>
       <button role="tab" aria-selected={ws.sidebarTab === 'transform'} class:on={ws.sidebarTab === 'transform'} onclick={() => (ws.sidebarTab = 'transform')}>Transform</button>
       <button role="tab" aria-selected={ws.sidebarTab === 'slice'} class:on={ws.sidebarTab === 'slice'} onclick={() => (ws.sidebarTab = 'slice')}>Slice</button>
     </div>
+    <label class="guide-sw" title="Explains every setting right under it, keeps the advanced ones out of the way and shows a button to the next step. The ⓘ beside a setting explains it either way.">
+      <input type="checkbox" role="switch" checked={guide.on} onchange={(e) => setGuide(e.currentTarget.checked)} />
+      <span class="knob" aria-hidden="true"></span>
+      <span>Guide me</span>
+      <span class="what">{guide.on ? 'every setting explained' : 'compact: click ⓘ to explain'}</span>
+    </label>
 
     {#if ws.sidebarTab === 'slice'}
       <SlicePanel />
@@ -425,6 +434,61 @@
     border-color: var(--neon-line);
     box-shadow: var(--glow-sm);
     text-shadow: 0 0 8px rgba(var(--accent-rgb), 0.6);
+  }
+  .guide-sw {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 12px 2px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .guide-sw input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .guide-sw .knob {
+    position: relative;
+    flex: none;
+    width: 28px;
+    height: 16px;
+    border-radius: 8px;
+    background: var(--elevated);
+    border: 1px solid var(--border-strong);
+    transition: background 0.15s;
+  }
+  .guide-sw .knob::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--muted);
+    transition: transform 0.15s;
+  }
+  .guide-sw input:checked + .knob {
+    background: rgba(var(--accent-rgb), 0.25);
+    border-color: var(--accent);
+  }
+  .guide-sw input:checked + .knob::after {
+    transform: translateX(12px);
+    background: var(--accent);
+    box-shadow: var(--glow-sm);
+  }
+  .guide-sw input:focus-visible + .knob {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .guide-sw .what {
+    margin-left: auto;
+    font-weight: 400;
+    font-size: 11px;
+    color: var(--faint);
   }
   .scroll {
     flex: 1;

@@ -93,6 +93,24 @@ async function showResinEdit(what: string) {
       if (how === 'hang') getViewer()?.turnOver()
       console.log(`resin slime: ${resin.built?.count} error=${resin.error}`)
     }
+    if (how === 'explain' || how === 'raft' || how === 'overhang') {
+      // Opens one setting's explainer and points at it, so the 3D view lights up what it changes.
+      await addSupports()
+      await new Promise((r) => setTimeout(r, 500))
+      const name = how === 'raft' ? 'Thickness' : how === 'overhang' ? 'Support below' : 'Tip size'
+      const label = [...document.querySelectorAll<HTMLLabelElement>('label.field, label.check')].find((l) => l.textContent?.trim().startsWith(name))
+      const fold = label?.closest('details')
+      if (fold) fold.open = true
+      label?.querySelector<HTMLButtonElement>('.ex-i')?.click()
+      label?.dispatchEvent(new PointerEvent('pointerenter'))
+      label?.scrollIntoView({ block: 'center' })
+      console.log(`resin explain: ${name} found=${!!label} cards=${document.querySelectorAll('.ex-i').length}`)
+    }
+    if (how === 'issues') {
+      await new Promise((r) => setTimeout(r, 1500))
+      document.querySelector<HTMLButtonElement>('.verdict-hud')?.click()
+      console.log(`resin issues: ${document.querySelectorAll('.issues-pop li').length}`)
+    }
     if (how === 'boost') {
       toggleBoost('adhesion')
       toggleBoost('support')

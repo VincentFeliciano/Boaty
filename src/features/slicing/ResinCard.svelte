@@ -1,7 +1,9 @@
 <script lang="ts">
   // One titled block of the resin panel. With `fold` it opens and closes, and remembers which.
+  // `advanced` cards wait behind "Show advanced options" in Guide me mode.
   import type { Snippet } from 'svelte'
-  let { title, note = '', fold = '', open = false, children }: { title: string; note?: string; fold?: string; open?: boolean; children: Snippet } = $props()
+  import { showAdvanced } from '../../app/guide.svelte'
+  let { title, note = '', fold = '', open = false, advanced = false, children }: { title: string; note?: string; fold?: string; open?: boolean; advanced?: boolean; children: Snippet } = $props()
 
   const key = $derived(`boaty.resinCard.${fold}`)
   // svelte-ignore state_referenced_locally
@@ -12,7 +14,9 @@
   }
 </script>
 
-{#if fold}
+{#if advanced && !showAdvanced()}
+  <!-- Hidden in Guide me mode until the advanced options are asked for. -->
+{:else if fold}
   <details class="card" open={shown} ontoggle={toggled}>
     <summary><span class="t">{title}</span>{#if note}<span class="n">{note}</span>{/if}</summary>
     <div class="body">{@render children()}</div>

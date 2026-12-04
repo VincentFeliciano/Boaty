@@ -21,6 +21,7 @@
     attachViewer,
     closeModel,
     fit,
+    focusMark,
     openFromDialog,
     deleteSelectedPart,
     redo,
@@ -60,14 +61,24 @@
     { id: 'measure', icon: 'ruler', label: 'Measure', key: 'M' },
   ]
   const views: { id: ViewPreset; label: string }[] = [
-    { id: 'iso', label: 'ISO' },
-    { id: 'front', label: 'F' },
-    { id: 'back', label: 'BK' },
-    { id: 'left', label: 'L' },
-    { id: 'right', label: 'R' },
-    { id: 'top', label: 'T' },
-    { id: 'bottom', label: 'BT' },
+    { id: 'iso', label: 'Iso' },
+    { id: 'front', label: 'Front' },
+    { id: 'back', label: 'Back' },
+    { id: 'left', label: 'Left' },
+    { id: 'right', label: 'Right' },
+    { id: 'top', label: 'Top' },
+    { id: 'bottom', label: 'Bottom' },
   ]
+  /** The print check's problems, opened from the badge over the model. */
+  let issuesOpen = $state(false)
+  function closeIssues(e: PointerEvent) {
+    if (issuesOpen && !(e.target as Element).closest?.('.issues-pop, .verdict-hud')) issuesOpen = false
+  }
+  const openCheck = () => {
+    issuesOpen = false
+    ws.sidebarOpen = true
+    ws.sidebarTab = 'model'
+  }
   const viewNames: Record<ViewPreset, string> = {
     iso: 'Isometric',
     front: 'Front',
@@ -130,7 +141,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onWindowKey} />
+<svelte:window onkeydown={onWindowKey} onpointerdown={closeIssues} />
 
 <div class="panel neon-panel">
   <header class="head">
@@ -194,11 +205,9 @@
       {#if model && !gcodeView}
         <button
           class="verdict-hud mono {ws.checking ? 'checking' : (ws.report?.verdict ?? 'checking')}"
-          title="Open the print check"
-          onclick={() => {
-            ws.sidebarOpen = true
-            ws.sidebarTab = 'model'
-          }}>
+          title={ws.report?.issues.length ? 'What needs fixing' : 'Open the print check'}
+          aria-expanded={ws.report?.issues.length ? issuesOpen : undefined}
+          onclick={() => (ws.report?.issues.length && !ws.checking ? (issuesOpen = !issuesOpen) : openCheck())}>
           {#if ws.checking || !ws.report}
             <span class="spinner"></span>CHECKING
           {:else if ws.report.verdict === 'ready'}
@@ -208,28 +217,48 @@
           {:else}
             <Icon name="alert" size={14} />WON'T PRINT
           {/if}
+          {#if ws.report?.issues.length && !ws.checking}<span class="count">{ws.report.issues.length}</span>{/if}
         </button>
+        {#if issuesOpen && ws.report?.issues.length && !ws.checking}
+          <div class="issues-pop neon-panel" role="dialog" aria-label="What needs fixing">
+            <p class="pop-head">{ws.report.verdict === 'fail' ? "This won't print as it is" : 'Worth a look before printing'}</p>
+            <ul>
+              {#each ws.report.issues.slice(0, 5) as i}
+                <li class={i.level}>
+                  <b>{i.title}</b>
+                  <span>{i.detail}</span>
+                  {#if i.mark}<button class="link" onclick={() => focusMark(i.mark!)}>{ws.markFocus === i.mark ? 'Hide where' : 'Show where'}</button>{/if}
+                </li>
+              {/each}
+            </ul>
+            {#if ws.report.issues.length > 5}<p class="more">And {ws.report.issues.length - 5} more.</p>{/if}
+            <div class="pop-acts">
+              <button class="ghost" onclick={() => (issuesOpen = false)}>Close</button>
+              <button class="primary" onclick={openCheck}>Fix it in the print check</button>
+            </div>
+          </div>
+        {/if}
       {/if}
 
       <div class="viewbar">
         <div class="group">
           {#each views as v}
-            <button class="txt mono" title={`${viewNames[v.id]} view`} onclick={() => setView(v.id)}>{v.label}</button>
+            <button class="txt" title={`Look at the model from the ${viewNames[v.id].toLowerCase()}`} onclick={() => setView(v.id)}>{v.label}</button>
           {/each}
         </div>
         <div class="group">
           <button
             class="icon-btn"
-            title={ws.projection === 'perspective' ? 'Perspective (click for orthographic)' : 'Orthographic (click for perspective)'}
+            data-tip={ws.projection === 'perspective' ? 'Perspective (click for flat, true-size view)' : 'Flat, true-size view (click for perspective)'}
             aria-label="Toggle projection"
             onclick={() => setProjection(ws.projection === 'perspective' ? 'orthographic' : 'perspective')}>
             <Icon name={ws.projection === 'perspective' ? 'perspective' : 'ortho'} />
           </button>
-          <button class="icon-btn" class:on={ws.wireframe} title="Wireframe" aria-label="Wireframe" onclick={() => toggle('wireframe')}><Icon name="wireframe" /></button>
-          <button class="icon-btn" class:on={ws.bbox} title="Bounding box" aria-label="Bounding box" onclick={() => toggle('bbox')}><Icon name="bbox" /></button>
-          <button class="icon-btn" class:on={ws.grid} title="Build plate grid" aria-label="Grid" onclick={() => toggle('grid')}><Icon name="grid" /></button>
-          <button class="icon-btn" class:on={ws.snap} title="Snap (1 mm, 15°, 5%)" aria-label="Snapping" onclick={() => toggle('snap')}><Icon name="snap" /></button>
-          <button class="icon-btn" title="Fit to view (F)" aria-label="Fit to view" onclick={fit}><Icon name="fit" /></button>
+          <button class="icon-btn" class:on={ws.wireframe} data-tip="Wireframe" aria-label="Wireframe" onclick={() => toggle('wireframe')}><Icon name="wireframe" /></button>
+          <button class="icon-btn" class:on={ws.bbox} data-tip="Bounding box" aria-label="Bounding box" onclick={() => toggle('bbox')}><Icon name="bbox" /></button>
+          <button class="icon-btn" class:on={ws.grid} data-tip="Build plate grid" aria-label="Grid" onclick={() => toggle('grid')}><Icon name="grid" /></button>
+          <button class="icon-btn" class:on={ws.snap} data-tip="Snap (1 mm, 15°, 5%)" aria-label="Snapping" onclick={() => toggle('snap')}><Icon name="snap" /></button>
+          <button class="icon-btn" data-tip="Fit to view (F)" aria-label="Fit to view" onclick={fit}><Icon name="fit" /></button>
         </div>
       </div>
 
@@ -240,7 +269,7 @@
           <button
             class="icon-btn"
             class:on={ws.tool === t.id}
-            title={ws.tool === t.id && t.id !== 'select' ? `${t.label} (${t.key}): click to ${ws.toolPanel ? 'hide' : 'show'} its options` : `${t.label} (${t.key})`}
+            data-tip={ws.tool === t.id && t.id !== 'select' ? `${t.label} (${t.key}): click to ${ws.toolPanel ? 'hide' : 'show'} its options` : `${t.label} (${t.key})`}
             aria-label={t.label}
             aria-expanded={t.id !== 'select' && ws.tool === t.id ? ws.toolPanel : undefined}
             onclick={() => setTool(t.id)}>
@@ -248,17 +277,17 @@
           </button>
         {/each}
         <span class="sep"></span>
-        <button class="icon-btn" disabled={!ws.undoLabel} title={ws.undoLabel ? `Undo ${ws.undoLabel.toLowerCase()} (Ctrl+Z)` : 'Nothing to undo'} aria-label="Undo" onclick={undo}>
+        <button class="icon-btn" disabled={!ws.undoLabel} data-tip={ws.undoLabel ? `Undo ${ws.undoLabel.toLowerCase()} (Ctrl+Z)` : 'Nothing to undo'} aria-label="Undo" onclick={undo}>
           <Icon name="undo" size={16} />
         </button>
-        <button class="icon-btn" disabled={!ws.redoLabel} title={ws.redoLabel ? `Redo ${ws.redoLabel.toLowerCase()} (Ctrl+Y)` : 'Nothing to redo'} aria-label="Redo" onclick={redo}>
+        <button class="icon-btn" disabled={!ws.redoLabel} data-tip={ws.redoLabel ? `Redo ${ws.redoLabel.toLowerCase()} (Ctrl+Y)` : 'Nothing to redo'} aria-label="Redo" onclick={redo}>
           <Icon name="redo" size={16} />
         </button>
         <span class="sep"></span>
         <button
           class="icon-btn"
           disabled={ws.parts.length < 2}
-          title={ws.parts.length < 2 ? 'Add another model to remove one (close the tab to remove the last)' : `Remove ${ws.parts[ws.selPart]?.name ?? 'the selected model'} from the plate (Delete)`}
+          data-tip={ws.parts.length < 2 ? 'Add another model to remove one (close the tab to remove the last)' : `Remove ${ws.parts[ws.selPart]?.name ?? 'the selected model'} from the plate (Delete)`}
           aria-label="Remove selected model"
           onclick={deleteSelectedPart}>
           <Icon name="trash" size={16} />
@@ -541,6 +570,126 @@
     color: var(--muted);
     border: 1px solid var(--border-strong);
   }
+  .verdict-hud .count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 16px;
+    height: 16px;
+    margin-left: 2px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--elevated);
+    color: var(--text);
+    font-size: 10px;
+    letter-spacing: 0;
+    text-shadow: none;
+  }
+  .verdict-hud.attention .count {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .verdict-hud.fail .count {
+    background: var(--danger);
+    color: #fff;
+  }
+  .issues-pop {
+    position: absolute;
+    top: 112px;
+    left: 18px;
+    z-index: 6;
+    width: min(360px, calc(100% - 36px));
+    padding: 12px 14px;
+  }
+  .pop-head {
+    margin: 0 0 8px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .issues-pop ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .issues-pop li {
+    padding-left: 10px;
+    border-left: 2px solid var(--muted);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .issues-pop li.error {
+    border-color: var(--danger);
+  }
+  .issues-pop li.warn {
+    border-color: var(--accent);
+  }
+  .issues-pop li b {
+    display: block;
+    color: var(--text);
+  }
+  .issues-pop li span {
+    color: var(--muted);
+  }
+  .issues-pop .link {
+    display: block;
+    padding: 0;
+    margin-top: 2px;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .issues-pop .more {
+    margin: 8px 0 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .pop-acts {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-top: 12px;
+  }
+  .pop-acts button {
+    height: 30px;
+    padding: 0 12px;
+  }
+  [data-tip] {
+    position: relative;
+  }
+  [data-tip]:hover::after,
+  [data-tip]:focus-visible::after {
+    content: attr(data-tip);
+    position: absolute;
+    z-index: 8;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--elevated);
+    color: var(--text);
+    font: 500 12px/1.3 var(--font);
+    letter-spacing: 0;
+    text-shadow: none;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .toolrail [data-tip]:hover::after,
+  .toolrail [data-tip]:focus-visible::after {
+    right: calc(100% + 10px);
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .viewbar [data-tip]:hover::after,
+  .viewbar [data-tip]:focus-visible::after {
+    top: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+  }
   .verdict-hud .spinner {
     width: 10px;
     height: 10px;
@@ -590,11 +739,10 @@
   .txt {
     height: 28px;
     min-width: 28px;
-    padding: 0 6px;
+    padding: 0 7px;
     border-radius: 6px;
-    font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
+    font-size: 12px;
+    font-weight: 600;
     color: var(--muted);
   }
   .txt:hover {

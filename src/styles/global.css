@@ -10,7 +10,7 @@
   --accent-ink: #0b0c0f;
   --text: #e6e8eb;
   --muted: #8b9097;
-  --faint: #565b63;
+  --faint: #6c727b;
   --border: rgba(255, 255, 255, 0.06);
   --border-strong: rgba(255, 255, 255, 0.1);
   --danger: #ff4d5e;
@@ -219,4 +219,109 @@ select {
 }
 ::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* ---- Setting explainers (src/app/explain.ts) ---------------------------------------------- */
+.ex-i {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  margin: 0 0 0 5px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--muted);
+  font: italic 700 10px/1 Georgia, serif;
+  vertical-align: 1px;
+  cursor: pointer;
+}
+.ex-i:hover,
+.ex-open .ex-i {
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: var(--glow-sm);
+}
+body.guide .ex-short .ex-i {
+  display: none;
+}
+.ex-line,
+.ex-card {
+  display: none;
+  cursor: default;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+}
+.ex-line {
+  margin: 1px 0 2px;
+  color: var(--muted);
+}
+body.guide .ex-line,
+.ex-open .ex-line {
+  display: block;
+}
+.ex-card {
+  margin: 4px 0 2px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  background: rgba(var(--accent-rgb), 0.06);
+  color: var(--text);
+}
+.ex-open .ex-card {
+  display: block;
+}
+.ex-card p {
+  margin: 0 0 5px;
+}
+.ex-card b {
+  color: var(--accent);
+  font-weight: 600;
+}
+.ex-rec {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--accent);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+.ex-rec:disabled {
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+}
+label.check:has(.ex-line) {
+  flex-wrap: wrap;
+}
+label.check > .ex-line,
+label.check > .ex-card {
+  flex-basis: 100%;
+  margin-left: 20px;
+}
+
+/* ---- Easier to read: hints and setting names a size up, in a brighter grey ----------------- */
+:root body .sidebar .hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+:root body .sidebar .field > span {
+  font-size: 12px;
+}
+:root body .sidebar .check {
+  font-size: 12.5px;
+}
+/* An open explainer takes the panel's full width, even inside a two-column grid. */
+label.ex-open {
+  grid-column: 1 / -1;
 }

@@ -181,6 +181,11 @@ export class Viewer {
   private pins = new THREE.Group()
   /** Support preview: the supports plus raised stand-ins of the model's meshes. */
   private supportView: THREE.Group | null = null
+  /** What a setting under the pointer changes, lit up (see setHighlight). */
+  private highlight: THREE.Object3D | null = null
+  /** The support triangles on show, and how far the stand-ins were raised (for highlights). */
+  private supportTris: Float32Array | null = null
+  private supportShift = 0
   /** The printer's build platform drawn under the raft (mm). */
   private platform: { w: number; d: number } | null = null
   private islandCenters: THREE.Vector3[] = []
@@ -690,6 +695,8 @@ export class Viewer {
       if (this.model) this.model.visible = true
       this.bed.visible = true
       this.setTumble(false)
+      this.supportTris = null
+      this.setHighlight(null)
       this.gizmo.getHelper().visible = true
     }
     if (!triangles?.length || !this.model) return
@@ -698,6 +705,8 @@ export class Viewer {
     const dz = lift - box.min.z
     const g = new THREE.Group()
     const shift = new THREE.Matrix4().makeTranslation(0, 0, dz)
+    this.supportTris = triangles
+    this.supportShift = dz
     this.model.traverse((o) => {
       const m = o as THREE.Mesh
       if (!m.isMesh || !m.visible) return
@@ -737,6 +746,89 @@ export class Viewer {
   /** Draws the printer's build platform under the supports, sized w × d (mm); null hides it. */
   setPlatform(size: { w: number; d: number } | null) {
     this.platform = size
+  }
+
+  /**
+   * Lights up what a setting changes, while the pointer is on it: the support tips (points in
+   * model coordinates: x, y, z, size), the raft (triangles up to `top` mm), the supports above it,
+   * or the faces flatter than `angle`° that would get supports. Null clears it.
+   */
+  setHighlight(h: { kind: 'tips'; points: Float32Array } | { kind: 'raft'; top: number } | { kind: 'supports'; above: number } | { kind: 'overhang'; angle: number } | null) {
+    if (this.highlight) {
+      this.scene.remove(this.highlight)
+      disposeObject(this.highlight)
+      this.highlight = null
+    }
+    if (!h) return
+    const glow = this.accent.clone().multiplyScalar(1.6)
+    const fill = () => new THREE.MeshBasicMaterial({ color: glow, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, side: THREE.DoubleSide, toneMapped: false })
+    let obj: THREE.Object3D | null = null
+    if (h.kind === 'tips') {
+      if (!this.supportView || !h.points.length) return
+      const xyz = new Float32Array((h.points.length / 4) * 3)
+      for (let i = 0, j = 0; i < h.points.length; i += 4, j += 3) {
+        xyz[j] = h.points[i]!
+        xyz[j + 1] = h.points[i + 1]!
+        xyz[j + 2] = h.points[i + 2]! + this.supportShift
+      }
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.BufferAttribute(xyz, 3))
+      obj = new THREE.Points(geo, new THREE.PointsMaterial({ map: getRingTexture(), color: glow, size: 18, sizeAttenuation: false, depthTest: false, transparent: true, toneMapped: false }))
+      obj.renderOrder = 15
+    } else if (h.kind === 'raft' || h.kind === 'supports') {
+      const t = this.supportTris
+      if (!t || !this.supportView) return
+      const out: number[] = []
+      for (let i = 0; i < t.length; i += 9) {
+        const lo = Math.min(t[i + 2]!, t[i + 5]!, t[i + 8]!)
+        const hi = Math.max(t[i + 2]!, t[i + 5]!, t[i + 8]!)
+        const keep = h.kind === 'raft' ? hi <= h.top + 0.02 : lo >= h.above - 0.02
+        if (keep) for (let k = 0; k < 9; k++) out.push(t[i + k]!)
+      }
+      if (!out.length) return
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3))
+      obj = new THREE.Mesh(geo, fill())
+      obj.renderOrder = 5
+    } else {
+      // Faces that face down and are flatter than the angle (from the horizontal) need holding up.
+      const root = this.supportView ?? this.model
+      if (!root) return
+      root.updateMatrixWorld(true)
+      const limit = -Math.cos(THREE.MathUtils.degToRad(h.angle))
+      const floor = this.supportView ? -Infinity : new THREE.Box3().setFromObject(root, true).min.z + 0.05
+      const out: number[] = []
+      const a = new THREE.Vector3()
+      const b = new THREE.Vector3()
+      const c = new THREE.Vector3()
+      const n = new THREE.Vector3()
+      const e = new THREE.Vector3()
+      root.traverse((o) => {
+        const m = o as THREE.Mesh
+        if (!m.isMesh || o.userData.own || o.userData.platform || o.parent?.userData.platform || !m.geometry?.getAttribute('position')) return
+        const pos = m.geometry.getAttribute('position')
+        const idx = m.geometry.getIndex()
+        const count = idx ? idx.count : pos.count
+        for (let i = 0; i + 2 < count && out.length < 3_600_000; i += 3) {
+          const ia = idx ? idx.getX(i) : i
+          const ib = idx ? idx.getX(i + 1) : i + 1
+          const ic = idx ? idx.getX(i + 2) : i + 2
+          a.fromBufferAttribute(pos, ia).applyMatrix4(m.matrixWorld)
+          b.fromBufferAttribute(pos, ib).applyMatrix4(m.matrixWorld)
+          c.fromBufferAttribute(pos, ic).applyMatrix4(m.matrixWorld)
+          n.subVectors(c, b).cross(e.subVectors(a, b)).normalize()
+          if (n.z >= limit || Math.max(a.z, b.z, c.z) < floor) continue
+          out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
+        }
+      })
+      if (!out.length) return
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3))
+      obj = new THREE.Mesh(geo, fill())
+      obj.renderOrder = 5
+    }
+    this.highlight = obj
+    this.scene.add(obj)
   }
 
   /** Turns the support view over: looking from the side with the platform on top, as it prints. */

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { guide, setGuide } from './guide.svelte'
   import { onMount } from 'svelte'
   import Icon from '../components/Icon.svelte'
   import Logo from '../components/Logo.svelte'
@@ -132,6 +133,10 @@
             </label>
           </div>
           <h3 class="hud-label">Help</h3>
+          <label class="guide-row">
+            <input type="checkbox" checked={guide.on} onchange={(e) => setGuide(e.currentTarget.checked)} />
+            <span><b>Guide me</b> · explain every setting under it, keep advanced options out of the way and show a Next button on each step</span>
+          </label>
           <div class="btns">
             <button class="ghost" onclick={() => (close(), startTour())}><Icon name="play" size={13} />Take the tour</button>
             <button class="ghost" onclick={() => (close(), (ui.shortcuts = true))}>Keyboard shortcuts</button>
@@ -227,6 +232,22 @@
 </div>
 
 <style>
+  .guide-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0 0 10px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .guide-row input {
+    margin-top: 3px;
+  }
+  .guide-row b {
+    color: var(--text);
+  }
   .scrim {
     position: fixed;
     inset: 0;

@@ -187,7 +187,7 @@
       </div>
 </ResinCard>
 
-<ResinCard title="Placement" fold="place">
+<ResinCard title="Placement" fold="place" advanced>
       {@render check('follow', 'Tips square to the surface', 'Tips meet slopes head on, for cleaner marks and a better hold')}
       {@render check('avoid', 'Lean around the model', 'Posts lean out to reach the plate instead of standing on the model')}
       {@render check('onModel', 'Allow standing on the model', 'Where the plate can’t be reached. Off leaves those spots without a support.')}
@@ -222,7 +222,7 @@
     {/if}
 </ResinCard>
 
-<ResinCard title="Saved set-ups" note={resin.supportProfile} fold="setups">
+<ResinCard title="Saved set-ups" note={resin.supportProfile} fold="setups" advanced>
     <div class="row">
       <select aria-label="Support set-up" value={resin.supportProfile} onchange={(e) => applySupportProfile(e.currentTarget.value)}>
         <option value="">{Object.keys(resin.supportProfiles).length ? 'Saved set-ups…' : 'No saved set-ups'}</option>

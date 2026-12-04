@@ -3,6 +3,7 @@
   import { sl } from './store.svelte'
   import Icon from '../../components/Icon.svelte'
   import ResinCard from './ResinCard.svelte'
+  import { guide, setMore } from '../../app/guide.svelte'
   import ResinOrient from './ResinOrient.svelte'
   import ResinBoosts from './ResinBoosts.svelte'
   import ResinSupports from './ResinSupports.svelte'
@@ -74,12 +75,21 @@
     if ((r && r.modelId !== ws.activeId) || (resin.built && resin.built.modelId !== ws.activeId)) clearResult()
   })
 
+  /** Guide me: why each step matters, in a sentence or two. */
+  const WHY: Record<ResinStep, string> = {
+    setup: 'Pick your printer so the layers match its screen. The exposure decides how long each layer is cured: on a new resin, print the exposure test first.',
+    model: 'Resin prints hang upside down from the plate, so the way the model faces decides where supports go and how hard each layer pulls. Auto-orient picks a good angle. Hollowing big solid parts saves resin.',
+    supports: 'Anything that would start in mid-air needs a support under it, or it prints onto the film and fails. Pick a strength, press Add supports and look them over in 3D. Point at a setting to see what it changes on the model.',
+    print: 'Slice to make the file your printer reads. Check “Will it print?” for islands, then save the file to the USB stick or send it over Wi-Fi.',
+  }
   const STEPS: [ResinStep, string][] = [
     ['setup', 'Setup'],
     ['model', 'Model'],
     ['supports', 'Supports'],
     ['print', 'Print'],
   ]
+  const nextStep = $derived(STEPS[STEPS.findIndex(([id]) => id === resin.step) + 1] ?? null)
+  const hasAdvanced = $derived(resin.step === 'setup' || resin.step === 'supports')
   async function slice() {
     await sliceResinModel()
     if (resin.result) goStep('print')
@@ -117,6 +127,7 @@
 </div>
 
 <div class="scroll">
+  {#if guide.on}<p class="why">{WHY[resin.step]}</p>{/if}
   {#if resin.step === 'setup'}
     <p class="lead">Your printer and resin. Set once, then move on.</p>
     <ResinCard title="Printer" note={printer.name} fold="printer" open>
@@ -180,7 +191,7 @@
     <button class="ghost wide test-btn" disabled={resin.slicing} onclick={testPrint}><Icon name="target" size={14} />Make exposure test print</button>
     </ResinCard>
 
-    <ResinCard title="Lift and waits" note="{s.liftDistance} mm at {s.liftSpeed} mm/min" fold="lift">
+    <ResinCard advanced title="Lift and waits" note="{s.liftDistance} mm at {s.liftSpeed} mm/min" fold="lift">
     <div class="grid2">
       <label class="field"><span>Lift <i>mm</i></span><input type="number" min="1" max="20" step="0.5" value={s.liftDistance} onchange={(e) => setNum('liftDistance', e, 1, 20)} /></label>
       <label class="field"><span>Lift speed <i>mm/min</i></span><input type="number" min="10" max="600" step="5" value={s.liftSpeed} onchange={(e) => setNum('liftSpeed', e, 10, 600)} /></label>
@@ -201,7 +212,7 @@
       </div>
     </ResinCard>
 
-    <ResinCard title="Light and edges" note={s.antialias ? 'smooth edges' : ''} fold="light">
+    <ResinCard advanced title="Light and edges" note={s.antialias ? 'smooth edges' : ''} fold="light">
     <div class="grid2">
       <label class="field" title="Layers after the bottom ones whose exposure steps down evenly to the normal exposure"><span>Transition layers</span><input type="number" min="0" max="50" step="1" value={s.transitionLayers} onchange={(e) => setNum('transitionLayers', e, 0, 50)} /></label>
       <label class="field" title="UV light power for normal layers: 255 is full power"><span>Light power <i>1–255</i></span><input type="number" min="1" max="255" step="1" value={s.lightPwm} onchange={(e) => setNum('lightPwm', e, 1, 255)} /></label>
@@ -229,7 +240,7 @@
     </label>
     </ResinCard>
 
-    <ResinCard title="Different settings on some layers" note={s.bands?.length || s.slowArea ? 'on' : ''} fold="bands">
+    <ResinCard advanced title="Different settings on some layers" note={s.bands?.length || s.slowArea ? 'on' : ''} fold="bands">
       <p class="hint small">Exposure between two heights, for example longer on thin pins or shorter on fine text.</p>
       {#each s.bands ?? [] as b, i}
         <div class="band">
@@ -426,6 +437,15 @@
     {/if}
     <ResinBatch />
   {/if}
+  {#if guide.on && hasAdvanced}
+    <button class="more-opts" onclick={() => setMore(!guide.more)}>
+      {guide.more ? 'Hide the advanced options' : 'Show the advanced options'}
+      {#if !guide.more}<span>The usual values suit most prints</span>{/if}
+    </button>
+  {/if}
+  {#if nextStep}
+    <button class="next-step" onclick={() => goStep(nextStep[0])}>Next: {nextStep[1]} <Icon name="forward" size={14} /></button>
+  {/if}
 </div>
 
 <footer class="foot">
@@ -525,6 +545,61 @@
   }
   .hint.gap {
     margin: 0 0 8px;
+  }
+  .why {
+    margin: 12px 2px 0;
+    padding: 8px 10px;
+    border-left: 2px solid var(--accent);
+    border-radius: 0 var(--r-sm) var(--r-sm) 0;
+    background: rgba(var(--accent-rgb), 0.06);
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--text);
+  }
+  .more-opts {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    width: 100%;
+    margin: 12px 0 0;
+    padding: 8px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--r-md);
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .more-opts:hover {
+    color: var(--accent);
+    border-color: var(--neon-line);
+  }
+  .more-opts span {
+    font-size: 11px;
+    color: var(--faint);
+  }
+  .next-step {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    height: 36px;
+    margin: 12px 0 14px;
+    border: 1px solid var(--accent);
+    border-radius: var(--r-md);
+    background: rgba(var(--accent-rgb), 0.1);
+    color: var(--accent);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .next-step:hover {
+    background: rgba(var(--accent-rgb), 0.2);
+    box-shadow: var(--glow-sm);
   }
   .lead {
     margin: 12px 2px 0;

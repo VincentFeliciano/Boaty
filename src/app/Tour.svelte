@@ -35,6 +35,24 @@
       layout: 'split',
     },
     {
+      target: '.guide-sw',
+      title: 'Guide me',
+      text: 'While this is on, every setting says what it does right under it, the advanced options wait until you ask for them, and each step ends with a Next button. Click the ⓘ beside any setting for which way to turn it, what goes wrong and the usual value, with a button to put it back.',
+      layout: 'split',
+    },
+    {
+      target: '.viewbar',
+      title: 'Look around the model',
+      text: 'Drag to turn the view, scroll to zoom, right-drag to slide it. These buttons jump to a side. Showing resin supports, keep dragging over the top to see the print hanging upside down from the build plate, the way it prints.',
+      layout: 'split',
+    },
+    {
+      target: '.verdict-hud',
+      title: 'Is it ready to print?',
+      text: 'Every model is checked as it opens. If this badge says Needs attention, click it to see what is wrong and fix it in one click. Pointing at a support setting lights up what it changes on the model.',
+      layout: 'split',
+    },
+    {
       target: '.rail',
       title: 'Switch views',
       text: 'Website, side by side, workspace only and your library (saved models, bookmarks and print history). Further down: open a file, downloads, the neon colour and your Models folder.',
@@ -43,7 +61,7 @@
     {
       target: null,
       title: 'Two keys to remember',
-      text: 'Ctrl+K finds any command by name. ? (or Ctrl+/) lists every keyboard shortcut. You can take this tour again from Ctrl+K → "Take the tour".',
+      text: 'Ctrl+K finds any command by name. ? (or Ctrl+/) lists every keyboard shortcut. Take this tour again any time from Settings → Help, or Ctrl+K → "Take the tour".',
     },
   ]
 
@@ -53,7 +71,7 @@
 
   async function place() {
     if (step.layout && (ws.layout === 'browse' || ws.layout === 'library' || (step.layout === 'split' && ws.layout === 'workspace'))) ws.layout = step.layout
-    if (step.target === '.sidebar .seg') ws.sidebarOpen = true
+    if (step.target === '.sidebar .seg' || step.target === '.guide-sw') ws.sidebarOpen = true
     await tick()
     await new Promise((r) => requestAnimationFrame(r))
     const el = step.target ? document.querySelector(step.target) : null

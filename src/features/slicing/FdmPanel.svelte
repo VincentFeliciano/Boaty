@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
   import Icon from '../../components/Icon.svelte'
+  import { guide } from '../../app/guide.svelte'
   import { fmtBytes } from '../../app/format'
   import { isFdmKind } from '../../types/slicing'
   import type { PresetRef, SliceOverrides, SupportMode } from '../../types/slicing'
@@ -284,6 +285,7 @@
         <p class="hint small">Already have OrcaSlicer installed? Boaty uses it automatically.</p>
       </section>
     {:else}
+      {#if guide.on}<p class="why">Three choices make a good print: your <b>printer</b>, the <b>filament</b> on the spool, and how fine you want it. The presets already suit most prints, so pick them and press Slice. Click the ⓘ beside any setting to see what it does and the usual value.</p>{/if}
       <section>
         <h3 class="hud-label row-head">
           Import settings
@@ -749,6 +751,20 @@
 {/if}
 
 <style>
+  .why {
+    margin: 12px 0 0;
+    padding: 8px 10px;
+    border-left: 2px solid var(--accent);
+    border-radius: 0 var(--r-sm) var(--r-sm) 0;
+    background: rgba(var(--accent-rgb), 0.06);
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--text);
+  }
+  .why b {
+    color: var(--accent);
+    font-weight: 600;
+  }
   .foot .foot-err {
     margin: 0 0 8px;
     max-height: 96px;
