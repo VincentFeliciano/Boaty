@@ -22,8 +22,8 @@ assert.equal('transitionLayers' in strong.settings, false)
 
 const b = boostChange('support', DEFAULT_RESIN, sup)
 assert.deepEqual(b.settings, {})
-assert.equal(b.supports.spacing, 2.4)
-assert.equal(b.supports.tip, 0.5)
+assert.equal(b.supports.spacing, 2.6)
+assert.equal('tip' in b.supports, false, 'size stays with the thickness')
 assert.equal(b.supports.angle, 55)
 assert.equal('brace' in b.supports, false, 'braces were on already')
 

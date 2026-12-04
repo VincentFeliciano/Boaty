@@ -118,14 +118,32 @@ export const DEFAULT_SUPPORTS: SupportSettings = {
   raftCell: 5,
 }
 
-/** Chitubox-style presets: how hard the supports hold, against how big a mark they leave. */
+/**
+ * Thickness: how big each support is, from thin ones for miniatures to thick ones for heavy parts.
+ * Only the size: how many supports there are is the density, set apart (DENSITY). Post 0 sizes
+ * each post by its height; the foot follows the post.
+ */
 export const SUPPORT_PRESETS = {
-  mini: { label: 'Miniature', tip: 0.2, spacing: 2.2, shaft: 0.7 },
-  light: { label: 'Light', tip: 0.3, spacing: 3.5, shaft: 0.8 },
-  medium: { label: 'Medium', tip: 0.4, spacing: 3, shaft: 0 },
-  heavy: { label: 'Heavy', tip: 0.6, spacing: 2.5, shaft: 1.4 },
-  extra: { label: 'Extra heavy', tip: 0.8, spacing: 2.5, shaft: 1.8 },
+  mini: { label: 'Miniature', tip: 0.2, shaft: 0.6, tipLength: 1.6 },
+  light: { label: 'Light', tip: 0.3, shaft: 0.8, tipLength: 1.9 },
+  medium: { label: 'Medium', tip: 0.4, shaft: 0, tipLength: 2.2 },
+  heavy: { label: 'Heavy', tip: 0.6, shaft: 1.4, tipLength: 2.6 },
+  extra: { label: 'Extra heavy', tip: 0.8, shaft: 1.8, tipLength: 3 },
 } as const
+
+/** Density 1 to 10: how far apart supports are under flat areas (mm). Higher is more supports. */
+export const DENSITY = [5, 4.5, 4, 3.5, 3, 2.6, 2.3, 2, 1.75, 1.5] as const
+
+/** Spacing (mm) for a density from 1 to 10. */
+export const spacingFor = (level: number): number => DENSITY[Math.min(10, Math.max(1, Math.round(level))) - 1]!
+
+/** The density (1 to 10) nearest to a spacing, so any spacing typed in still shows on the scale. */
+export function densityOf(spacing: number): number {
+  let best = 0
+  for (let i = 1; i < DENSITY.length; i++) if (Math.abs(DENSITY[i]! - spacing) < Math.abs(DENSITY[best]! - spacing)) best = i
+  return best + 1
+}
+
 export type SupportPreset = keyof typeof SUPPORT_PRESETS
 
 export interface SupportResult {

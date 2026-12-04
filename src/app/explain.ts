@@ -25,7 +25,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = '
 }
 
 /** The setting's name as shown: the label's own text, leaving out units and anything added here. */
-function nameOf(label: HTMLLabelElement): { name: string; unit: string; at: HTMLElement } {
+function nameOf(label: HTMLElement): { name: string; unit: string; at: HTMLElement } {
+  // A group of buttons names itself: <div data-help="Thickness"><span class="cap">…
+  if (label.dataset.help) return { name: label.dataset.help, unit: '', at: label.querySelector<HTMLElement>('.cap') ?? label }
   const span = label.classList.contains('field') ? label.querySelector<HTMLElement>(':scope > span') : null
   const at = span ?? label
   let name = ''
@@ -40,7 +42,7 @@ function cardOf(label: HTMLElement): string {
 
 const shown = (v: number | boolean | string) => (typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v))
 
-function enhance(label: HTMLLabelElement, scope: HelpScope) {
+function enhance(label: HTMLElement, scope: HelpScope) {
   const { name, unit, at } = nameOf(label)
   if (!name) return
   const tip = label.getAttribute('title')?.trim() ?? ''
@@ -48,7 +50,7 @@ function enhance(label: HTMLLabelElement, scope: HelpScope) {
   if (!help) return
   // The card replaces the slow native tooltip.
   if (tip) label.removeAttribute('title')
-  const control = label.querySelector<HTMLInputElement | HTMLSelectElement>('input, select')
+  const control = label.dataset.help ? null : label.querySelector<HTMLInputElement | HTMLSelectElement>('input, select')
   const details = !!(help.up || help.down || help.wrong || help.rec !== undefined)
 
   const i = el('button', 'ex-i', 'i')
@@ -130,7 +132,7 @@ export function explain(root: HTMLElement, scope: () => HelpScope) {
   let queued = 0
   const scan = () => {
     queued = 0
-    for (const label of root.querySelectorAll<HTMLLabelElement>('label.field, label.check')) {
+    for (const label of root.querySelectorAll<HTMLElement>('label.field, label.check, [data-help]')) {
       if (done.has(label)) continue
       done.add(label)
       enhance(label, scope())

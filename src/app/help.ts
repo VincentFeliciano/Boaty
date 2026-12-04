@@ -137,8 +137,23 @@ const RESIN: Record<string, Help> = {
   Strut: { what: 'Thickness of the bars of the inner lattice.' },
 
   // ---- Supports
+  Thickness: {
+    what: 'How big each support is: the tip, the post and the cone between them. It never changes how many there are; Density does that.',
+    up: 'Heavy and Extra heavy for big, heavy or tall parts that pull hard on every layer.',
+    down: 'Miniature and Light for small, detailed models: thin supports leave tiny marks and snap off cleanly.',
+    wrong: 'Too thin for a heavy part and it tears off the supports mid-print.',
+    show: 'tips',
+  },
+  Density: {
+    what: 'How many supports there are, from 1 (few, far apart) to 10 (packed close). It never changes their size; Thickness does that.',
+    up: 'Higher for heavy parts, big flat overhangs, or thin supports that need more of them to hold.',
+    down: 'Lower for sturdy parts, to leave fewer marks and less to clean up.',
+    wrong: 'Too low and overhangs sag or droop between supports.',
+    rec: 5,
+    show: 'tips',
+  },
   Spacing: {
-    what: 'Distance between supports under flat areas.',
+    what: 'Distance between supports under flat areas. The Density slider sets it; type here for an exact value.',
     up: 'Wider apart: fewer marks and less clean-up.',
     down: 'Closer together holds big or heavy prints better.',
     wrong: 'Too far apart and overhangs sag or droop between supports.',

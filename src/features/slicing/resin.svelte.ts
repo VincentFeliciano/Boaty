@@ -4,7 +4,7 @@ import { gooToCtb } from '../../engine/resin/ctb'
 import { gooToAnycubic, isAnycubic } from '../../engine/resin/anycubic'
 import { cancelResin, runResin } from '../../engine/resin/runResin'
 import type { HollowSettings, ResinCupAt, ResinIsland } from '../../engine/resin/slice'
-import { DEFAULT_SUPPORTS, SUPPORT_PRESETS, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
+import { DEFAULT_SUPPORTS, SUPPORT_PRESETS, spacingFor, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
 import { dabLayer, islandsOn, layerImage, litPixels, removeIsland, type Dab, type LayerGeometry } from '../../engine/resin/edit'
 import type { Vent } from '../../engine/resin/vents'
 import { printability, type Printability } from '../../engine/resin/printability'
@@ -332,19 +332,32 @@ export function clearIslandSupports() {
   clearResult()
 }
 
+/** Thickness: sets only the size of the supports (tip, post, tip length), never how many. */
 export function applySupportPreset(id: SupportPreset) {
   const p = SUPPORT_PRESETS[id]
   resin.supports.tip = p.tip
-  resin.supports.spacing = p.spacing
   resin.supports.shaft = p.shaft
+  resin.supports.tipLength = p.tipLength
   persist()
   clearResult()
 }
 
-/** The preset the support settings match, if any. */
-export function supportPresetOf(s: SupportSettings): SupportPreset | null {
-  for (const [id, p] of Object.entries(SUPPORT_PRESETS)) if (p.tip === s.tip && p.spacing === s.spacing && p.shaft === s.shaft) return id as SupportPreset
-  return null
+/**
+ * The thickness the supports match, and whether exactly. Settings from before thickness and
+ * density were apart match on tip size alone: the nearest thickness.
+ */
+export function supportPresetOf(s: SupportSettings): { id: SupportPreset; exact: boolean } {
+  let best: SupportPreset = 'medium'
+  for (const [id, p] of Object.entries(SUPPORT_PRESETS)) {
+    if (p.tip === s.tip && p.shaft === s.shaft && p.tipLength === s.tipLength) return { id: id as SupportPreset, exact: true }
+    if (Math.abs(p.tip - s.tip) < Math.abs(SUPPORT_PRESETS[best].tip - s.tip)) best = id as SupportPreset
+  }
+  return { id: best, exact: false }
+}
+
+/** Density 1 to 10: sets only how many supports there are, through their spacing. */
+export function setDensity(level: number) {
+  setSupport('spacing', spacingFor(level))
 }
 
 // ---- One-click boosts: extra adhesion, extra support ----

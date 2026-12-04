@@ -5,13 +5,16 @@
   import { PATTERNS, WEAVES, type OrganicPattern, type Weave } from '../../engine/resin/organic'
   import { FILLS, type WebFill } from '../../engine/resin/web'
   import { RAFT_TYPES, type RaftType } from '../../engine/resin/rafts'
-  import { SUPPORT_PRESETS, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
+  import { densityOf, spacingFor, SUPPORT_PRESETS, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
   import { activeModel, ws } from '../workspace/store.svelte'
-  import { addSupports, removeSupports, toggleSupportView, applySupportPreset, applySupportProfile, clearIslandSupports, deleteSupportProfile, resetSupports, resin, saveSupportProfile, setSupport, supportPresetOf } from './resin.svelte'
+  import { addSupports, removeSupports, toggleSupportView, applySupportPreset, applySupportProfile, clearIslandSupports, deleteSupportProfile, resetSupports, resin, saveSupportProfile, setDensity, setSupport, supportPresetOf } from './resin.svelte'
   import { automaticSupports, clearPicks, editSupports, pick, startPick, stopPick, undoPick, type PickKind } from './resinPick.svelte'
 
   const sup = $derived(resin.supports)
   const preset = $derived(supportPresetOf(sup))
+  /** Density on the slider while it is dragged, before it is set. */
+  let dragging = $state<number | null>(null)
+  const density = $derived(dragging ?? densityOf(sup.spacing))
   const lattice = $derived(['waffle', 'cross', 'honeycomb', 'beams', 'holes', 'slime'].includes(sup.raftType))
   let name = $state('')
   const placed = $derived(pick.modelId === ws.activeId ? { support: pick.supports.length, block: pick.blocks.length, only: pick.only } : { support: 0, block: 0, only: false })
@@ -77,12 +80,23 @@
   {#if any}
     <button class="ghost wide" disabled={busy} onclick={removeSupports}><Icon name="trash" size={12} />Remove all supports</button>
   {/if}
-  <span class="cap">Strength</span>
-    <div class="presets" role="radiogroup" aria-label="Support strength">
+  <div class="pick" data-help="Thickness">
+    <span class="cap">Thickness <i>how big each support is</i></span>
+    <div class="presets" role="radiogroup" aria-label="Support thickness">
       {#each Object.entries(SUPPORT_PRESETS) as [id, p]}
-        <button class="unit" class:on={preset === id} role="radio" aria-checked={preset === id} onclick={() => applySupportPreset(id as SupportPreset)}>{p.label}</button>
+        <button class="unit" class:on={preset.exact && preset.id === id} class:near={!preset.exact && preset.id === id} role="radio" aria-checked={preset.exact && preset.id === id} onclick={() => applySupportPreset(id as SupportPreset)}>{p.label}</button>
       {/each}
     </div>
+    {#if !preset.exact}<p class="hint small">Sizes set by hand: closest to {SUPPORT_PRESETS[preset.id].label}.</p>{/if}
+  </div>
+  <label class="field density">
+    <span>Density <i>how many supports, 1 to 10</i></span>
+    <span class="dens">
+      <input type="range" min="1" max="10" step="1" value={density} aria-valuetext="{density} of 10, {spacingFor(density)} mm apart" oninput={(e) => (dragging = Number(e.currentTarget.value))} onchange={(e) => { dragging = null; setDensity(Number(e.currentTarget.value)) }} />
+      <b class="mono">{density}</b>
+    </span>
+  </label>
+  <p class="hint small dens-note">{spacingFor(density)} mm apart{dragging !== null && now && !resin.outdated && dragging !== densityOf(sup.spacing) ? ` · about ${Math.round(now.count * (sup.spacing / spacingFor(dragging)) ** 2)} supports (now ${now.count})` : density <= 2 ? ' · few supports, for sturdy flat-bottomed parts' : density >= 8 ? ' · packed close, for heavy or delicate prints' : ''}</p>
 </ResinCard>
 
 <ResinCard title="Add or edit by hand" note={placed.support ? `${placed.support} placed` : ''} fold="hand" open>
@@ -342,6 +356,31 @@
   .mini-btn.on {
     border-color: var(--accent);
     color: var(--accent);
+  }
+  .cap i {
+    font-style: normal;
+    color: var(--faint);
+  }
+  .unit.near {
+    border-style: dashed;
+    border-color: var(--neon-line);
+  }
+  .dens {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .dens input {
+    flex: 1;
+    accent-color: var(--accent);
+  }
+  .dens b {
+    min-width: 18px;
+    text-align: right;
+    color: var(--accent);
+  }
+  .dens-note {
+    margin-top: -4px;
   }
   .presets {
     display: flex;
