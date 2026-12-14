@@ -10,6 +10,7 @@ import type { Vent } from '../../engine/resin/vents'
 import { printability, type Printability } from '../../engine/resin/printability'
 import type { CleanSide, OrientGoal, ResinOrient } from '../../engine/resin/orient'
 import { boostChange, type Boost, type BoostChange } from '../../engine/resin/boosts'
+import { supportedStl } from '../../engine/exporters/supportedStl'
 import * as THREE from 'three'
 import { updates } from '../../app/updates.svelte'
 import { printCost } from '../../app/costs.svelte'
@@ -90,12 +91,16 @@ export const resin = $state({
   built: null as BuiltSupports | null,
   building: false,
   outdated: false,
-  mode: (localStorage.getItem('birdy.sliceMode') === 'resin' ? 'resin' : 'fdm') as SliceMode,
-  printerId: localStorage.getItem('birdy.resinPrinter') ?? RESIN_PRINTERS[1]!.id,
-  custom: load('birdy.resinCustom', CUSTOM),
-  settings: load('birdy.resinSettings', DEFAULT_RESIN),
-  supports: { ...DEFAULT_SUPPORTS, ...load<Partial<SupportSettings>>('birdy.resinSupports', {}) } as SupportSettings,
-  hollow: { ...DEFAULT_HOLLOW, ...load<Partial<HollowChoice>>('birdy.resinHollow', {}) } as HollowChoice,
+  mode: (localStorage.getItem('boaty.sliceMode') === 'resin' ? 'resin' : 'fdm') as SliceMode,
+  printerId: localStorage.getItem('boaty.resinPrinter') ?? RESIN_PRINTERS[1]!.id,
+  custom: load('boaty.resinCustom', CUSTOM),
+  settings: load('boaty.resinSettings', DEFAULT_RESIN),
+  supports: { ...DEFAULT_SUPPORTS, ...load<Partial<SupportSettings>>('boaty.resinSupports', {}) } as SupportSettings,
+  hollow: { ...DEFAULT_HOLLOW, ...load<Partial<HollowChoice>>('boaty.resinHollow', {}) } as HollowChoice,
+  /** Saving the model with its supports as one STL, where it went, and what went wrong. */
+  exportingStl: false,
+  stlSaved: null as { path: string; verified: boolean } | null,
+  stlError: null as string | null,
   /** Draw the supports in the 3D view, on the printer's build platform. */
   showSupports: true,
   slicing: false,
@@ -124,7 +129,7 @@ export const resin = $state({
   /** Island picked in the list (index into result.islands), or -1. */
   island: -1,
   /** Elegoo printer to send to over Wi-Fi. */
-  sendTo: localStorage.getItem('birdy.resinSendTo') ?? '',
+  sendTo: localStorage.getItem('boaty.resinSendTo') ?? '',
   startPrint: true,
   sending: false,
   sendResult: null as { ok: boolean; detail: string } | null,
@@ -161,7 +166,7 @@ export function goStep(step: ResinStep) {
 
 export function chooseSendTo(id: string) {
   resin.sendTo = id
-  localStorage.setItem('birdy.resinSendTo', id)
+  localStorage.setItem('boaty.resinSendTo', id)
 }
 
 /** Uploads the sliced file to an Elegoo printer over Wi-Fi (and starts it when asked). */
@@ -236,11 +241,11 @@ export function resinPrinter(): ResinPrinter {
 }
 
 function persist() {
-  localStorage.setItem('birdy.resinPrinter', resin.printerId)
-  localStorage.setItem('birdy.resinCustom', JSON.stringify(resin.custom))
-  localStorage.setItem('birdy.resinSettings', JSON.stringify(resin.settings))
-  localStorage.setItem('birdy.resinSupports', JSON.stringify(resin.supports))
-  localStorage.setItem('birdy.resinHollow', JSON.stringify(resin.hollow))
+  localStorage.setItem('boaty.resinPrinter', resin.printerId)
+  localStorage.setItem('boaty.resinCustom', JSON.stringify(resin.custom))
+  localStorage.setItem('boaty.resinSettings', JSON.stringify(resin.settings))
+  localStorage.setItem('boaty.resinSupports', JSON.stringify(resin.supports))
+  localStorage.setItem('boaty.resinHollow', JSON.stringify(resin.hollow))
 }
 
 /** Shows the resin printer's plate in the 3D view and checks the model against it. */
@@ -252,13 +257,13 @@ function applyBed() {
 export function setMode(mode: SliceMode) {
   if (mode === resin.mode) return
   resin.mode = mode
-  localStorage.setItem('birdy.sliceMode', mode)
+  localStorage.setItem('boaty.sliceMode', mode)
   if (mode === 'resin') {
     fdmBed = { x: BED.x, y: BED.y, z: BED.z }
-    localStorage.setItem('birdy.fdmBed', JSON.stringify(fdmBed))
+    localStorage.setItem('boaty.fdmBed', JSON.stringify(fdmBed))
     applyBed()
   } else {
-    const saved = fdmBed ?? load<{ x: number; y: number; z: number } | null>('birdy.fdmBed', null)
+    const saved = fdmBed ?? load<{ x: number; y: number; z: number } | null>('boaty.fdmBed', null)
     if (saved) setBed(saved.x, saved.y, saved.z)
   }
 }
@@ -620,13 +625,15 @@ export async function addSupports(keep = false) {
   resin.progress = 0
   const modelId = ws.activeId
   try {
+    // The worker takes the STL's memory; keep a copy for saving the model with its supports.
+    const model = stl.slice()
     const out = await runResin({ kind: 'supports', stl, printer: $state.snapshot(resinPrinter()), settings: $state.snapshot(resin.settings), softwareVersion: '', supports }, (p) => (resin.progress = p))
     if (ws.activeId !== modelId) return
     const g = out.support
     resin.built = { modelId, count: g.count, onModel: g.onModel, missed: g.missed, lift: g.lift, fixes: out.islandFixes, spots: g.spots, load: g.load, starter: g.starter, kept: g.kept, ledges: g.ledges, longRuns: g.longRuns, narrow: g.narrow }
     resin.outdated = false
     resin.showSupports = true
-    supportPreview = { triangles: g.preview, lift: g.lift }
+    supportPreview = { triangles: g.preview, lift: g.lift, model }
     showSupports()
   } catch (err) {
     if ((err as Error).message !== 'canceled') resin.error = (err as Error).message
@@ -667,12 +674,45 @@ export function setHollow<K extends keyof HollowChoice>(key: K, value: HollowCho
 }
 
 /** Supports drawn in the 3D view (kept out of reactive state). */
-let supportPreview: { triangles: Float32Array; lift: number } | null = null
+let supportPreview: { triangles: Float32Array; lift: number; model: Uint8Array } | null = null
 function showSupports() {
   const p = resinPrinter()
   getViewer()?.setPlatform({ w: p.sizeX, d: p.sizeY })
   getViewer()?.setSupports(resin.showSupports && supportPreview ? supportPreview.triangles : null, supportPreview?.lift ?? 0)
 }
+/**
+ * Saves the model with its supports and raft as one pre-supported STL, raised as it will print,
+ * for any slicer to open. The model in the workspace is left as it was.
+ */
+export async function saveSupportedStl() {
+  const sp = supportPreview
+  const meta = activeModel()
+  if (!sp || !meta) return
+  resin.exportingStl = true
+  resin.stlSaved = null
+  resin.stlError = null
+  try {
+    await nextFrame()
+    const data = supportedStl(sp.model, sp.triangles, sp.lift)
+    const stem = meta.name.replace(/\.[^.]+$/, '')
+    const res = await window.api.files.saveModel({ suggestedName: `${stem}-supported.stl`, format: 'stl', data })
+    if (res.canceled) return
+    if (!res.ok || !res.path) resin.stlError = res.error ?? 'Could not save the file.'
+    else resin.stlSaved = { path: res.path, verified: !!res.verified }
+  } catch (err) {
+    resin.stlError = (err as Error).message
+  } finally {
+    resin.exportingStl = false
+  }
+}
+
+/** One step: supports with the current settings (unless they are already on show), then save the STL. */
+export async function presupportAndSave() {
+  if (!activeModel()) return
+  if (!supportPreview || resin.outdated) await addSupports()
+  if (supportPreview) await saveSupportedStl()
+}
+
 export function toggleSupportView(on: boolean) {
   resin.showSupports = on
   showSupports()
@@ -689,6 +729,8 @@ export function clearResult() {
   resin.built = null
   parts = null
   supportPreview = null
+  resin.stlSaved = null
+  resin.stlError = null
   getViewer()?.setSupports(null)
   getViewer()?.setPrintedTo(null)
   slicedAt = null
@@ -739,6 +781,7 @@ export async function sliceResinModel() {
   const settings = $state.snapshot(resin.settings)
   const at = getViewer()?.modelMatrix() ?? null
   const manual = manualPoints()
+  const placed = stl.slice()
   try {
     const out = await runResin(
       {
@@ -781,7 +824,7 @@ export async function sliceResinModel() {
     }
     resin.outdated = false
     recheck()
-    supportPreview = out.support ? { triangles: out.support.preview, lift: out.support.lift } : null
+    supportPreview = out.support ? { triangles: out.support.preview, lift: out.support.lift, model: placed } : null
     showSupports()
     slicedAt = at
     showIslands()

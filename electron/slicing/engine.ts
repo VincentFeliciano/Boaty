@@ -20,7 +20,7 @@ import type {
   SliceSaveResult,
 } from '../../src/types/slicing'
 import { MAX_MODEL_BYTES, sanitizeFileName, workspaceDirs } from '../file-system'
-import { applyLayerActions, bedFromSettings, buildJobPreset, customPreset, parseCatalogLog, parseConfigBlock, pickFilament, pickProcess, stripConfChecksum, summarizeGcode, validLayerActions, withConfChecksum } from './presets'
+import { applyLayerActions, bedFromSettings, buildJobPreset, customPreset, parseCatalogLog, parseConfigBlock, pickFilament, pickProcess, stripConfChecksum, summarizeGcode, validLayerActions, withBoatyKeys, withConfChecksum } from './presets'
 import { brimWidthFix } from './adhesion'
 import { BUILTIN_PRESETS, BUILTIN_REV } from './builtins'
 import { bedPolygon, buildProject3mf, maxFilament, validObjects, wantsPaintedSupportOnly } from './threemf'
@@ -74,7 +74,7 @@ const SLICE_TIMEOUT_MS = 10 * 60 * 1000
 const KINDS: PresetKind[] = ['machine', 'process', 'filament']
 
 const enginesDir = () => join(app.getPath('userData'), 'engines')
-const birdyEngineDir = () => join(enginesDir(), `orcaslicer-${ENGINE.version}`)
+const boatyEngineDir = () => join(enginesDir(), `orcaslicer-${ENGINE.version}`)
 /** OrcaSlicer's data folder for Boaty. Kept apart from the user's own OrcaSlicer settings. */
 export const dataDir = () => join(enginesDir(), 'orca-data')
 /** Presets imported from the user's slicers, one JSON per preset. */
@@ -112,7 +112,7 @@ export class SlicingEngine {
 
   /** Prefers the engine Boaty installed, then a dev copy, then an OrcaSlicer install. */
   locate() {
-    const candidates: [EngineSource, string][] = [['birdy', join(birdyEngineDir(), ENGINE.exe)]]
+    const candidates: [EngineSource, string][] = [['boaty', join(boatyEngineDir(), ENGINE.exe)]]
     if (!app.isPackaged) candidates.push(['dev', join(app.getAppPath(), '.tmp', 'orca', ENGINE.exe)])
     for (const base of [process.env['ProgramFiles'], process.env['LOCALAPPDATA'] && join(process.env['LOCALAPPDATA'], 'Programs')]) {
       if (base) candidates.push(['installed', join(base, 'OrcaSlicer', ENGINE.exe)])
@@ -163,8 +163,8 @@ export class SlicingEngine {
       await run(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', tmp], 5 * 60 * 1000)
       const exeDir = findExeDir(tmp)
       if (!exeDir) throw new Error('The engine archive did not contain orca-slicer.exe.')
-      await rm(birdyEngineDir(), { recursive: true, force: true })
-      await moveDir(exeDir, birdyEngineDir())
+      await rm(boatyEngineDir(), { recursive: true, force: true })
+      await moveDir(exeDir, boatyEngineDir())
       this.catalog = null
       this.locate()
       this.set({ installing: false, progress: null })
@@ -235,7 +235,7 @@ export class SlicingEngine {
     const exe = this.requirePath()
     if (!this.catalog || force) {
       const data = await this.prepareDataDir(exe)
-      const cacheFile = join(data, 'birdy-catalog.json')
+      const cacheFile = join(data, 'boaty-catalog.json')
       const exeStamp = `${exe}|${statSync(exe).mtimeMs}`
       let cached: { stamp: string; catalog: PresetCatalog } | null = null
       try {
@@ -282,7 +282,7 @@ export class SlicingEngine {
   private async probe(sel: Record<PresetKind, string>): Promise<Record<string, string>> {
     const exe = this.requirePath()
     const data = await this.prepareDataDir(exe)
-    const dir = join(app.getPath('temp'), `birdy-probe-${randomUUID()}`)
+    const dir = join(app.getPath('temp'), `boaty-probe-${randomUUID()}`)
     await mkdir(dir, { recursive: true })
     try {
       const stl = join(dir, 'probe.stl')
@@ -291,8 +291,8 @@ export class SlicingEngine {
       for (const kind of KINDS) {
         const userJson = await readImported(kind, sel[kind])
         const preset = buildJobPreset(kind, { name: sel[kind], userJson: userJson ?? undefined }, {}, ENGINE.presetVersion)
-        preset.name = `Birdy probe ${kind}`
-        const file = join(data, 'user', 'default', kind, `Birdy probe ${kind}.json`)
+        preset.name = `Boaty probe ${kind}`
+        const file = join(data, 'user', 'default', kind, `Boaty probe ${kind}.json`)
         await writeFile(file, JSON.stringify(preset, null, 2))
         files.push(file)
       }
@@ -313,7 +313,7 @@ export class SlicingEngine {
 
   /** A printer's build volume (mm), or null when the engine can't tell. */
   async machineBed(name: string): Promise<{ x: number; y: number; z: number } | null> {
-    const cacheFile = join(dataDir(), 'birdy-beds.json')
+    const cacheFile = join(dataDir(), 'boaty-beds.json')
     let cache: Record<string, { x: number; y: number; z: number }> = {}
     try {
       cache = JSON.parse(await readFile(cacheFile, 'utf8'))
@@ -336,12 +336,12 @@ export class SlicingEngine {
       if (!KINDS.includes(it.kind) || typeof it.name !== 'string' || !it.name.trim() || it.name.length > 200 || typeof it.inherits !== 'string') throw new Error('A preset needs a name.')
       const name = it.name.trim()
       if (it.replaces && it.replaces !== name) await deleteImported(it.kind, it.replaces)
-      const meta: Record<string, unknown> = { birdy_vendor: 'My printers', birdy_custom: true }
+      const meta: Record<string, unknown> = { boaty_vendor: 'My printers', boaty_custom: true }
       const old = await readImported(it.kind, name)
-      if (old?.birdy_vendor) meta.birdy_vendor = old.birdy_vendor
-      if (it.maxNozzle !== undefined) meta.birdy_max_nozzle = it.maxNozzle
-      if (it.maxBed !== undefined) meta.birdy_max_bed = it.maxBed
-      if (it.heatedBed !== undefined) meta.birdy_heated_bed = it.heatedBed
+      if (old?.boaty_vendor) meta.boaty_vendor = old.boaty_vendor
+      if (it.maxNozzle !== undefined) meta.boaty_max_nozzle = it.maxNozzle
+      if (it.maxBed !== undefined) meta.boaty_max_bed = it.maxBed
+      if (it.heatedBed !== undefined) meta.boaty_heated_bed = it.heatedBed
       await writeImported(it.kind, customPreset(it.kind, name, it.inherits, it.values ?? {}, meta))
     }
     this.resolved.clear()
@@ -353,11 +353,11 @@ export class SlicingEngine {
     if (!j) return null
     const values: Record<string, string> = {}
     for (const [k, v] of Object.entries(j)) {
-      if (k.startsWith('birdy_') || ['name', 'inherits', 'type', 'from', 'instantiation', 'version'].includes(k)) continue
+      if (k.startsWith('boaty_') || k.startsWith('birdy_') || ['name', 'inherits', 'type', 'from', 'instantiation', 'version'].includes(k)) continue
       values[k] = Array.isArray(v) ? v.join(',') : String(v)
     }
     const n = (v: unknown) => (typeof v === 'number' ? v : undefined)
-    return { kind, name, inherits: String(j.inherits ?? ''), values, maxNozzle: n(j.birdy_max_nozzle), maxBed: n(j.birdy_max_bed), heatedBed: typeof j.birdy_heated_bed === 'boolean' ? j.birdy_heated_bed : undefined }
+    return { kind, name, inherits: String(j.inherits ?? ''), values, maxNozzle: n(j.boaty_max_nozzle), maxBed: n(j.boaty_max_bed), heatedBed: typeof j.boaty_heated_bed === 'boolean' ? j.boaty_heated_bed : undefined }
   }
 
   async deleteCustom(kind: PresetKind, name: string): Promise<PresetCatalog> {
@@ -374,7 +374,7 @@ export class SlicingEngine {
       const stl = join(dir, 'probe.stl')
       await writeFile(stl, tinyStl())
       const probe = join(dir, 'probe.json')
-      await writeFile(probe, JSON.stringify({ type: 'machine', name: 'Birdy catalog probe', inherits: 'Birdy catalog probe parent', from: 'User', instantiation: 'true', version: ENGINE.presetVersion }))
+      await writeFile(probe, JSON.stringify({ type: 'machine', name: 'Boaty catalog probe', inherits: 'Boaty catalog probe parent', from: 'User', instantiation: 'true', version: ENGINE.presetVersion }))
       const log = join(dir, 'catalog.log')
       await run(exe, [stl, '--datadir', data, '--load-settings', probe, '--slice', '0', '--outputdir', dir, '--debug', '5', '--logfile', log], 120_000, true)
       const catalog = parseCatalogLog(await readFile(log, 'utf8'))
@@ -407,7 +407,7 @@ export class SlicingEngine {
     const dir = join(jobsDir(), jobId)
     // The engine writes into the system temp folder: in folders under the user profile, a
     // virus scanner can hold its fresh G-code open and make the engine's final rename fail.
-    const outDir = join(app.getPath('temp'), `birdy-slice-${jobId}`)
+    const outDir = join(app.getPath('temp'), `boaty-slice-${jobId}`)
     await mkdir(dir, { recursive: true })
     await mkdir(outDir, { recursive: true })
     await pruneJobs(jobId)
@@ -444,7 +444,7 @@ export class SlicingEngine {
     const chosen: Record<PresetKind, string> = { machine: s.machine, process: s.process, filament: s.filament }
     const machineJson = await readImported('machine', s.machine)
     // A printer without a heated bed never gets a bed temperature.
-    let overrides = machineJson?.birdy_heated_bed === false ? { ...s.overrides, bedTemp: 0 } : (s.overrides ?? {})
+    let overrides = machineJson?.boaty_heated_bed === false ? { ...s.overrides, bedTemp: 0 } : (s.overrides ?? {})
     // A chosen brim is never 0 mm wide (many printer presets ship with a width of 0).
     overrides = brimWidthFix(overrides, resolved)
     // Painted "support here" (or an enforcer part) with supports off: support only where painted.
@@ -455,7 +455,7 @@ export class SlicingEngine {
       const userJson = await readImported(kind, chosen[kind])
       const preset = buildJobPreset(kind, { name: chosen[kind], userJson: userJson ?? undefined }, overrides, ENGINE.presetVersion)
       // The engine only resolves an inheriting preset when the file is one it loaded from its user folder.
-      const file = join(data, 'user', 'default', kind, `Birdy job ${kind}.json`)
+      const file = join(data, 'user', 'default', kind, `Boaty job ${kind}.json`)
       await writeFile(file, JSON.stringify(preset, null, 2))
       files[kind] = file
     }
@@ -527,7 +527,7 @@ export class SlicingEngine {
    * a new job folder (the original is never touched) so it can be previewed, saved and sent.
    */
   async openGcodeFile(win: BrowserWindow): Promise<SliceResult & { canceled?: boolean }> {
-    const forced = process.argv.includes('--demo') ? process.env.BIRDY_DEMO_GCODE : undefined
+    const forced = process.argv.includes('--demo') ? process.env.BOATY_DEMO_GCODE : undefined
     const res = forced
       ? { canceled: false, filePaths: [forced] }
       : await dialog.showOpenDialog(win, {
@@ -581,7 +581,7 @@ export class SlicingEngine {
     // Demo runs never show the dialog or write outside their own test Documents folder.
     let forced: string | undefined
     if (process.argv.includes('--demo')) {
-      forced = process.env.BIRDY_DEMO_FOLDER ?? join(app.getPath('documents'), 'Boaty', 'Demo G-code')
+      forced = process.env.BOATY_DEMO_FOLDER ?? join(app.getPath('documents'), 'Boaty', 'Demo G-code')
       await mkdir(forced, { recursive: true })
     }
     const res = forced
@@ -622,8 +622,8 @@ export class SlicingEngine {
     } else {
       let start = chosen && existsSync(chosen) ? chosen : workspaceDirs().exports
       if (start !== chosen) await mkdir(start, { recursive: true }).catch(() => (start = app.getPath('documents')))
-      // Test runs (--demo with BIRDY_DEMO_SAVE) save without the dialog.
-      const forced = process.argv.includes('--demo') ? process.env.BIRDY_DEMO_SAVE : undefined
+      // Test runs (--demo with BOATY_DEMO_SAVE) save without the dialog.
+      const forced = process.argv.includes('--demo') ? process.env.BOATY_DEMO_SAVE : undefined
       const res = forced ? { canceled: false, filePath: forced } : await dialog.showSaveDialog(win, {
         title: 'Save G-code',
         defaultPath: join(start, name),
@@ -876,7 +876,7 @@ const importedFile = (kind: PresetKind, name: string) => join(importedDir(), kin
 
 export async function readImported(kind: PresetKind, name: string): Promise<Record<string, unknown> | null> {
   try {
-    const json = JSON.parse(await readFile(importedFile(kind, name), 'utf8')) as Record<string, unknown>
+    const json = withBoatyKeys(JSON.parse(await readFile(importedFile(kind, name), 'utf8')) as Record<string, unknown>)
     return json.name === name ? json : null
   } catch {
     return null
@@ -892,7 +892,7 @@ export async function writeImported(kind: PresetKind, json: Record<string, unkno
 
 async function deleteImported(kind: PresetKind, name: string) {
   const j = await readImported(kind, name)
-  if (j && (j.birdy_custom === true || j.birdy_builtin === true)) await rm(importedFile(kind, name), { force: true })
+  if (j && (j.boaty_custom === true || j.boaty_builtin === true)) await rm(importedFile(kind, name), { force: true })
 }
 
 /** Writes the presets Boaty ships (Anycubic Mega X…) once; later edits by the user are kept. */
@@ -903,7 +903,7 @@ async function seedBuiltIns() {
   for (const { kind, json } of BUILTIN_PRESETS) {
     const old = await readImported(kind, String(json.name))
     // Replace an older copy Boaty wrote, unless the user has saved their own changes over it.
-    const stale = old && old.birdy_builtin === true && old.birdy_custom !== true && (Number(old.birdy_builtin_rev) || 1) < BUILTIN_REV
+    const stale = old && old.boaty_builtin === true && old.boaty_custom !== true && (Number(old.boaty_builtin_rev) || 1) < BUILTIN_REV
     if (!old || stale) await writeImported(kind, json)
   }
 }
@@ -916,18 +916,18 @@ async function listImported(): Promise<PresetRef[]> {
     for (const f of await readdir(dir)) {
       if (!f.endsWith('.json')) continue
       try {
-        const j = JSON.parse(await readFile(join(dir, f), 'utf8')) as Record<string, unknown>
+        const j = withBoatyKeys(JSON.parse(await readFile(join(dir, f), 'utf8')) as Record<string, unknown>)
         if (typeof j.name === 'string')
           out.push({
             name: j.name,
             kind,
-            vendor: String(j.birdy_vendor ?? 'Imported'),
+            vendor: String(j.boaty_vendor ?? 'Imported'),
             user: true,
             base: typeof j.inherits === 'string' ? j.inherits : undefined,
-            ...(j.birdy_custom === true || j.birdy_builtin === true ? { custom: true } : {}),
-            ...(typeof j.birdy_max_nozzle === 'number' ? { maxNozzle: j.birdy_max_nozzle } : {}),
-            ...(typeof j.birdy_max_bed === 'number' ? { maxBed: j.birdy_max_bed } : {}),
-            ...(typeof j.birdy_heated_bed === 'boolean' ? { heatedBed: j.birdy_heated_bed } : {}),
+            ...(j.boaty_custom === true || j.boaty_builtin === true ? { custom: true } : {}),
+            ...(typeof j.boaty_max_nozzle === 'number' ? { maxNozzle: j.boaty_max_nozzle } : {}),
+            ...(typeof j.boaty_max_bed === 'number' ? { maxBed: j.boaty_max_bed } : {}),
+            ...(typeof j.boaty_heated_bed === 'boolean' ? { heatedBed: j.boaty_heated_bed } : {}),
           })
       } catch {
         /* skip unreadable files */

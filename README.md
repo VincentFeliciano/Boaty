@@ -51,6 +51,40 @@ check from Library → About. Updates are verified against their SHA-512 before 
   PrusaLink, or **USB** (Marlin serial, with line checksums, resend handling, pause and cancel).
   API keys and passwords are encrypted with Windows' secure storage
 
+**Pre-supported STL** (resin)
+- Add supports in the Slice tab (resin), then *Save pre-supported STL*: the model raised on its supports and
+  raft, as one STL that Chitubox, Lychee or any other slicer opens ready to print. *Open it* brings it back into the workspace
+- Or one step from the command palette (Ctrl+K): *Pre-support and save STL*
+
+**Automation: pre-support whole folders from a script or an AI agent**
+
+Boaty has a batch mode that runs its support engine with no window (it works while Boaty is open):
+
+```powershell
+Boaty.exe --presupport "C:\Minis" --recursive --thickness light --density 6 --orient
+```
+
+Every STL, OBJ and PLY found is saved as `<name>-supported.stl` in a `Supported` folder (or `--out <folder>`),
+with a `report.json` listing supports, size and whether each fits the printer. Files saved by an earlier
+run are skipped unless you pass `--overwrite`. Progress is printed as one JSON object per line. Exit code:
+0 all saved, 1 some failed, 2 bad arguments. Run `Boaty.exe --presupport` alone to list every option
+(`--lift`, `--style pins|tree|organic`, `--raft`, `--printer`, `--no-islands`, `--settings file.json`…).
+
+From Python, use [`scripts/boaty_presupport.py`](scripts/boaty_presupport.py) (standard library only):
+
+```powershell
+python scripts\boaty_presupport.py "C:\Minis" --thickness light --orient
+```
+
+```python
+from boaty_presupport import presupport
+report = presupport(["C:/Minis"], ["--thickness", "light", "--orient"])
+print(report["saved"], "saved")
+```
+
+It finds Boaty in its usual install folder, or set `BOATY_EXE` to its path. Batch mode reads STL, OBJ and PLY;
+open 3MF or GLB files in Boaty and save them as STL first.
+
 **Models folder** (`Documents\Boaty\Models`, folder button in the left rail)
 - Downloaded STL, 3MF, OBJ, GLB and PLY files are copied in; downloaded ZIPs are unpacked into a folder of
   their own with only the model files (wrapper folders like Thingiverse's `files/` are dropped)

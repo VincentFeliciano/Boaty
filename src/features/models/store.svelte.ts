@@ -4,7 +4,7 @@ import { queueThumbs } from './thumbs'
 
 /** The Models panel: browsing Documents/Boaty/Models. */
 export const models = $state({
-  open: localStorage.getItem('birdy.modelsOpen') === '1',
+  open: localStorage.getItem('boaty.modelsOpen') === '1',
   /** Folder being shown, relative to the Models folder ('' = top). */
   cwd: '',
   entries: [] as ModelsEntry[],
@@ -28,7 +28,7 @@ export const models = $state({
 
 function loadFavs(): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem('birdy.modelFavs') ?? '[]')
+    const v = JSON.parse(localStorage.getItem('boaty.modelFavs') ?? '[]')
     return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 500) : []
   } catch {
     return []
@@ -39,7 +39,7 @@ export const isFav = (rel: string) => models.favs.includes(rel)
 
 export function toggleFav(rel: string) {
   models.favs = isFav(rel) ? models.favs.filter((r) => r !== rel) : [...models.favs, rel]
-  localStorage.setItem('birdy.modelFavs', JSON.stringify(models.favs))
+  localStorage.setItem('boaty.modelFavs', JSON.stringify(models.favs))
   if (models.favsOnly) void refreshResults()
 }
 
@@ -92,7 +92,7 @@ let seq = 0
 
 export function setModelsOpen(open: boolean) {
   models.open = open
-  localStorage.setItem('birdy.modelsOpen', open ? '1' : '0')
+  localStorage.setItem('boaty.modelsOpen', open ? '1' : '0')
   if (open) void refresh()
 }
 

@@ -6,8 +6,8 @@
   import { FILLS, type WebFill } from '../../engine/resin/web'
   import { RAFT_TYPES, type RaftType } from '../../engine/resin/rafts'
   import { densityOf, spacingFor, SUPPORT_PRESETS, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
-  import { activeModel, ws } from '../workspace/store.svelte'
-  import { addSupports, removeSupports, toggleSupportView, applySupportPreset, applySupportProfile, clearIslandSupports, deleteSupportProfile, resetSupports, resin, saveSupportProfile, setDensity, setSupport, supportPresetOf } from './resin.svelte'
+  import { activeModel, reopenSaved, ws } from '../workspace/store.svelte'
+  import { addSupports, removeSupports, toggleSupportView, applySupportPreset, applySupportProfile, clearIslandSupports, deleteSupportProfile, resetSupports, resin, saveSupportedStl, saveSupportProfile, setDensity, setSupport, supportPresetOf } from './resin.svelte'
   import { automaticSupports, clearPicks, editSupports, pick, startPick, stopPick, undoPick, type PickKind } from './resinPick.svelte'
 
   const sup = $derived(resin.supports)
@@ -65,6 +65,16 @@
     {#if now.load > 0}<p class="state" class:weak={now.load > 1 / 1.5} title="Worked out from the hardest pull of any layer leaving the film, and the weight hanging from the plate. An estimate: resins and films differ.">{now.load > 1 / 1.5 ? 'May be too weak' : 'Strong enough'}: the hardest-pulled tip holds <b>{(1 / now.load).toFixed(1)}×</b> the pull expected{now.load > 1 / 1.5 ? '. Tilt the model, hollow it, or pick a heavier thickness or more density' : ''}.</p>{/if}
     <label class="check"><input type="checkbox" checked={resin.showSupports} onchange={(e) => toggleSupportView(e.currentTarget.checked)} />Show in 3D</label>
     {#if resin.showSupports}<p class="hint">Drag the view over the top to turn the print upside down and see it hanging from the platform.</p>{/if}
+    <button class="ghost wide" data-help="Save supported STL" disabled={busy || resin.exportingStl || resin.outdated} onclick={saveSupportedStl} title="Saves the model raised on these supports and raft as one STL, ready to open in any slicer. The model here is left as it is.">
+      {#if resin.exportingStl}<span class="spinner"></span>Saving…{:else}<Icon name="download" size={12} />Save pre-supported STL{/if}
+    </button>
+    {#if resin.stlSaved}
+      <p class="hint small">Saved {resin.stlSaved.path.split(/[\\/]/).pop()}{resin.stlSaved.verified ? '' : ', but the read-back check did not match'}. <button class="link" onclick={() => reopenSaved(resin.stlSaved!.path)}>Open it</button></p>
+    {:else if resin.stlError}
+      <p class="state weak">{resin.stlError}</p>
+    {:else if resin.hollow.enabled}
+      <p class="hint small">The STL is solid: hollowing and drain holes are added when slicing.</p>
+    {/if}
   {:else if any && resin.outdated}
     <p class="hint">Something changed. Update to see the new supports, or just slice: they are made again either way.</p>
   {:else if sup.enabled}

@@ -42,7 +42,7 @@ export function setHeat(mode: 'off' | HeatKind) {
     return
   }
   // Resin prints finer walls than filament.
-  heat.minWall = localStorage.getItem('birdy.sliceMode') === 'resin' ? 0.4 : 0.8
+  heat.minWall = localStorage.getItem('boaty.sliceMode') === 'resin' ? 0.4 : 0.8
   void draw()
 }
 

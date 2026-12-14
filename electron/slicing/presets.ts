@@ -320,7 +320,7 @@ export function buildJobPreset(
   const out: Record<string, unknown> = base.userJson ? { ...base.userJson } : { inherits: base.name }
   for (const k of Object.keys(out)) {
     // post_process names programs the engine would run after slicing; Boaty never lets it.
-    if (k.startsWith('birdy_') || ['setting_id', 'base_id', 'user_id', 'updated_time', 'is_custom_defined', 'post_process'].includes(k)) delete out[k]
+    if (k.startsWith('boaty_') || k.startsWith('birdy_') || ['setting_id', 'base_id', 'user_id', 'updated_time', 'is_custom_defined', 'post_process'].includes(k)) delete out[k]
   }
   if (typeof out.inherits !== 'string') out.inherits = ''
   Object.assign(out, overrideKeys(kind, overrides))
@@ -336,7 +336,7 @@ export function buildJobPreset(
     out.compatible_prints_condition = ''
   }
   out.type = kind
-  out.name = `Birdy job ${kind}`
+  out.name = `Boaty job ${kind}`
   out.from = 'User'
   out.instantiation = 'true'
   out.version = engineVersion
@@ -507,6 +507,22 @@ export function bedFromSettings(s: Record<string, string>): { x: number; y: numb
 export const BED_TEMP_KEYS = ['hot_plate_temp', 'textured_plate_temp', 'cool_plate_temp', 'eng_plate_temp', 'textured_cool_plate_temp', 'supertack_plate_temp']
 
 /**
+/**
+ * Boaty's own notes in a preset file (vendor, custom, bed limits…) are `boaty_` keys. Files written
+ * before the rename used `birdy_`; those read as the new keys, so saved printers keep their notes.
+ */
+export function withBoatyKeys(json: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(json)) {
+    if (k.startsWith('birdy_')) {
+      const nk = `boaty_${k.slice(6)}`
+      if (!(nk in json)) out[nk] = v
+    } else out[k] = v
+  }
+  return out
+}
+
+/**
  * A user's own preset file: the base preset it inherits, plus every changed setting as a string
  * (the engine reads lists such as "0x0,300x0" or "4.5" from strings). Settings that belong to
  * another kind of preset are ignored by the engine, so one set of edits can go to all three.
@@ -516,7 +532,7 @@ export function customPreset(kind: PresetKind, name: string, inherits: string, v
   for (const [k, v] of Object.entries(values)) {
     if (/^[a-z0-9_]{1,80}$/.test(k) && typeof v === 'string' && !['name', 'inherits', 'type', 'from', 'instantiation', 'version', 'setting_id', 'base_id', 'filament_id'].includes(k)) out[k] = v
   }
-  for (const [k, v] of Object.entries(meta)) if (k.startsWith('birdy_')) out[k] = v
+  for (const [k, v] of Object.entries(meta)) if (k.startsWith('boaty_')) out[k] = v
   return { ...out, type: kind, name, inherits, from: 'User', instantiation: 'true' }
 }
 

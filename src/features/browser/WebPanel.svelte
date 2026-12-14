@@ -14,7 +14,7 @@
   let input: HTMLInputElement
   let addr = $state('')
   let editing = $state(false)
-  const savedType = localStorage.getItem('birdy.searchType')
+  const savedType = localStorage.getItem('boaty.searchType')
   let searchType = $state<SearchType>(isSearchType(savedType) ? savedType : 'models')
   const searchLabel = $derived(SEARCH_TYPES.find((t) => t.id === searchType)?.label ?? '3D models')
 
@@ -98,7 +98,7 @@
     <select
       class="stype mono"
       bind:value={searchType}
-      onchange={() => localStorage.setItem('birdy.searchType', searchType)}
+      onchange={() => localStorage.setItem('boaty.searchType', searchType)}
       title="What Google searches for when you type words instead of an address"
       aria-label="Search for">
       {#each SEARCH_TYPES as t}

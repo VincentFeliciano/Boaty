@@ -1,4 +1,4 @@
-// A local stand-in for an Elegoo resin printer speaking SDCP V3, for testing Birdy's Wi-Fi send.
+// A local stand-in for an Elegoo resin printer speaking SDCP V3, for testing Boaty's Wi-Fi send.
 // Usage: node tests/mock-elegoo.mjs <logFile> [httpPort]
 // UDP 3000 (discovery) and HTTP/WebSocket on httpPort (default 3030), 127.0.0.1 only.
 import { createHash, randomUUID } from 'node:crypto'

@@ -54,7 +54,7 @@ export async function startUsbPrint(getGcode: () => Promise<Uint8Array>, name: s
   usb.objects = []
   Object.assign(usb, { status: 'connecting', name, sent: 0, total: 0, temps: {}, message: 'Choose the printer’s USB port…', startedAt: Date.now() })
 
-  let port: BirdySerialPort
+  let port: BoatySerialPort
   try {
     port = await navigator.serial.requestPort()
   } catch {

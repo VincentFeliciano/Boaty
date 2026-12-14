@@ -205,7 +205,7 @@ test('the Mega X ships gentler than the i3 Mega S it is built on', () => {
   const std = BUILTIN_PRESETS.find((b) => b.json.name === '0.20mm Standard @Anycubic Mega X 0.4 nozzle')!.json
   assert.equal(std.default_acceleration, '800')
   assert.equal(std.initial_layer_speed, '20')
-  assert.ok(BUILTIN_PRESETS.every((b) => b.json.birdy_builtin === true && b.json.birdy_builtin_rev === BUILTIN_REV))
+  assert.ok(BUILTIN_PRESETS.every((b) => b.json.boaty_builtin === true && b.json.boaty_builtin_rev === BUILTIN_REV))
 })
 
 test('overrides: fans can be set or switched off entirely', () => {
@@ -238,27 +238,27 @@ test('overrides: any engine setting from the All settings window, but never ones
   assert.deepEqual(overrideKeys('filament', o).fan_max_speed, ['60'], 'the quick setting wins')
   const job = buildJobPreset('process', { name: '0.20mm Standard @BBL X1C' }, o, '2.5.2.0')
   assert.equal(job.inherits, '0.20mm Standard @BBL X1C')
-  assert.equal(job.name, 'Birdy job process')
+  assert.equal(job.name, 'Boaty job process')
   assert.equal(job.post_process, undefined)
 })
 
 test('job preset: inherits a system preset, or carries an imported one', () => {
   const sys = buildJobPreset('process', { name: '0.20mm Standard @BBL X1C' }, { infill: 15 }, '2.5.2.0')
   assert.equal(sys.inherits, '0.20mm Standard @BBL X1C')
-  assert.equal(sys.name, 'Birdy job process')
+  assert.equal(sys.name, 'Boaty job process')
   assert.equal(sys.from, 'User')
   assert.equal(sys.version, '2.5.2.0')
   assert.equal(sys.sparse_infill_density, '15%')
   const user = buildJobPreset(
     'machine',
-    { name: 'My X1C', userJson: { name: 'My X1C', inherits: 'Bambu Lab X1 Carbon 0.4 nozzle', setting_id: 'abc', birdy_vendor: 'BBL', printable_height: '240' } },
+    { name: 'My X1C', userJson: { name: 'My X1C', inherits: 'Bambu Lab X1 Carbon 0.4 nozzle', setting_id: 'abc', boaty_vendor: 'BBL', printable_height: '240' } },
     {},
     '2.5.2.0',
   )
   assert.equal(user.inherits, 'Bambu Lab X1 Carbon 0.4 nozzle')
   assert.equal(user.printable_height, '240')
   assert.equal(user.type, 'machine')
-  assert.ok(!('setting_id' in user) && !('birdy_vendor' in user))
+  assert.ok(!('setting_id' in user) && !('boaty_vendor' in user))
 })
 
 test('summary: reads Bambu-style and generic G-code comments', () => {
@@ -482,12 +482,12 @@ test('settings come back from the G-code config block, with real newlines', () =
   assert.equal(bedFromSettings({ printable_area: 'nonsense' }), null)
 })
 
-test('custom presets keep plain settings and Birdy notes, never identity keys', () => {
-  const p = customPreset('machine', 'Mine', 'MyMarlin 0.4 nozzle', { retraction_length: '4.5', name: 'evil', 'bad key': '1', inherits: 'x' }, { birdy_max_bed: 90, other: 1 })
+test('custom presets keep plain settings and Boaty notes, never identity keys', () => {
+  const p = customPreset('machine', 'Mine', 'MyMarlin 0.4 nozzle', { retraction_length: '4.5', name: 'evil', 'bad key': '1', inherits: 'x' }, { boaty_max_bed: 90, other: 1 })
   assert.equal(p.name, 'Mine')
   assert.equal(p.inherits, 'MyMarlin 0.4 nozzle')
   assert.equal(p.retraction_length, '4.5')
-  assert.equal(p.birdy_max_bed, 90)
+  assert.equal(p.boaty_max_bed, 90)
   assert.ok(!('bad key' in p) && !('other' in p))
 })
 

@@ -167,7 +167,7 @@
           <h3 class="hud-label">Slicing engine</h3>
           <p class="hint">
             {#if engine?.source}
-              OrcaSlicer {engine.version ?? ''} ({engine.source === 'birdy' ? 'installed by Boaty' : engine.source === 'installed' ? 'your OrcaSlicer install' : 'development copy'}), AGPL-3.0.
+              OrcaSlicer {engine.version ?? ''} ({engine.source === 'boaty' ? 'installed by Boaty' : engine.source === 'installed' ? 'your OrcaSlicer install' : 'development copy'}), AGPL-3.0.
             {:else}
               Not installed yet. Open the Slice tab to download it (about 200 MB).
             {/if}
@@ -215,7 +215,7 @@
           </div>
           <div class="btns">
             <button class="ghost" onclick={goAbout}>Credits and licences</button>
-            <button class="ghost" onclick={() => openSite('https://github.com/VincentFeliciano/Birdy')}><Icon name="external" size={13} />Source code</button>
+            <button class="ghost" onclick={() => openSite('https://github.com/VincentFeliciano/Boaty')}><Icon name="external" size={13} />Source code</button>
           </div>
         {/if}
       </div>

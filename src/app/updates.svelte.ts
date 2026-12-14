@@ -3,7 +3,7 @@ import type { UpdateState } from '../types/ipc'
 // Update status from the main process, plus which offered version the user put off.
 export const updates = $state({
   state: null as UpdateState | null,
-  dismissed: localStorage.getItem('birdy.updateDismissed'),
+  dismissed: localStorage.getItem('boaty.updateDismissed'),
   /** The user pressed "Check for updates", so "no update" and errors are worth showing. */
   manual: false,
   /** Strip closed during a download or with an update ready (it still installs when Boaty quits). */
@@ -29,7 +29,7 @@ export async function checkNow() {
   updates.manual = true
   updates.hidden = false
   updates.dismissed = null
-  localStorage.removeItem('birdy.updateDismissed')
+  localStorage.removeItem('boaty.updateDismissed')
   await window.api.updates.check()
 }
 
@@ -37,7 +37,7 @@ export function dismiss() {
   const s = updates.state
   if (s?.status === 'available' && s.version) {
     updates.dismissed = s.version
-    localStorage.setItem('birdy.updateDismissed', s.version)
+    localStorage.setItem('boaty.updateDismissed', s.version)
   }
   if (s?.status === 'downloading' || s?.status === 'ready') updates.hidden = true
   updates.manual = false

@@ -1,4 +1,4 @@
-// Local stand-ins for OctoPrint, Moonraker and PrusaLink, for testing Birdy's uploads.
+// Local stand-ins for OctoPrint, Moonraker and PrusaLink, for testing Boaty's uploads.
 // Usage: node tests/mock-printers.mjs <basePort> <logFile>
 // Listens on 127.0.0.1 only: basePort (OctoPrint), +1 (Moonraker), +2 (PrusaLink, digest login).
 import { createHash, randomBytes } from 'node:crypto'

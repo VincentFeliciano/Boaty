@@ -51,7 +51,7 @@
         const last = sl.printers[sl.printers.length - 1]
         if (last) {
           sl.printerId = last.id
-          localStorage.setItem('birdy.printer', last.id)
+          localStorage.setItem('boaty.printer', last.id)
         }
       }
       editing = null

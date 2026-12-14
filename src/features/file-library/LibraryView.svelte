@@ -257,7 +257,7 @@
           </div>
           <p class="dim">
             Free software under the GNU AGPL v3.0.
-            <button class="link" onclick={() => openBookmark('https://github.com/VincentFeliciano/Birdy')}>Source code</button>
+            <button class="link" onclick={() => openBookmark('https://github.com/VincentFeliciano/Boaty')}>Source code</button>
           </p>
           <h3 class="hud-label">Credits</h3>
           <p class="dim">Slicing is powered by the OrcaSlicer engine, run as a separate, unmodified program. Boaty is not affiliated with the OrcaSlicer project. It also works alongside these open-source projects.</p>

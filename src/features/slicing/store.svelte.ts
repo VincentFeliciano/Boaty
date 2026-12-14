@@ -27,7 +27,7 @@ import { activeModel, exportActive, getViewer, onModelChange, plateForSlicing, s
 import { startUsbPrint } from './usb.svelte'
 import { resin } from './resin.svelte'
 
-const SETTINGS_KEY = 'birdy.slice'
+const SETTINGS_KEY = 'boaty.slice'
 
 function loadSettings(): SliceSettings {
   try {
@@ -64,7 +64,7 @@ export const sl = $state({
   importing: null as ImportSource | null,
   importNotes: [] as string[],
   printers: [] as PrinterInfo[],
-  printerId: localStorage.getItem('birdy.printer') ?? '',
+  printerId: localStorage.getItem('boaty.printer') ?? '',
   startPrint: true,
   sending: false,
   sendResult: null as SendResult | null,
@@ -724,7 +724,7 @@ export function folderLabel(dir: string): string {
 
 export function choosePrinter(id: string) {
   sl.printerId = id
-  localStorage.setItem('birdy.printer', id)
+  localStorage.setItem('boaty.printer', id)
 }
 
 export async function sendToPrinter() {

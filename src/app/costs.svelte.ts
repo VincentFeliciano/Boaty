@@ -7,7 +7,7 @@ const DEFAULTS: Prices = { currency: '$', filamentKg: 20, resinL: 35, kwh: 0, fd
 
 function load(): Prices {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('birdy.prices') ?? '{}') }
+    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('boaty.prices') ?? '{}') }
   } catch {
     return { ...DEFAULTS }
   }
@@ -17,7 +17,7 @@ export const prices = $state<Prices>(load())
 
 export function setPrice<K extends keyof Prices>(key: K, value: Prices[K]) {
   prices[key] = value
-  localStorage.setItem('birdy.prices', JSON.stringify(prices))
+  localStorage.setItem('boaty.prices', JSON.stringify(prices))
 }
 
 export const printCost = (kind: 'fdm' | 'resin', amount: number | null, seconds: number | null) => costOf(prices, kind, amount, seconds)

@@ -1,10 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type Input } from 'electron'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isSearchType, type NewBookmark, type NewLibraryModel, type SaveRequest, type SlicerHandoff } from '../src/types/ipc'
 import { BrowserManager } from './browser-manager'
 import { migrateUserData, NEW_NAME } from './rename-migration'
+import { presupportFromCommandLine } from './presupport-cli'
 import { applyStorage, chooseStorageRoot, moveStorage, storageInfo } from './storage'
 import { installSignInHeaders, plainChromeUserAgent } from './user-agent'
 import { ModelsManager } from './models'
@@ -31,10 +32,20 @@ if (!app.isPackaged && process.env['BOATY_TEST_APPDATA'] && process.env['BOATY_T
   app.setPath('userData', join(process.env['BOATY_TEST_APPDATA'], NEW_NAME))
   app.setPath('documents', process.env['BOATY_TEST_DOCUMENTS'])
 }
+// Batch pre-supporting for scripts (Boaty.exe --presupport …): runs with no window, alongside an
+// open Boaty, then exits. Lines are written synchronously so none are lost when it exits.
+const batchExit = presupportFromCommandLine(process.argv, (line) => {
+  try {
+    writeSync(1, `${line}\n`)
+  } catch {
+    /* no console attached: report.json still has everything */
+  }
+})
+if (batchExit !== null) app.exit(batchExit)
 // Birdy was renamed Boaty: move the old data folder over before anything reads it.
-migrateUserData()
+if (batchExit === null) migrateUserData()
 // Everything lives on F:\Boaty (or a chosen folder), not the C: drive.
-applyStorage()
+if (batchExit === null) applyStorage()
 // Shared and service workers take their user agent from here, not from the session. Left alone they
 // would announce "Boaty/x Electron/x" while the page says plain Chrome, a mismatch bot checks catch.
 app.userAgentFallback = plainChromeUserAgent(app.userAgentFallback)
@@ -44,7 +55,9 @@ if (process.argv.some((x) => x.startsWith('--screenshot='))) {
   app.commandLine.appendSwitch('disable-renderer-backgrounding')
   app.commandLine.appendSwitch('disable-background-timer-throttling')
 }
-if (!app.requestSingleInstanceLock()) app.quit()
+if (batchExit !== null) {
+  /* batch run: no window, no single-instance lock */
+} else if (!app.requestSingleInstanceLock()) app.quit()
 // Only the one running Boaty moves the data over (from C:, or a previously chosen folder).
 else moveStorage()
 
@@ -425,9 +438,9 @@ function maybeScreenshot() {
   setTimeout(async () => {
     if (!win) return
     if (demo) {
-      if (process.env.BIRDY_DEMO_FILE) await win.webContents.executeJavaScript(`window.__demoFile = ${JSON.stringify(process.env.BIRDY_DEMO_FILE)}`)
+      if (process.env.BOATY_DEMO_FILE) await win.webContents.executeJavaScript(`window.__demoFile = ${JSON.stringify(process.env.BOATY_DEMO_FILE)}`)
       const sliceFor = process.argv.find((a) => a.startsWith('--demo-slice='))?.slice('--demo-slice='.length)
-      if (sliceFor) await win.webContents.executeJavaScript(`window.__demoSlice = ${JSON.stringify(sliceFor)}; window.__demoSave = ${!!process.env.BIRDY_DEMO_SAVE}; window.__demoTool = ${JSON.stringify(process.env.BIRDY_DEMO_TOOL ?? '')}`)
+      if (sliceFor) await win.webContents.executeJavaScript(`window.__demoSlice = ${JSON.stringify(sliceFor)}; window.__demoSave = ${!!process.env.BOATY_DEMO_SAVE}; window.__demoTool = ${JSON.stringify(process.env.BOATY_DEMO_TOOL ?? '')}`)
       const printersPort = process.argv.find((a) => a.startsWith('--demo-printers='))?.slice('--demo-printers='.length)
       if (printersPort) await win.webContents.executeJavaScript(`window.__demoPrinters = ${JSON.stringify(printersPort)}`)
       if (process.argv.includes('--demo-install')) await win.webContents.executeJavaScript('window.__demoInstall = true')
@@ -524,5 +537,5 @@ app.on('web-contents-created', (_e, wc) => {
   wc.on('will-attach-webview', (e) => e.preventDefault())
 })
 
-app.whenReady().then(createWindow)
+if (batchExit === null) app.whenReady().then(createWindow)
 app.on('window-all-closed', () => app.quit())

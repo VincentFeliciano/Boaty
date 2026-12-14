@@ -60,7 +60,7 @@ export interface PresetCatalog {
   filaments: PresetRef[]
 }
 
-export type EngineSource = 'birdy' | 'installed' | 'dev'
+export type EngineSource = 'boaty' | 'installed' | 'dev'
 
 export interface EngineState {
   /** Where the engine comes from, or null when none is available yet. */

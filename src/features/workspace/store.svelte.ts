@@ -23,7 +23,7 @@ import type { PaintLayer, SliceObject, SliceRange } from '../../types/slicing'
 
 function storedBed(): BedSize {
   try {
-    const b = JSON.parse(localStorage.getItem('birdy.bed') ?? '') as BedSize
+    const b = JSON.parse(localStorage.getItem('boaty.bed') ?? '') as BedSize
     if ([b.x, b.y, b.z].every((v) => Number.isFinite(v) && v > 10 && v < 2000)) return b
   } catch {
     /* default below */
@@ -60,20 +60,20 @@ export interface XForm {
   sz: number
 }
 
-const stored = (k: string, fallback: string) => localStorage.getItem(`birdy.${k}`) ?? fallback
+const stored = (k: string, fallback: string) => localStorage.getItem(`boaty.${k}`) ?? fallback
 
 /** Units sizes can be typed in, as mm per unit. */
 export const SIZE_UNITS = { mm: 1, cm: 10, in: 25.4 } as const
 export type SizeUnit = keyof typeof SIZE_UNITS
 
 function loadSizeUnit(): SizeUnit {
-  const u = typeof localStorage === 'undefined' ? null : localStorage.getItem('birdy.scaleUnit')
+  const u = typeof localStorage === 'undefined' ? null : localStorage.getItem('boaty.scaleUnit')
   return u === 'cm' || u === 'in' ? u : 'mm'
 }
 
 export function setSizeUnit(u: SizeUnit) {
   ws.sizeUnit = u
-  localStorage.setItem('birdy.scaleUnit', u)
+  localStorage.setItem('boaty.scaleUnit', u)
 }
 
 /** A size in mm, in the chosen unit, rounded for display (0.01 mm, 0.01 cm, 0.001 in). */
@@ -140,8 +140,8 @@ export const ws = $state({
 })
 
 export function remember() {
-  localStorage.setItem('birdy.ratio', String(ws.ratio))
-  localStorage.setItem('birdy.sidebar', ws.sidebarOpen ? '1' : '0')
+  localStorage.setItem('boaty.ratio', String(ws.ratio))
+  localStorage.setItem('boaty.sidebar', ws.sidebarOpen ? '1' : '0')
 }
 
 // Three.js objects live outside reactive state so Svelte never proxies them.
@@ -224,7 +224,7 @@ export function setBed(x: number, y: number, z: number) {
   BED.x = x
   BED.y = y
   BED.z = z
-  localStorage.setItem('birdy.bed', JSON.stringify({ x, y, z }))
+  localStorage.setItem('boaty.bed', JSON.stringify({ x, y, z }))
   viewer?.setBedSize(x, y)
   scheduleCheck(0)
 }
@@ -333,7 +333,7 @@ export async function checkNow() {
     doc.wrapper.updateMatrixWorld(true)
     const at = doc.wrapper.matrixWorld.clone()
     // Resin prints finer walls than filament.
-    const minWall = localStorage.getItem('birdy.sliceMode') === 'resin' ? 0.4 : 0.8
+    const minWall = localStorage.getItem('boaty.sliceMode') === 'resin' ? 0.4 : 0.8
     const { marks, ...report } = await runPrintCheck(doc.wrapper, { x: BED.x, y: BED.y, z: BED.z }, doc.warnings, minWall)
     // The highlight buffers stay out of reactive state; Svelte would proxy them.
     doc.report = report
@@ -669,7 +669,7 @@ export function setDimension(axis: 'x' | 'y' | 'z', mm: number, uniform: boolean
 /** Scaling keeps proportions or not, for drags and typed sizes alike. */
 export function setUniform(on: boolean) {
   ws.uniform = on
-  localStorage.setItem('birdy.uniform', on ? '1' : '0')
+  localStorage.setItem('boaty.uniform', on ? '1' : '0')
   if (viewer) viewer.uniformScale = on
 }
 

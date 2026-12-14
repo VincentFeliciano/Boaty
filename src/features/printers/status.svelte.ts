@@ -6,7 +6,7 @@ import { timelapseOn, timelapseTick } from '../workshop/timelapse.svelte'
 const wantsWatching = () => wantsNotify() || timelapseOn()
 
 const POLL_MS = 5000
-const HIDE_KEY = 'birdy.printerBar.hidden'
+const HIDE_KEY = 'boaty.printerBar.hidden'
 
 export const bar = $state({
   printers: [] as PrinterInfo[],

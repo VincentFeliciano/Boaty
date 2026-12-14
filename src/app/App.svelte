@@ -48,7 +48,7 @@
     if (!dragDepth) fileDrag = false
   }
   // A model tile dragged from the Models panel.
-  const MODEL_DRAG = 'application/x-birdy-model'
+  const MODEL_DRAG = 'application/x-boaty-model'
   const hasTile = (e: DragEvent) => e.dataTransfer?.types.includes(MODEL_DRAG) ?? false
   function onDragOver(e: DragEvent) {
     if (hasTile(e)) {

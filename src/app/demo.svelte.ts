@@ -28,7 +28,7 @@ import { setNotify } from '../features/workshop/workshop.svelte'
 
 /** Builds a small printable sample (a torus knot, ~70 mm) as a real binary STL and opens it. */
 export async function openSample() {
-  // Dev runs can open a real model file instead (BIRDY_DEMO_FILE, an absolute path).
+  // Dev runs can open a real model file instead (BOATY_DEMO_FILE, an absolute path).
   const file = (window as unknown as { __demoFile?: string }).__demoFile
   if (file) {
     const t0 = performance.now()
@@ -378,7 +378,7 @@ export function installDemo() {
           setQuery('')
           setFavsOnly(true)
           await new Promise((r) => setTimeout(r, 600))
-          console.log(`favs: stored=${localStorage.getItem('birdy.modelFavs')} shown=${modelsState.results.map((e) => e.name).join(',')}`)
+          console.log(`favs: stored=${localStorage.getItem('boaty.modelFavs')} shown=${modelsState.results.map((e) => e.name).join(',')}`)
         }
         await until(() => modelsState.results.every((e) => e.kind === 'dir' || !!modelsState.thumbs[e.rel]), 15_000).catch(() => {})
       }
@@ -725,7 +725,7 @@ export function installDemo() {
       }
       if (editDemo === 'fit-grid') await splitToFit({ mode: 'grid', joiner: 'dowels', diameter: 5, clearance: 0.2 })
       if (editDemo === 'shapes') for (const k of ['box', 'cylinder', 'sphere', 'cone', 'pyramid', 'torus', 'tube'] as const) await addShape(k, 20)
-      if (editDemo === 'text-top') { selectPart(0); await writeTextOnPart({ text: 'BIRDY', font: 'Arial', bold: true, size: 6, depth: 1.5, place: 'top', mode: 'emboss' }) }
+      if (editDemo === 'text-top') { selectPart(0); await writeTextOnPart({ text: 'BOATY', font: 'Arial', bold: true, size: 6, depth: 1.5, place: 'top', mode: 'emboss' }) }
       if (editDemo === 'text-front') { selectPart(0); await writeTextOnPart({ text: 'Hi', font: 'Impact', bold: false, size: 12, depth: 1.5, place: 'front', mode: 'emboss' }) }
       if (editDemo === 'engrave') { selectPart(0); await writeTextOnPart({ text: 'A1', font: 'Arial', bold: true, size: 14, depth: 2, place: 'top', mode: 'engrave' }) }
       if (editDemo === 'text-part') { selectPart(0); await writeTextOnPart({ text: 'Boaty\nlabel', font: 'Segoe UI', bold: true, size: 8, depth: 2, place: 'top', mode: 'separate' }) }
@@ -1294,7 +1294,7 @@ Shape {
       console.log(`compare: previous=${sl.previous?.name} ${sl.previous?.summary.printTime} -> ${sl.result?.summary?.printTime} rows=${document.querySelectorAll('.cmp tr').length} changes=${[...document.querySelectorAll('.cmp li')].map((li) => li.textContent).join(' | ')}`)
       setOverride('infill', undefined)
       ;(document.querySelector('.cmp') as HTMLDetailsElement | null)?.setAttribute('open', '')
-      // Open a G-code file from disk (BIRDY_DEMO_GCODE).
+      // Open a G-code file from disk (BOATY_DEMO_GCODE).
       await openGcodeFile()
       await until(() => sl.preview.ready || !!sl.error, 60_000)
       console.log(`open gcode: external=${sl.external} name=${sl.result?.gcodeName} layers=${sl.preview.layers} time=${sl.result?.summary?.printTime} error=${sl.error} colour=${sl.preview.colorMode}`)
@@ -1372,7 +1372,7 @@ Shape {
     if ((window as unknown as { __demoSave?: boolean }).__demoSave) {
       await saveGcode()
       console.log(`save: notice=${ws.notice?.text} error=${sl.error}`)
-      // With a chosen folder (BIRDY_DEMO_FOLDER), saves go straight there and never overwrite.
+      // With a chosen folder (BOATY_DEMO_FOLDER), saves go straight there and never overwrite.
       await chooseGcodeFolder()
       if (sl.gcodeFolder) {
         for (let i = 0; i < 2; i++) {

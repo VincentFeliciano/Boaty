@@ -17,8 +17,8 @@ export interface Accent {
 }
 
 const HEX = /^#[0-9a-f]{6}$/i
-const savedId = localStorage.getItem('birdy.accent')
-const savedCustom = localStorage.getItem('birdy.accentCustom')
+const savedId = localStorage.getItem('boaty.accent')
+const savedCustom = localStorage.getItem('boaty.accentCustom')
 
 function initial(): Accent {
   if (savedId === 'custom' && savedCustom && HEX.test(savedCustom)) return { id: 'custom', name: 'Custom', hex: savedCustom }
@@ -42,8 +42,8 @@ function rgb(hex: string) {
 export function applyAccent(a: Accent) {
   if (!HEX.test(a.hex)) return
   theme.accent = a
-  localStorage.setItem('birdy.accent', a.id)
-  if (a.id === 'custom') localStorage.setItem('birdy.accentCustom', a.hex)
+  localStorage.setItem('boaty.accent', a.id)
+  if (a.id === 'custom') localStorage.setItem('boaty.accentCustom', a.hex)
   const root = document.documentElement.style
   root.setProperty('--accent', a.hex)
   root.setProperty('--accent-rgb', rgb(a.hex))

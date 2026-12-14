@@ -121,9 +121,9 @@ export class BrowserManager {
       // The start page's search form submits ?q=…&type=…; apply the 3D search terms.
       if (wc.getURL() === this.opts.startPageUrl) {
         const u = new URL(url)
-        if (u.hostname === 'www.google.com' && u.pathname === '/search' && u.searchParams.has('birdy_type')) {
+        if (u.hostname === 'www.google.com' && u.pathname === '/search' && u.searchParams.has('boaty_type')) {
           e.preventDefault()
-          const t = u.searchParams.get('birdy_type')
+          const t = u.searchParams.get('boaty_type')
           void wc.loadURL(buildSearchUrl(u.searchParams.get('q') ?? '', isSearchType(t) ? t : 'models'))
         }
       }

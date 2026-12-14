@@ -28,7 +28,7 @@
     else openFolder(v)
   }
   function onDragStart(e: DragEvent, rel: string) {
-    e.dataTransfer?.setData('application/x-birdy-model', rel)
+    e.dataTransfer?.setData('application/x-boaty-model', rel)
     if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy'
   }
 </script>

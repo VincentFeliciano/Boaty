@@ -78,7 +78,7 @@ function makeZip(path: string, entries: FakeEntry[]) {
 }
 
 const stl = (label: string) => Buffer.from(`solid ${label}\nendsolid ${label}\n`.repeat(20))
-const work = mkdtempSync(join(tmpdir(), 'birdy-models-'))
+const work = mkdtempSync(join(tmpdir(), 'boaty-models-'))
 const fresh = () => mkdtempSync(join(work, 'm-'))
 const files = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(join(dir, d.name)).map((f) => `${d.name}/${f}`) : [d.name]))

@@ -8,7 +8,7 @@ const bedTemps = (t: number, first = t) => Object.fromEntries(BED_TEMP_KEYS.flat
 const MEGA_X = 'Anycubic Mega X 0.4 nozzle'
 /** Bump when these presets change, so copies Boaty wrote earlier (and nobody edited) are replaced. */
 export const BUILTIN_REV = 3
-const meta = { birdy_vendor: 'Anycubic', birdy_builtin: true, birdy_builtin_rev: BUILTIN_REV }
+const meta = { boaty_vendor: 'Anycubic', boaty_builtin: true, boaty_builtin_rev: BUILTIN_REV }
 
 /**
  * Smooth, not slow: the Mega X is a big, heavy bed-slinger from 2020 with a Bowden extruder and
@@ -65,7 +65,7 @@ const megaX = {
     machine_max_speed_y: '200,200',
     machine_max_jerk_x: '10,10',
     machine_max_jerk_y: '10,10',
-  }, { ...meta, birdy_max_nozzle: 250, birdy_max_bed: 90, birdy_heated_bed: true }),
+  }, { ...meta, boaty_max_nozzle: 250, boaty_max_bed: 90, boaty_heated_bed: true }),
   process: [
     customPreset('process', `0.20mm Standard @${MEGA_X}`, '0.20mm Standard @Anycubic i3MegaS', {
       layer_height: '0.2',

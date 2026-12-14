@@ -7,7 +7,7 @@ import { pictureToModel } from '../features/model-editor/picture.svelte'
 import { focusAddress } from '../stores/browser.svelte'
 import { setModelsOpen, models } from '../features/models/store.svelte'
 import { bar, networkPrinters, refreshPrinters, setBarHidden } from '../features/printers/status.svelte'
-import { setMode as setSliceMode } from '../features/slicing/resin.svelte'
+import { presupportAndSave, setMode as setSliceMode } from '../features/slicing/resin.svelte'
 import {
   activeModel,
   addToPlateFromDialog,
@@ -36,7 +36,7 @@ import {
 
 export const ui = $state({ tour: false, palette: false, shortcuts: false, settings: false, libraryTab: null as null | 'models' | 'bookmarks' | 'history' | 'workshop' | 'about' })
 
-const TOUR_KEY = 'birdy.tourDone'
+const TOUR_KEY = 'boaty.tourDone'
 
 export function startTour() {
   ui.palette = false
@@ -180,6 +180,7 @@ export function commands(): Command[] {
 
     { id: 'slice', title: 'Slice for a filament printer', group: 'Slice', words: 'fdm gcode orca', when: hasModel, run: () => { setSliceMode('fdm'); sidebar('slice') } },
     { id: 'slice-resin', title: 'Slice for a resin printer', group: 'Slice', words: 'goo elegoo saturn mars sla msla', when: hasModel, run: () => { setSliceMode('resin'); sidebar('slice') } },
+    { id: 'presupport-stl', title: 'Pre-support and save STL', group: 'Slice', words: 'resin supports presupported export stl raft', when: hasModel, run: () => { setSliceMode('resin'); sidebar('slice'); void presupportAndSave() } },
 
     { id: 'settings', title: 'Settings', group: 'Boaty', keys: 'Ctrl+,', words: 'preferences options gcode folder prices printers folders', run: () => (ui.settings = true) },
     { id: 'theme', title: 'Change the accent colour…', group: 'Boaty', words: 'theme colour color neon', run: () => (theme.panelOpen = true) },

@@ -88,7 +88,7 @@ async function importOrcaLike(source: ImportSource, dir: string, confName: strin
         if (imported[kind].has(name)) continue
         const parent = typeof j.inherits === 'string' ? listOf(catalog, kind).find((p) => p.name === j.inherits) : undefined
         if (j.inherits && !parent) notes.push(`“${name}” is based on “${String(j.inherits)}”, which Boaty’s engine doesn’t have.`)
-        await writeImported(kind, { ...j, name, birdy_vendor: parent?.vendor ?? 'Imported', birdy_source: source })
+        await writeImported(kind, { ...j, name, boaty_vendor: parent?.vendor ?? 'Imported', boaty_source: source })
         imported[kind].add(name)
         count++
       }
@@ -284,8 +284,8 @@ async function customMachine(
     name,
     inherits: base?.name ?? '',
     nozzle_diameter: [nozzle],
-    birdy_vendor: 'Custom',
-    birdy_source: source,
+    boaty_vendor: 'Custom',
+    boaty_source: source,
   }
   if (area.length >= 3) json.printable_area = area
   const h = settingNumber(height)

@@ -744,7 +744,7 @@
         {/if}
       {/if}
       <p class="note">
-        Engine: OrcaSlicer {engine.source === 'birdy' ? engine.version : ''} ({engine.source === 'birdy' ? 'installed by Boaty' : engine.source === 'installed' ? 'your OrcaSlicer' : 'development copy'}), AGPL-3.0
+        Engine: OrcaSlicer {engine.source === 'boaty' ? engine.version : ''} ({engine.source === 'boaty' ? 'installed by Boaty' : engine.source === 'installed' ? 'your OrcaSlicer' : 'development copy'}), AGPL-3.0
       </p>
     </footer>
   {/if}

@@ -12,7 +12,7 @@ export const MAX_MODEL_BYTES = 512 * 1024 * 1024
 /** Root of the local workspace: Documents/Boaty/{Downloads,Exports,Library,Models}. */
 export function workspaceDirs() {
   // Development runs can work in a scratch folder instead of the real Documents/Boaty.
-  const devRoot = !app.isPackaged ? process.env['BIRDY_WORKSPACE'] : undefined
+  const devRoot = !app.isPackaged ? process.env['BOATY_WORKSPACE'] : undefined
   const root = devRoot || filesRoot() || workspaceRoot(app.getPath('documents'))
   const dirs = { root, downloads: join(root, 'Downloads'), exports: join(root, 'Exports'), library: join(root, 'Library'), models: join(root, 'Models') }
   try {
