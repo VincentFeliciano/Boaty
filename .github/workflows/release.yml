@@ -1,0 +1,72 @@
+# Builds the Windows installer and publishes it as a GitHub pre-release, which the in-app updater
+# reads (latest.yml). Run it from the Actions tab ("Release" → Run workflow) after bumping the
+# version in package.json on main; it refuses to overwrite a release that already exists.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: Release notes (Markdown). Leave empty to use the latest commit message.
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Type-check and test
+        run: |
+          npm run check
+          npm test
+
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then
+            echo "::error::Release v$v already exists. Bump the version in package.json first."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Build installer
+        run: npm run dist
+
+      - name: Publish pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          v=${{ steps.version.outputs.version }}
+          if [ -z "$NOTES" ]; then NOTES=$(git log -1 --format=%B | grep -v '^Co-Authored-By:\|^Claude-Session:'); fi
+          printf '%s\n' "$NOTES" > notes.md
+          gh release create "v$v" \
+            "release/Boaty-Setup-$v.exe" \
+            "release/Boaty-Setup-$v.exe.blockmap" \
+            "release/latest.yml" \
+            --target "$GITHUB_SHA" \
+            --title "Boaty $v" \
+            --notes-file notes.md \
+            --prerelease

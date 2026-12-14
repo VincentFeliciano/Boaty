@@ -116,7 +116,8 @@ resources/  bundled start page
 tests/      print-check tests
 ```
 
-Releasing: attach `Boaty-Setup-x.y.z.exe`, its `.blockmap` and `latest.yml` from `release/` to the GitHub
+Releasing: bump the version in `package.json`, push to `main`, then run the **Release** workflow in GitHub
+Actions: it tests, builds the installer on Windows and publishes the pre-release. By hand: attach `Boaty-Setup-x.y.z.exe`, its `.blockmap` and `latest.yml` from `release/` to the GitHub
 release. The in-app updater reads `latest.yml`.
 
 Security: websites run in sandboxed views with no Node access and no preload. The app UI talks to the
