@@ -3,54 +3,146 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Boaty: a browser that becomes a 3D-printing workspace</title>
-<meta name="description" content="Boaty is a Windows web browser that opens 3D models beside the page: check them, fix them, add supports and slice for filament and resin printers.">
+<title>Boaty | The browser slicer for resin and FDM printers</title>
+<meta name="description" content="Boaty is a free Windows browser slicer from PLYMR: find a model, check and fix it, add supports and slice for resin and FDM printers, all in one app.">
+<meta property="og:title" content="Boaty | The browser slicer">
+<meta property="og:description" content="Find, fix, support and slice 3D models for resin and FDM printers, all in one Windows app.">
+<meta property="og:image" content="screenshot.jpg">
 <link rel="icon" href="boaty-logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Jost:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-  :root {
-    color-scheme: dark;
-    --bg: #0b0c0f;
-    --panel: #121419;
-    --surface: #1a1d23;
-    --elevated: #252931;
-    --accent: #f5c400;
-    --ink: #0b0c0f;
-    --text: #e6e8eb;
-    --muted: #8b9097;
-    --border: rgba(255, 255, 255, 0.08);
-    --glow: 0 0 6px rgba(245, 196, 0, 0.55), 0 0 22px rgba(245, 196, 0, 0.28);
-    --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
-    --mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 var(--font); }
-  a { color: var(--accent); }
-  main { max-width: 1060px; margin: 0 auto; padding: 48px 24px 64px; }
+:root{color-scheme:dark;--ink:#0e0d0c;--coal:#1a1714;--mustard:#f8c51a;--accent:#f8c51a;--orange:#d2642b;--red:#c7352b;--teal:#2f6266;--deep:#1c3437;--cream:#ede2c8;--paper:#f7f0dd;--stone:#9a958a;
+  --panel:#1a1714;--surface:#221e1a;--elevated:#2a2520;--text:#ede2c8;--muted:#a8a296;--border:rgba(237,226,200,.12);--glow:none;
+  --slab:"Alfa Slab One",Rockwell,Georgia,serif;--font:"Jost","Futura","Century Gothic",system-ui,sans-serif;--band:14px}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:80px}
+body{margin:0;background:var(--ink);color:var(--cream);font:17px/1.6 var(--font);overflow-x:clip}
+img{display:block;max-width:100%;height:auto}
+a{color:inherit}
+h1,h2,h3,h4{margin:0;font-weight:400;line-height:1.05}
+h2{font:400 clamp(32px,5vw,52px)/1.04 var(--slab)}
+.wrap{max-width:1180px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
+.stripes{display:grid}.stripes i{display:block;height:var(--h,9px)}
+.stripes i:nth-child(1){background:var(--mustard)}.stripes i:nth-child(2){background:var(--orange)}.stripes i:nth-child(3){background:var(--red)}.stripes i:nth-child(4){background:var(--teal)}
+.stripes.top{--h:4px}.stripes.ground{--h:var(--band)}
+.cta{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:52px;padding:0 28px;background:var(--mustard);color:var(--ink);font:700 17px var(--font);text-decoration:none;border:2px solid var(--mustard);border-radius:999px;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.cta:hover{background:var(--orange);border-color:var(--orange);color:var(--paper)}
+.cta.ghost{background:transparent;color:var(--cream);border-color:var(--cream)}.cta.ghost:hover{background:var(--cream);color:var(--ink)}
+.cta.dark{background:var(--ink);border-color:var(--ink);color:var(--mustard)}
+a:focus-visible,button:focus-visible{outline:3px solid var(--mustard);outline-offset:3px}
+.tag{display:inline-block;margin:0 0 16px;padding:5px 16px;background:var(--orange);color:var(--paper);font:600 15px var(--font);border-radius:999px}
 
-  .top { display: flex; align-items: center; gap: 12px; margin-bottom: 56px; }
-  .top img { width: 40px; height: auto; }
-  .top b { font: 700 18px/1 var(--mono); letter-spacing: 0.18em; color: var(--accent); text-shadow: var(--glow); }
+.nav{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:16px;padding:10px clamp(16px,4vw,40px);background:rgba(14,13,12,.95);backdrop-filter:blur(6px)}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none}
+.brand img{width:40px}.brand b{font:400 24px var(--slab);color:var(--mustard)}
+.nav nav{display:flex;gap:2px;margin-left:auto}
+.nav nav a{padding:10px 12px;font:600 16px var(--font);text-decoration:none}.nav nav a:hover{color:var(--mustard)}
+.nav .cta{min-height:44px;padding:0 18px;font-size:15px}
+@media(max-width:760px){.nav nav{display:none}.nav .cta{margin-left:auto}}
 
-  .hero { display: grid; grid-template-columns: 1fr 1.1fr; gap: 48px; align-items: center; }
-  h1 { font-size: clamp(32px, 4.4vw, 52px); line-height: 1.08; margin: 0 0 18px; letter-spacing: -0.01em; }
-  h1 em { font-style: normal; color: var(--accent); }
-  .lede { color: var(--muted); font-size: 18px; margin: 0 0 28px; max-width: 34em; }
-  .get { display: inline-flex; align-items: center; gap: 10px; padding: 14px 26px; border: 0; border-radius: 10px; background: var(--accent); color: var(--ink); font: 600 17px var(--font); cursor: pointer; box-shadow: var(--glow); text-decoration: none; }
-  .get:hover { filter: brightness(1.08); }
-  .get:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
-  .meta { margin-top: 12px; color: var(--muted); font-size: 13px; }
-  .shot { width: 100%; border-radius: 12px; border: 1px solid var(--border); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55); }
+.hero{position:relative;overflow:hidden;padding:clamp(40px,6vw,80px) 0 clamp(50px,7vw,90px);background:repeating-conic-gradient(from 0deg at 75% 45%,#14110e 0 6deg,var(--ink) 6deg 12deg)}
+.hero::before{content:"";position:absolute;inset:0;background:url(boat-teal.png) 0 0/56px 112px;-webkit-mask:radial-gradient(70% 80% at 0 0,#000,transparent 75%);mask:radial-gradient(70% 80% at 0 0,#000,transparent 75%);opacity:.75;pointer-events:none}
+.hero-in{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:clamp(32px,5vw,64px);align-items:center}
+.hero-logo{width:clamp(80px,10vw,116px);margin:0 0 18px;filter:drop-shadow(4px 4px 0 var(--red))}
+.hero h1{font:400 clamp(44px,7vw,88px)/.98 var(--slab);color:var(--mustard);text-shadow:3px 3px 0 var(--red)}
+.sub{margin:16px 0 26px;font:600 clamp(18px,2.2vw,24px)/1.35 var(--font);color:var(--orange)}
+.lede{max-width:46ch;margin:0 0 28px;font-size:clamp(17px,1.6vw,19px)}
+.ctas{display:flex;flex-wrap:wrap;gap:14px}
+.meta{margin:12px 0 0;color:var(--stone);font-size:15px}
+.screen{position:relative;margin:0;padding:14px;background:var(--paper);border-radius:26px 26px 10px 10px;box-shadow:0 0 0 12px var(--teal),0 0 0 24px var(--red),16px 16px 0 24px var(--orange)}
+.screen img{width:100%;border-radius:14px 14px 3px 3px}
+.burst{position:absolute;top:-38px;right:-30px;display:grid;place-items:center;width:clamp(100px,12vw,132px);aspect-ratio:1;padding:12px;text-align:center;background:var(--mustard);color:var(--ink);font:400 clamp(15px,1.7vw,19px)/1.02 var(--slab);transform:rotate(10deg);
+  clip-path:polygon(50% 0%,59.1% 10%,71.7% 5%,75.6% 17.9%,89.1% 18.8%,86.9% 32.2%,98.7% 38.9%,91% 50%,98.7% 61.1%,86.9% 67.8%,89.1% 81.2%,75.6% 82.1%,71.7% 95%,59.1% 90%,50% 100%,40.9% 90%,28.3% 95%,24.4% 82.1%,10.9% 81.2%,13.1% 67.8%,1.3% 61.1%,9% 50%,1.3% 38.9%,13.1% 32.2%,10.9% 18.8%,24.4% 17.9%,28.3% 5%,40.9% 10%)}
+@media(max-width:860px){.hero-in{grid-template-columns:1fr}.screen{margin:34px 30px 30px 6px}.burst{right:-20px;width:96px}}
 
-  .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 72px 0 0; padding: 0; list-style: none; }
-  .features li { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; }
-  .features b { display: block; margin-bottom: 4px; }
-  .features span { color: var(--muted); font-size: 14px; }
+.three-sec{padding:clamp(70px,9vw,110px) 0;background:var(--cream);color:var(--ink)}
+.three-sec h2{margin-bottom:34px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:0;padding:0;list-style:none;counter-reset:t}
+.three li{counter-increment:t;position:relative;padding:30px 22px 24px;border-radius:6px;background:var(--paper)}
+.three li:nth-child(1){background:var(--mustard)}.three li:nth-child(2){background:var(--ink);color:var(--cream)}.three li:nth-child(3){background:var(--orange);color:var(--paper)}
+.three li::before{content:counter(t);position:absolute;top:-18px;left:18px;width:44px;height:44px;display:grid;place-items:center;border-radius:50%;background:var(--teal);color:var(--paper);font:400 22px var(--slab);box-shadow:3px 3px 0 var(--ink)}
+.three b{display:block;font:400 26px var(--slab)}
+.three s{text-decoration-thickness:3px;text-decoration-color:var(--red)}
+.three .in{display:inline-block;margin-left:6px;padding:2px 10px;border-radius:999px;background:var(--ink);color:var(--mustard);font:600 14px var(--font);vertical-align:middle}
+.three li:nth-child(2) .in{background:var(--mustard);color:var(--ink)}
+.three p{margin:10px 0 0;font-size:16px}
+@media(max-width:760px){.three{grid-template-columns:1fr;gap:30px}}
 
-  footer { margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
-  footer p { margin: 0 0 6px; }
+.color-sec{padding:clamp(60px,8vw,100px) 0;background:var(--ink);text-align:center;position:relative}
+.color-sec::before{content:"";position:absolute;left:0;right:0;top:0;height:48px;background:linear-gradient(var(--mustard) 0 25%,var(--orange) 25% 50%,var(--red) 50% 75%,var(--teal) 75%)}
+.color-sec .kick{color:var(--orange);font:700 15px var(--font);letter-spacing:.18em;text-transform:uppercase;margin:28px 0 6px}
+.color-sec h2{color:var(--neon);transition:color .4s;margin-bottom:14px}
+.color-lede{max-width:640px;margin:0 auto 34px;color:var(--cream)}
+.color-shot{margin:0 auto;max-width:1040px}
+.color-shot img{display:block;width:100%;height:auto;padding:8px;background:#0b0b0b;border-radius:14px 14px 6px 6px;box-shadow:0 0 0 3px var(--neon),0 0 38px color-mix(in srgb,var(--neon) 45%,transparent);transition:box-shadow .4s}
+.swatches{display:flex;flex-wrap:wrap;justify-content:center;gap:14px 18px;margin-top:34px}
+.sw{background:none;border:0;cursor:pointer;color:var(--cream);font:500 14px var(--font);display:flex;flex-direction:column;align-items:center;gap:8px;width:92px;padding:0}
+.sw i{display:block;width:44px;height:44px;border-radius:50%;background:var(--c);box-shadow:0 0 0 3px var(--ink),0 0 0 5px #3a3530,0 0 18px color-mix(in srgb,var(--c) 55%,transparent);transition:transform .2s}
+.sw[aria-pressed="true"] i{transform:scale(1.15);box-shadow:0 0 0 3px var(--ink),0 0 0 6px var(--c),0 0 26px var(--c)}
+.sw[aria-pressed="true"] span{color:var(--c)}
+.sw:focus-visible{outline:3px solid var(--mustard);outline-offset:4px;border-radius:8px}
+@media(max-width:600px){.sw{width:70px;font-size:12px}.sw i{width:36px;height:36px}}
+.screens-sec{padding:clamp(60px,8vw,100px) 0;background:var(--deep)}
+.screens-sec h2{color:var(--mustard);margin-bottom:30px}
+.screens{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(20px,3vw,36px)}
+.screens figure{margin:0}
+.screens img{width:100%;padding:8px;background:var(--paper);border-radius:14px 14px 6px 6px;box-shadow:0 0 0 8px var(--teal),10px 10px 0 8px var(--orange)}
+.screens figcaption{margin-top:24px;font-size:16px}
+.screens figcaption b{color:var(--mustard);font:400 20px var(--slab);margin-right:4px}
+@media(max-width:760px){.screens{grid-template-columns:1fr;padding:0 12px}}
+.screens.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.screens.three figcaption{font-size:15px}
+.demo{margin:0 auto clamp(50px,6vw,72px);max-width:1040px}
+.demo video{display:block;width:100%;height:auto;aspect-ratio:1280/688;padding:8px;background:var(--paper);border-radius:14px 14px 6px 6px;box-shadow:0 0 0 8px var(--teal),12px 12px 0 8px var(--orange)}
+.demo figcaption{margin-top:26px;font-size:16px;text-align:center;color:var(--cream)}
+@media(max-width:900px){.screens.three{grid-template-columns:1fr;padding:0 12px}}
 
-  /* ---- The install guide ---- */
-  dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); color: var(--text); box-shadow: 0 40px 120px rgba(0, 0, 0, 0.7); }
+.feat-sec{padding:clamp(70px,9vw,110px) 0;background:repeating-linear-gradient(90deg,var(--ink) 0 46px,#15120f 46px 92px)}
+.feat-sec h2{color:var(--mustard);margin-bottom:34px}
+.feats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:16px}
+.feats article{padding:20px 20px 18px;background:var(--coal);border-top:6px solid var(--mustard);border-radius:6px}
+.feats article:nth-child(4n+2){border-color:var(--orange)}.feats article:nth-child(4n+3){border-color:var(--red)}.feats article:nth-child(4n){border-color:var(--teal)}
+.feats h3{margin:0 0 10px;font:400 22px var(--slab);color:var(--mustard)}
+.feats ul{margin:0;padding:0;list-style:none;display:grid;gap:6px;font-size:15.5px}
+.feats li{position:relative;padding-left:20px}
+.feats li::before{content:"";position:absolute;left:0;top:.6em;width:9px;height:9px;border-radius:50%;background:var(--mustard)}
+
+.fmt-sec{padding:clamp(70px,9vw,110px) 0;color:var(--ink);background:url(boat-gold.png) 0 0/60px 120px,var(--mustard)}
+.fmt-in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:clamp(28px,5vw,64px);align-items:start}
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin:24px 0 0;padding:0;list-style:none}
+.chips li{padding:8px 16px;background:var(--ink);color:var(--mustard);border-radius:999px;font-weight:600}
+.printers{display:grid;gap:14px}
+.printers div{padding:16px 18px;background:var(--paper);border-radius:6px}
+.printers h3{font:400 20px var(--slab);margin-bottom:6px}
+.printers p{margin:0;font-size:16px}
+@media(max-width:760px){.fmt-in{grid-template-columns:1fr}}
+
+.install{padding:clamp(70px,9vw,110px) 0;background:var(--deep)}
+.install-in{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:clamp(28px,5vw,64px);align-items:center}
+.install h2{color:var(--mustard);margin-bottom:16px}
+.install ol{margin:18px 0 26px;padding:0;list-style:none;counter-reset:s;display:grid;gap:10px}
+.install ol li{counter-increment:s;position:relative;padding-left:46px}
+.install ol li::before{content:counter(s);position:absolute;left:0;top:-2px;width:32px;height:32px;display:grid;place-items:center;border-radius:50%;background:var(--mustard);color:var(--ink);font:400 16px var(--slab)}
+.warn{padding:20px;background:var(--ink);border-radius:6px;border-left:8px solid var(--orange)}
+.warn b{display:block;font:400 22px var(--slab);color:var(--mustard);margin-bottom:6px}
+.warn p{margin:0;font-size:16px}
+@media(max-width:760px){.install-in{grid-template-columns:1fr}}
+
+.plymr{padding:clamp(60px,8vw,96px) 0;background:var(--ink)}
+.plymr-in{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:28px;padding:clamp(24px,4vw,40px);border-radius:10px;background:var(--coal);box-shadow:0 0 0 6px var(--mustard)}
+.plymr img{width:clamp(150px,20vw,220px)}
+.plymr p{max-width:44ch;margin:10px 0 0}
+.plymr h2{color:var(--mustard);font-size:clamp(28px,4vw,40px)}
+
+.foot{padding:26px 0 40px;color:var(--stone);font-size:14px}
+.foot p{margin:0 0 6px}
+.made{display:inline-flex;align-items:center;gap:10px;margin:0 0 14px;text-decoration:none;color:var(--cream);font-weight:600}.made img{width:96px}.foot a{color:var(--mustard)}
+
+/* ---- install guide (kept from the original page) ---- */
+/* ---- The install guide ---- */
+  dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--coal); border: 4px solid var(--mustard); color: var(--text); box-shadow: 0 40px 120px rgba(0, 0, 0, 0.7); }
   dialog::backdrop { background: rgba(5, 6, 8, 0.72); backdrop-filter: blur(3px); }
   .guide { padding: 30px 32px 26px; }
   .guide header { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; padding-right: 40px; }
@@ -98,46 +190,140 @@
   .guide footer button.link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
   .done { padding: 10px 30px; border: 0; border-radius: 10px; background: var(--accent); color: var(--ink); font: 600 15px var(--font); cursor: pointer; }
 
-  @media (max-width: 820px) {
-    .hero { grid-template-columns: 1fr; }
-    .features { grid-template-columns: 1fr; }
-    .steps { grid-template-columns: 1fr; }
-    .guide { padding: 24px 18px 20px; }
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    dialog[open] { animation: rise 0.18s ease-out; }
-    @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
-  }
+  
+.guide h2{font:400 22px/1.25 var(--slab)}
+.guide .done{border-radius:999px}
+@media(max-width:820px){.steps{grid-template-columns:1fr}.guide{padding:24px 18px 20px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
 <body>
-<main>
-  <div class="top"><img src="boaty-logo.png" alt=""><b>BOATY</b></div>
-
-  <section class="hero">
+<div class="stripes top" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<header class="nav">
+  <a class="brand" href="#top"><img src="boaty-logo.png" alt="" width="40" height="36"><b>Boaty</b></a>
+  <nav><a href="#features">Features</a><a href="#formats">Printers</a><a href="#install">Install</a><a href="https://vincentfeliciano.github.io/PLYMR/">PLYMR</a></nav>
+  <a class="cta" href="#install">Download</a>
+</header>
+<main id="top">
+<section class="hero">
+  <div class="wrap hero-in">
     <div>
-      <h1>A browser that turns into a <em>3D-printing workspace</em>.</h1>
-      <p class="lede">Browse any model site and download an STL: it opens beside the page. Check it, fix scale and orientation, add supports, and slice for filament or resin printers without switching apps.</p>
-      <a class="get" id="get" href="https://github.com/VincentFeliciano/Boaty/releases">
-        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6V3zM4 19h16v2H4z"/></svg>
-        Download for Windows
-      </a>
+      <img class="hero-logo" src="boaty-logo.png" alt="Boaty logo" width="512" height="458">
+      <p class="tag">From PLYMR</p>
+      <h1>Find it. Fix it. Slice it.</h1>
+      <p class="sub">The browser slicer for resin and FDM printers, on Windows.</p>
+      <p class="lede">Browse any model site and download an STL: it opens right beside the page. Check it, fix it, add supports and slice it without switching apps.</p>
+      <div class="ctas">
+        <a class="cta" id="get" href="https://github.com/VincentFeliciano/Boaty/releases"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6V3zM4 19h16v2H4z"/></svg>Download for Windows</a>
+        <a class="cta ghost" href="https://github.com/VincentFeliciano/Boaty">See it on GitHub</a>
+      </div>
       <p class="meta" id="meta">Windows 10 and 11, 64-bit · free</p>
     </div>
-    <img class="shot" src="screenshot.jpg" alt="Boaty with a knot model on organic resin supports, cut at a layer to show the slice">
-  </section>
+    <figure class="screen">
+      <img src="screenshot.jpg" alt="Boaty with a model on resin supports, checked and ready to print" width="1100" height="810">
+      <div class="burst">Early<br>access!</div>
+    </figure>
+  </div>
+</section>
+<div class="stripes ground" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 
-  <ul class="features">
-    <li><b>Opens what you download</b><span>STL, 3MF, OBJ, GLB and PLY open beside the page the moment they finish.</span></li>
-    <li><b>Resin, start to finish</b><span>Orientation, hollowing, supports sized for the pull on them, and .goo, .ctb and Photon files.</span></li>
-    <li><b>Filament slicing built in</b><span>Slices with the OrcaSlicer engine and sends to your printer over Wi-Fi.</span></li>
-  </ul>
+<section class="three-sec">
+  <div class="wrap">
+    <h2>One app instead of three</h2>
+    <ol class="three"><li><b><s>Web browser</s></b><span class="in">built in</span><p>Tabs, bookmarks, session restore and a Google search tuned for STL, 3MF, OBJ, GLB and STEP. Downloads open beside the page.</p></li><li><b><s>File explorer</s></b><span class="in">built in</span><p>Built in. Your Models folder shows every model as a thumbnail, and downloaded ZIPs unpack to just the model files.</p></li><li><b><s>Slicer</s></b><span class="in">built in</span><p>Slice for resin and FDM right in the app, then save the file or send it to your printer.</p></li></ol>
+  </div>
+</section>
 
-  <footer>
-    <p>Filament slicing uses the <a href="https://github.com/OrcaSlicer/OrcaSlicer">OrcaSlicer</a> engine (AGPL-3.0), downloaded once on request.</p>
-    <p>Source and every release: <a href="https://github.com/VincentFeliciano/Boaty">github.com/VincentFeliciano/Boaty</a></p>
-  </footer>
+<section class="screens-sec">
+  <div class="wrap">
+    <h2>Take a look</h2>
+    <figure class="demo">
+      <video autoplay muted loop playsinline preload="auto" poster="boaty-demo-poster.jpg" aria-label="Boaty in action, sped up: finding a model on Thingiverse, opening it on the build plate, checking it and slicing it"><source src="boaty-demo.mp4" type="video/mp4"></video>
+      <figcaption>Start to finish, sped up: find a model, download it, check it and slice it.</figcaption>
+    </figure>
+    <div class="screens three">
+      <figure><img src="step-find.jpg" alt="A model page on Thingiverse open in Boaty's built-in browser, beside the empty build plate" width="1280" height="688" loading="lazy"><figcaption><b>Find it.</b> Browse Thingiverse, Printables and more right inside Boaty.</figcaption></figure>
+      <figure><img src="step-drop.jpg" alt="Two downloaded ornaments on Boaty's build plate, with the print check open beside them" width="1280" height="688" loading="lazy"><figcaption><b>Drop it.</b> Downloads open on the build plate, and the print check flags anything that won't print.</figcaption></figure>
+      <figure><img src="step-slice.jpg" alt="The ornaments sliced in Boaty, shown layer by layer in orange, with print time, filament and cost" width="1280" height="688" loading="lazy"><figcaption><b>Slice it.</b> See every layer, the print time and cost, then save the file for your printer.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="color-sec" id="colors" style="--neon:#F5C400">
+  <div class="wrap">
+    <p class="kick">Make it yours</p>
+    <h2>We love color</h2>
+    <p class="color-lede">Pick your neon from the swatches at the bottom of the window. The whole app follows: the logo, the buttons, the glowing build plate and the Slice button. Eight to choose from.</p>
+    <figure class="color-shot">
+      <img id="color-img" src="colors/1-mustard-yellow.jpg" alt="Boaty in Mustard yellow, with a Benchy on the build plate" width="1400" height="753" loading="lazy">
+    </figure>
+    <div class="swatches" role="group" aria-label="Boaty neon colors">
+        <button type="button" class="sw" style="--c:#F5C400" data-img="colors/1-mustard-yellow.jpg" data-name="Mustard yellow" aria-pressed="true"><i></i><span>Mustard yellow</span></button>
+        <button type="button" class="sw" style="--c:#FF9F1A" data-img="colors/2-sunset-amber.jpg" data-name="Sunset amber" aria-pressed="false"><i></i><span>Sunset amber</span></button>
+        <button type="button" class="sw" style="--c:#FF3B3B" data-img="colors/3-laser-red.jpg" data-name="Laser red" aria-pressed="false"><i></i><span>Laser red</span></button>
+        <button type="button" class="sw" style="--c:#FF2E88" data-img="colors/4-hot-magenta.jpg" data-name="Hot magenta" aria-pressed="false"><i></i><span>Hot magenta</span></button>
+        <button type="button" class="sw" style="--c:#9B5CFF" data-img="colors/5-ultra-violet.jpg" data-name="Ultra violet" aria-pressed="false"><i></i><span>Ultra violet</span></button>
+        <button type="button" class="sw" style="--c:#22E4FF" data-img="colors/6-cyber-cyan.jpg" data-name="Cyber cyan" aria-pressed="false"><i></i><span>Cyber cyan</span></button>
+        <button type="button" class="sw" style="--c:#7CFF4F" data-img="colors/7-acid-lime.jpg" data-name="Acid lime" aria-pressed="false"><i></i><span>Acid lime</span></button>
+        <button type="button" class="sw" style="--c:#E8F1FF" data-img="colors/8-ice-white.jpg" data-name="Ice white" aria-pressed="false"><i></i><span>Ice white</span></button>
+    </div>
+  </div>
+</section>
+
+
+<section class="feat-sec" id="features">
+  <div class="wrap">
+    <h2>Everything it does</h2>
+    <div class="feats"><article><h3>Check and repair</h3><ul><li>Print check for holes, bad edges, flipped faces, floating parts, overhangs and wrong units</li><li>Verdict: ready to print, needs attention, or won't print as-is</li><li>Fix automatically, or fix one problem at a time, and undo any repair</li></ul></article><article><h3>Edit the model</h3><ul><li>Move, rotate and scale in exact mm, mirror, drop to plate</li><li>Cut models with pegs or joiners, split, merge or subtract</li><li>Add shapes and raised or engraved text</li><li>Simplify, smooth, hollow or rebuild as solid</li></ul></article><article><h3>Pictures to prints</h3><ul><li>Turn a picture into a lithophane, a relief, or a solid logo shape</li><li>Raised, engraved or as its own part</li></ul></article><article><h3>Resin supports</h3><ul><li>Auto-orient for a smaller peel</li><li>Auto supports: pins, trees, organic lattice or woven</li><li>Cone or ball tips, thickness, density, size, spacing and placement</li><li>Solid, perforated or lattice rafts, lift height</li><li>Add, paint or rub out supports by hand, and save your set-ups</li></ul></article><article><h3>Resin extras</h3><ul><li>Finds suction cups and trapped resin, and adds drain holes</li><li>Support load check and a printability score</li><li>One-click boosts to stick harder or hold up more</li><li>Exposure test print, edit sliced layers, batch many files at once</li><li>Save a pre-supported STL for Chitubox or Lychee</li></ul></article><article><h3>FDM slicing</h3><ul><li>OrcaSlicer engine with about 1,200 printer profiles from 70+ brands</li><li>Import your settings from OrcaSlicer, Bambu Studio, PrusaSlicer or Cura</li><li>Layer height, infill and pattern, walls, normal or tree supports, brim, fuzzy skin, ironing, temperatures</li><li>Settings per part, G-code preview, compare slices for time, filament and cost</li><li>Calibration prints: temperature, flow, retraction, pressure advance</li></ul></article><article><h3>Print and keep track</h3><ul><li>Send to OctoPrint, Klipper (Mainsail, Fluidd), PrusaLink, USB or Flashforge over Wi-Fi</li><li>Print queue, spool tracker and maintenance reminders</li><li>Timelapse and phone notifications</li></ul></article><article><h3>Your library</h3><ul><li>Bookmarks and saved models in groups</li><li>Model cards with a thumbnail and print-check badge</li><li>Updates itself: Boaty checks for new versions and installs them</li></ul></article></div>
+  </div>
+</section>
+
+<section class="fmt-sec" id="formats">
+  <div class="wrap fmt-in">
+    <div>
+      <h2>Saves for your printer</h2>
+      <ul class="chips"><li>.gcode</li><li>Flashforge .gx</li><li>Elegoo .goo</li><li>Chitubox .ctb</li><li>Anycubic Photon files</li><li>STL &amp; OBJ</li></ul>
+    </div>
+    <div class="printers">
+      <div><h3>FDM (filament)</h3><p>Profiles for 70+ brands, about 1,200 printers, on the OrcaSlicer engine. Older Flashforge printers (Adventurer 3 and 4, Artemis, Guider 2s, Finder, Creator, Dreamer, Inventor) get .gx files.</p></div>
+      <div><h3>Resin</h3><p>Elegoo Saturn and Mars, Phrozen Sonic Mini and Mighty, Anycubic Photon Mono, M3 and M5, or type in your own printer's screen size.</p></div>
+      <div><h3>Send it</h3><p>OctoPrint, Klipper (Mainsail, Fluidd), PrusaLink, USB, or Flashforge over Wi-Fi.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="install" id="install">
+  <div class="wrap install-in">
+    <div>
+      <p class="tag">Early access</p>
+      <h2>Give it a shot</h2>
+      <ol>
+        <li>Click Download. The installer comes straight from Boaty's GitHub releases.</li>
+        <li>If your browser warns you, keep the file.</li>
+        <li>Open the installer. If Windows says it protected your PC, click <b>More info</b>, then <b>Run anyway</b>.</li>
+        <li>Boaty tells you when there's a new version and updates itself.</li>
+      </ol>
+      <div class="ctas"><a class="cta" href="https://github.com/VincentFeliciano/Boaty/releases" id="get2">Download for Windows</a><button class="cta ghost" type="button" id="show-steps">See the steps in pictures</button></div>
+    </div>
+    <div class="warn"><b>That warning is normal</b><p>Boaty is still in early access and isn't signed with a Microsoft certificate yet, so Windows and your browser warn you about it. Lots of people know this already, but if it's new to you: it's expected, and the steps on the left get you past it.</p></div>
+  </div>
+</section>
+
+<section class="plymr">
+  <div class="wrap">
+    <div class="plymr-in">
+      <div><img src="plymr-logo.png" alt="PLYMR" width="390" height="138"><h2>Made by PLYMR</h2><p>Boaty comes from PLYMR, makers of 3D printable minis, STL files and custom resin prints.</p></div>
+      <a class="cta" href="https://vincentfeliciano.github.io/PLYMR/">Visit PLYMR</a>
+    </div>
+  </div>
+</section>
 </main>
+<div class="stripes" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<footer class="foot"><div class="wrap">
+  <a class="made" href="https://vincentfeliciano.github.io/PLYMR/">Made by <img src="plymr-logo.png" alt="PLYMR" width="390" height="138"></a>
+  <p>Filament slicing uses the <a href="https://github.com/OrcaSlicer/OrcaSlicer">OrcaSlicer</a> engine (AGPL-3.0), downloaded once on request.</p>
+  <p>Source and every release: <a href="https://github.com/VincentFeliciano/Boaty">github.com/VincentFeliciano/Boaty</a></p>
+</div></footer>
 
 <dialog id="guide" aria-labelledby="guide-title">
   <div class="guide">
@@ -239,6 +425,27 @@
   guide.addEventListener('click', (e) => { if (e.target === guide) guide.close() })
   // boaty …/#install shows the steps without starting a download, to link to from elsewhere.
   if (location.hash === '#install') guide.showModal()
+</script>
+<script>
+  // Second download button and the "steps in pictures" button reuse the guide above.
+  {
+    const g2 = document.getElementById('get2')
+    g2.addEventListener('click', (e) => { e.preventDefault(); document.getElementById('get').click() })
+    document.getElementById('show-steps').addEventListener('click', () => document.getElementById('guide').showModal())
+  }
+</script>
+<script>
+if(matchMedia('(prefers-reduced-motion: reduce)').matches){document.querySelectorAll('video[autoplay]').forEach(v=>{v.removeAttribute('autoplay');v.pause();v.controls=true})}
+</script>
+<script>
+(function(){var sec=document.getElementById('colors');if(!sec)return;var img=document.getElementById('color-img'),b=[].slice.call(sec.querySelectorAll('.sw')),i=0,t=null;
+b.forEach(function(x){var p=new Image();p.src=x.dataset.img});
+function pick(n){i=n;b.forEach(function(x,j){x.setAttribute('aria-pressed',j===n?'true':'false')});var x=b[n];img.src=x.dataset.img;img.alt='Boaty in '+x.dataset.name+', with a Benchy on the build plate';sec.style.setProperty('--neon',getComputedStyle(x).getPropertyValue('--c'))}
+b.forEach(function(x,j){x.addEventListener('click',function(){stop();pick(j)})});
+function stop(){if(t){clearInterval(t);t=null}}
+if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&'IntersectionObserver'in window){var stopped=false;b.forEach(function(x){x.addEventListener('click',function(){stopped=true})});
+new IntersectionObserver(function(e){if(e[0].isIntersecting&&!stopped&&!t){t=setInterval(function(){pick((i+1)%b.length)},2200)}else if(!e[0].isIntersecting){stop()}},{threshold:.4}).observe(sec)}
+})();
 </script>
 </body>
 </html>
