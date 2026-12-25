@@ -76,6 +76,11 @@ a:focus-visible,button:focus-visible{outline:3px solid var(--mustard);outline-of
 .three p{margin:10px 0 0;font-size:16px}
 @media(max-width:760px){.three{grid-template-columns:1fr;gap:30px}}
 
+.resin-sec{padding:clamp(60px,8vw,100px) 0 clamp(20px,3vw,30px);background:var(--mustard);color:var(--ink);text-align:center}
+.resin-sec .kick{color:var(--red);font:700 15px var(--font);letter-spacing:.18em;text-transform:uppercase;margin:0 0 6px}
+.resin-sec h2{color:var(--ink);margin-bottom:14px}
+.resin-lede{max-width:640px;margin:0 auto 34px;color:var(--ink)}
+.resin-demo video{background:var(--ink);box-shadow:0 0 0 8px var(--ink),12px 12px 0 8px var(--red)}
 .color-sec{padding:clamp(60px,8vw,100px) 0;background:var(--ink);text-align:center;position:relative}
 .color-sec::before{content:"";position:absolute;left:0;right:0;top:0;height:48px;background:linear-gradient(var(--mustard) 0 25%,var(--orange) 25% 50%,var(--red) 50% 75%,var(--teal) 75%)}
 .color-sec .kick{color:var(--orange);font:700 15px var(--font);letter-spacing:.18em;text-transform:uppercase;margin:28px 0 6px}
@@ -252,6 +257,17 @@ a:focus-visible,button:focus-visible{outline:3px solid var(--mustard);outline-of
       <figure><img src="step-drop.jpg" alt="Two downloaded ornaments on Boaty's build plate, with the print check open beside them" width="1280" height="688" loading="lazy"><figcaption><b>Drop it.</b> Downloads open on the build plate, and the print check flags anything that won't print.</figcaption></figure>
       <figure><img src="step-slice.jpg" alt="The ornaments sliced in Boaty, shown layer by layer in orange, with print time, filament and cost" width="1280" height="688" loading="lazy"><figcaption><b>Slice it.</b> See every layer, the print time and cost, then save the file for your printer.</figcaption></figure>
     </div>
+  </div>
+</section>
+
+<section class="resin-sec" id="resin">
+  <div class="wrap">
+    <p class="kick">Resin printing</p>
+    <h2>Watch it slice for resin</h2>
+    <p class="resin-lede">Find a model, check it, add supports and slice it for your resin printer, start to finish in Boaty.</p>
+    <figure class="demo resin-demo">
+      <video autoplay muted loop playsinline preload="metadata" poster="boaty-resin-poster.jpg" aria-label="Boaty finding a Christmas ornament model, adding resin supports and slicing it for a resin printer"><source src="boaty-resin.mp4" type="video/mp4"></video>
+    </figure>
   </div>
 </section>
 
