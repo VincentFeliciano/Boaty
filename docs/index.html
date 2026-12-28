@@ -52,7 +52,7 @@ a:focus-visible,button:focus-visible{outline:3px solid var(--mustard);outline-of
 @media(max-width:760px){.nav nav{display:none}.nav .cta{margin-left:auto}}
 
 .hero{position:relative;overflow:hidden;padding:clamp(40px,6vw,80px) 0 clamp(50px,7vw,90px);background:repeating-conic-gradient(from 0deg at 75% 45%,#14110e 0 6deg,var(--ink) 6deg 12deg)}
-.hero::before{content:"";position:absolute;inset:0;background:url(boat-teal.png) 0 0/56px 112px;-webkit-mask:radial-gradient(70% 80% at 0 0,#000,transparent 75%);mask:radial-gradient(70% 80% at 0 0,#000,transparent 75%);opacity:.75;pointer-events:none}
+.hero::before{content:"";position:absolute;inset:0;background:url(boat-teal.png) 0 0/56px 112px;-webkit-mask:linear-gradient(to bottom right,#000 35%,transparent 100%);mask:linear-gradient(to bottom right,#000 35%,transparent 100%);opacity:.75;pointer-events:none}
 .hero-in{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:clamp(32px,5vw,64px);align-items:center}
 .hero-logo{width:clamp(80px,10vw,116px);margin:0 0 18px;filter:drop-shadow(4px 4px 0 var(--red))}
 .hero h1{font:400 clamp(44px,7vw,88px)/.98 var(--slab);color:var(--mustard);text-shadow:3px 3px 0 var(--red)}
