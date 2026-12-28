@@ -136,8 +136,10 @@ test('voronoi web: closed, no islands, uses less resin than pins', () => {
     return r.volumeMm3 - 24 * 24 * 4
   })
   console.log(`    web supports ${vol.map(Math.round)} mm3, pins ${Math.round(pins)}`)
-  assert.ok(vol[0]! < vol[1]! && vol[1]! < vol[2]!, vol.join())
-  assert.ok(vol[1]! < pins, 'balanced saves resin')
+  // Full keeps the most web. Lean keeps the least, but a solid plate sucks hard on the film, and lean's
+  // longer, less braced strands are thickened most against buckling: it need not come out lightest.
+  assert.ok(vol[0]! < vol[2]! && vol[1]! < vol[2]!, vol.join())
+  assert.ok(vol[0]! < pins && vol[1]! < pins, 'webs save resin')
 })
 test('slime web: closed, no islands, spread wide at the raft', () => {
   const box = geo(new BoxGeometry(24, 24, 4), [0, 0, 2])

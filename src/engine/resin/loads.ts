@@ -2,9 +2,31 @@
 // off, and everything printed so far hangs from the plate. The model is stiff next to its supports, so
 // the pull spreads over the tips that hold it at that height like over a group of bolts, off-centre
 // pulls and sideways tugs included. Estimates, on the safe side: resins and films differ a lot.
+//
+// The pull depends on the layer's shape, not only its area. Part of it is the cured resin sticking to
+// the film (in step with the area). The rest is suction: as the layer lifts, resin has to flow in from
+// the edges to fill the gap (Stefan's squeeze film), so the pressure under the layer drops most far
+// from any edge. It solves ∇²φ = −1 inside the outline with φ = 0 on it (for a disc of radius R,
+// φ = (R² − r²)/4, and the pull grows with R⁴): thin walls and rings barely suck, solid blobs suck
+// hard, and a hole or a gap lets resin in from inside as well. Suction can't pass one atmosphere
+// (the resin cavitates first), and a flexing film peels in from the edges well before that.
 
-/** Pull of a layer leaving the film, a hard one (N per mm²). */
+/** Pull of a layer leaving the film, a hard one, for a 10 mm solid disc (N per mm²). */
 export const PEEL = 0.01
+/** Share of that pull that is suction; the rest is the layer sticking to the film. */
+export const SUCTION = 0.3
+/** φ averaged over a 10 mm solid disc (mm²): where the shape makes no difference to the pull. */
+const PHI_REF = 25 / 8
+/**
+ * Most suction anywhere (N per mm²). One atmosphere (0.1) is the hard limit, where the resin
+ * cavitates; the film flexes and peels in from the edges long before, so half of that.
+ */
+const VACUUM = 0.05
+/** Largest φ that still adds suction, from VACUUM. */
+const PHI_MAX = (VACUUM * PHI_REF) / (PEEL * SUCTION)
+/** Most grid cells across the model for the suction (each way), and the finest cell (mm). */
+const GRID = 80
+const FINEST = 0.25
 /** Sideways tug as a share of the pull: films peel from one side. */
 const ASIDE = 0.15
 /** What freshly printed resin holds before it snaps (N per mm²). */
@@ -25,6 +47,84 @@ export interface Slab {
   y: number
   /** Weight of the model below (N). */
   weight: number
+  /** How hard this layer pulls off the film (N), and where that pull is centred; else from the area alone. */
+  pull?: number
+  px?: number
+  py?: number
+}
+
+/** A layer's pull off the film (N) for its area alone, as if it were a 10 mm disc. */
+export const plainPull = (area: number) => area * PEEL
+
+/**
+ * The squeeze-film suction under each layer: its outline drawn on a grid over the whole model, then
+ * ∇²φ = −1 solved inside it (over-relaxed sweeps, each layer starting from the one below, which is
+ * nearly the same). Returns ∫ min(φ, PHI_MAX) dA (mm⁴) and where it is centred, per layer.
+ */
+function suctionOf(segs: number[][], x0: number, y0: number, x1: number, y1: number): { g: number; cx: number; cy: number }[] {
+  const h = Math.max(FINEST, (x1 - x0) / GRID, (y1 - y0) / GRID)
+  const nx = Math.max(1, Math.ceil((x1 - x0) / h)) + 2, ny = Math.max(1, Math.ceil((y1 - y0) / h)) + 2
+  const ox = x0 - h, oy = y0 - h
+  const inside = new Uint8Array(nx * ny)
+  const phi = new Float64Array(nx * ny)
+  const h2 = h * h
+  const omega = 2 / (1 + Math.sin(Math.PI / Math.max(nx, ny)))
+  const cross: { x: number; w: number }[] = []
+  return segs.map((sg) => {
+    // Cells whose middle is inside the outline (anticlockwise around solid: nonzero winding).
+    inside.fill(0)
+    let count = 0
+    for (let j = 0; j < ny; j++) {
+      const y = oy + (j + 0.5) * h
+      cross.length = 0
+      for (let i = 0; i < sg.length; i += 4) {
+        const ay = sg[i + 1]!, by = sg[i + 3]!
+        if (ay <= y === by <= y) continue
+        const ax = sg[i]!, bx = sg[i + 2]!
+        cross.push({ x: ax + ((y - ay) / (by - ay)) * (bx - ax), w: by > ay ? 1 : -1 })
+      }
+      if (cross.length < 2) continue
+      cross.sort((a, b) => a.x - b.x)
+      let wind = 0, c = 0
+      for (let i = 0; i < nx; i++) {
+        const x = ox + (i + 0.5) * h
+        while (c < cross.length && cross[c]!.x < x) wind += cross[c++]!.w
+        if (wind !== 0) {
+          inside[j * nx + i] = 1
+          count++
+        }
+      }
+    }
+    if (!count) {
+      phi.fill(0)
+      return { g: 0, cx: 0, cy: 0 }
+    }
+    for (let k = 0; k < phi.length; k++) if (!inside[k]) phi[k] = 0
+    // Over-relaxed Gauss–Seidel; the border row and column stay outside, so neighbours always exist.
+    for (let it = 0; it < 600; it++) {
+      let most = 0, top = 0
+      for (let j = 1; j < ny - 1; j++)
+        for (let i = 1, k = j * nx + 1; i < nx - 1; i++, k++) {
+          if (!inside[k]) continue
+          const next = (phi[k - 1]! + phi[k + 1]! + phi[k - nx]! + phi[k + nx]! + h2) / 4
+          const d = omega * (next - phi[k]!)
+          phi[k] = phi[k]! + d
+          if (Math.abs(d) > most) most = Math.abs(d)
+          if (phi[k]! > top) top = phi[k]!
+        }
+      if (most <= Math.max(1e-6, top * 1e-4)) break
+    }
+    let g = 0, gx = 0, gy = 0
+    for (let j = 0; j < ny; j++)
+      for (let i = 0, k = j * nx; i < nx; i++, k++) {
+        if (!inside[k]) continue
+        const f = Math.min(phi[k]!, PHI_MAX) * h2
+        g += f
+        gx += f * (ox + (i + 0.5) * h)
+        gy += f * (oy + (j + 0.5) * h)
+      }
+    return { g, cx: g > 0 ? gx / g : 0, cy: g > 0 ? gy / g : 0 }
+  })
 }
 
 /** Cross-sections of a model, bottom to top. */
@@ -39,6 +139,14 @@ export function sections(p: Float32Array): Slab[] {
   const step = (z1 - z0) / n
   const A = new Float64Array(n), X = new Float64Array(n), Y = new Float64Array(n)
   const seg = [0, 0, 0, 0]
+  const segs: number[][] = Array.from({ length: n }, () => [])
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  for (let i = 0; i < p.length; i += 3) {
+    minX = Math.min(minX, p[i]!)
+    maxX = Math.max(maxX, p[i]!)
+    minY = Math.min(minY, p[i + 1]!)
+    maxY = Math.max(maxY, p[i + 1]!)
+  }
   for (let o = 0; o < p.length; o += 9) {
     const lo = Math.min(p[o + 2]!, p[o + 5]!, p[o + 8]!), hi = Math.max(p[o + 2]!, p[o + 5]!, p[o + 8]!)
     const from = Math.max(0, Math.ceil((lo - z0) / step - 0.5)), to = Math.min(n - 1, Math.floor((hi - z0) / step - 0.5))
@@ -60,6 +168,7 @@ export function sections(p: Float32Array): Slab[] {
       let [ax, ay, bx, by] = seg as [number, number, number, number]
       // Anticlockwise around the solid: to the left of the way out.
       if ((bx - ax) * -ny + (by - ay) * nx < 0) [ax, ay, bx, by] = [bx, by, ax, ay]
+      segs[k]!.push(ax, ay, bx, by)
       const c = ax * by - bx * ay
       A[k]! += c / 2
       X[k]! += ((ax + bx) * c) / 6
@@ -67,10 +176,25 @@ export function sections(p: Float32Array): Slab[] {
     }
   }
   let volume = 0
+  const suck = suctionOf(segs, minX, minY, maxX, maxY)
   return Array.from({ length: n }, (_, k) => {
     const area = Math.max(0, A[k]!)
     volume += area * step
-    return { z: z0 + (k + 0.5) * step, area, x: area > 1e-6 ? X[k]! / A[k]! : 0, y: area > 1e-6 ? Y[k]! / A[k]! : 0, weight: volume * DENSITY * G }
+    const x = area > 1e-6 ? X[k]! / A[k]! : 0, y = area > 1e-6 ? Y[k]! / A[k]! : 0
+    // Sticking goes with the area (centred on it); suction with the squeeze film (centred deep inside).
+    const stick = area * PEEL * (1 - SUCTION)
+    const s = suck[k]!, sucks = s.g > 0 ? ((s.g / PHI_REF) * PEEL * SUCTION) : 0
+    const pull = stick + sucks
+    return {
+      z: z0 + (k + 0.5) * step,
+      area,
+      x,
+      y,
+      weight: volume * DENSITY * G,
+      pull,
+      px: pull > 0 ? (stick * x + sucks * s.cx) / pull : x,
+      py: pull > 0 ? (stick * y + sucks * s.cy) / pull : y,
+    }
   })
 }
 
@@ -113,9 +237,10 @@ export function tipLoads(tips: HoldTip[], slabs: Slab[]): { most: Float64Array; 
       xy += a * (t.x - mx) * (t.y - my)
     }
     const det = Math.max(1e-9, xx * yy - xy * xy)
-    const pull = s.area * PEEL
+    const pull = s.pull ?? plainPull(s.area)
     const down = pull + s.weight
-    const ex = down * (s.x - mx), ey = down * (s.y - my)
+    // The pull acts where it is centred, the weight at the middle of the area.
+    const ex = pull * ((s.px ?? s.x) - mx) + s.weight * (s.x - mx), ey = pull * ((s.py ?? s.y) - my) + s.weight * (s.y - my)
     const bx = (yy * ex - xy * ey) / det, by = (xx * ey - xy * ex) / det
     const tug = pull * ASIDE * Math.max(0, s.z - mz)
     for (const i of on) {

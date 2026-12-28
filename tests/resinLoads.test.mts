@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, Euler, ExtrudeGeometry, Shape, Matrix4, SphereGeometry, Vector3 } from 'three'
 import { BIG_PREVIEW, setGooPreviews, SMALL_PREVIEW } from '../src/engine/resin/goo.ts'
-import { buckleRadius, SAFETY, sections, tipLoads } from '../src/engine/resin/loads.ts'
+import { buckleRadius, PEEL, plainPull, SAFETY, sections, SUCTION, tipLoads } from '../src/engine/resin/loads.ts'
 import { sliceSupported } from '../src/engine/resin/pipeline.ts'
 import { DEFAULT_RESIN, type ResinPrinter } from '../src/engine/resin/printers.ts'
 import { DEFAULT_SUPPORTS, SUPPORT_PRESETS } from '../src/engine/resin/supports.ts'
@@ -30,6 +30,40 @@ const near = (a: number, b: number, by: number, what: string) => assert.ok(Math.
   const step = t[1]!.z - t[0]!.z
   near(t.reduce((v, k) => v + k.area * step, 0), Math.PI * 64 * 40, 120, 'tilted volume')
   assert.ok(t.every((k) => Number.isFinite(k.x) && Number.isFinite(k.y)))
+}
+// The shape decides the pull, not only the area: suction grows with the width of solid patches.
+{
+  const R = Math.PI / 2
+  const mid = (p: Float32Array) => {
+    const s = sections(p)
+    return s[Math.floor(s.length / 2)]!
+  }
+  const disc = (r: number) => mid(solid(new CylinderGeometry(r, r, 10, 128), R))
+  const d10 = disc(5), d20 = disc(10), d40 = disc(20)
+  // A 10 mm disc pulls what the area alone always said.
+  near(d10.pull! / plainPull(d10.area), 1, 0.06, '10 mm disc unchanged')
+  // Twice as wide pulls much more per mm² (squeeze film), but never past the suction cap.
+  assert.ok(d20.pull! / d20.area > 1.6 * (d10.pull! / d10.area), 'wider sucks harder')
+  assert.ok(d40.pull! / d40.area > d20.pull! / d20.area)
+  assert.ok(d40.pull! / d40.area < PEEL * (1 - SUCTION) + 0.05 + 1e-9, 'capped')
+  // Same area, thin shape: little suction left.
+  const strip = mid(solid(new BoxGeometry(1, 78.5, 10)))
+  near(strip.area, d10.area, 1, 'same area')
+  assert.ok(strip.pull! < 0.8 * d10.pull!, `strip ${strip.pull} vs disc ${d10.pull}`)
+  assert.ok(strip.pull! >= plainPull(strip.area) * (1 - SUCTION) - 1e-9, 'sticking stays')
+  // A ring drains from inside too: far less than the solid disc it outlines.
+  const ring = mid(solid(new CylinderGeometry(20, 20, 10, 128), R))
+  const tube = new ExtrudeGeometry(Object.assign(new Shape().absarc(0, 0, 20, 0, Math.PI * 2, false), { holes: [new Shape().absarc(0, 0, 18, 0, Math.PI * 2, true)] }), { depth: 10, curveSegments: 64, bevelEnabled: false })
+  const r = mid(solid(tube))
+  assert.ok(r.pull! / r.area < 0.3 * (ring.pull! / ring.area), `ring ${r.pull} disc ${ring.pull}`)
+  // A solid square with a long thin arm: the area's middle is dragged towards the arm, but the
+  // suction stays in the square, so the pull is centred closer to it.
+  const flag = new Shape().moveTo(0, 0).lineTo(16, 0).lineTo(16, 7.5).lineTo(46, 7.5).lineTo(46, 8.5).lineTo(16, 8.5).lineTo(16, 16).lineTo(0, 16).lineTo(0, 0)
+  const f = mid(solid(new ExtrudeGeometry(flag, { depth: 10, bevelEnabled: false })))
+  assert.ok(f.px! < f.x - 0.5, `pull centred at x ${f.px}, area middle at x ${f.x}`)
+  // Slabs made by hand (no shape) still pull by area, as before.
+  const plain = tipLoads([{ x: 0, y: 0, z: 1, tr: 0.2 }], [{ z: 1, area: 100, x: 0, y: 0, weight: 0 }]).most[0]!
+  near(plain, plainPull(100), 1e-9, 'area-only slab')
 }
 // Four even tips share the pull, and a tip far from the middle carries more than one near it.
 {
