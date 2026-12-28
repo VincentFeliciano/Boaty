@@ -21,6 +21,7 @@
   import PicturePanel from './PicturePanel.svelte'
   import { picture } from './picture.svelte'
   import { drill, drilling, startDrill, stopDrill } from './drill.svelte'
+  import { resin } from '../slicing/resin.svelte'
 
   type Axis = 'x' | 'y' | 'z'
   let cutOpen = $state(false)
@@ -48,7 +49,13 @@
   let fitMode = $state<'smart' | 'grid'>('smart')
   let joiner = $state<'pegs' | 'dowels' | 'filament' | 'none'>('pegs')
   let peg = $state(5)
-  let gap = $state(0.2)
+  // Resin parts come out truer than filament ones, so pegs fit tighter there.
+  let gap = $state(resin.mode === 'resin' ? 0.1 : 0.2)
+  let gapPicked = false
+  $effect(() => {
+    const g = resin.mode === 'resin' ? 0.1 : 0.2
+    if (!gapPicked) gap = g
+  })
   /** The selected part is bigger than the build volume (even turned). */
   const tooBig = $derived.by(() => {
     void ws.xf
@@ -156,7 +163,7 @@
       {#if joiner !== 'none'}
         <div class="opt">
           <span class="lbl">Fit</span>
-          <select bind:value={gap} aria-label="Fit">
+          <select bind:value={gap} aria-label="Fit" onchange={() => (gapPicked = true)}>
             <option value={0.1}>Tight (resin, 0.1 mm)</option>
             <option value={0.2}>Normal (PLA, 0.2 mm)</option>
             <option value={0.3}>Loose (PETG/TPU, 0.3 mm)</option>
