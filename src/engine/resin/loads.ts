@@ -62,6 +62,36 @@ export interface Slab {
 /** A layer's pull off the film (N) for its area alone, as if it were a 10 mm disc. */
 export const plainPull = (area: number) => area * PEEL
 
+/** The part of a layer's pull that is sticking, not suction (N): it doesn't ease with a slower lift. */
+export const stickPull = (area: number) => area * PEEL * (1 - SUCTION)
+
+/** The pull of a solid round layer of this area (N): ∫φ over a disc is πR⁴/8 = A²/8π (capped). */
+export function discPull(area: number) {
+  const r = Math.sqrt(Math.max(0, area) / Math.PI)
+  // φ = (R² − r²)/4, capped at PHI_MAX: the capped middle is a disc where φ would pass it.
+  const rc = Math.sqrt(Math.max(0, r * r - 4 * PHI_MAX))
+  const g = (Math.PI / 8) * (r * r - rc * rc) ** 2 + Math.PI * rc * rc * PHI_MAX
+  return stickPull(area) + (g / PHI_REF) * PEEL * SUCTION
+}
+
+/**
+ * Share of a layer's pull that stays however slowly it lifts. Pan et al. measured the pull rising in
+ * a straight line with the lift speed, from 0.07–0.26 N at standstill to 1.4–2.4 N at 3 mm/s.
+ */
+const REST = 0.1
+
+/**
+ * How fast a layer may lift (mm/min), or null for the normal speed: slowed just enough that it pulls
+ * no harder than a solid disc of `limitArea` mm² would at full speed, but never below `slow`. `pull`
+ * is the layer's pull at full speed, from its shape (N).
+ */
+export function liftSpeedFor(pull: number, limitArea: number, fast: number, slow: number): number | null {
+  const limit = discPull(limitArea)
+  if (!(pull > limit) || fast <= slow) return null
+  const v = (fast * (limit / pull - REST)) / (1 - REST)
+  return Math.max(slow, Math.min(fast, Math.round(v)))
+}
+
 /**
  * The squeeze-film suction under each layer: its outline drawn on a grid over the whole model, then
  * ∇²φ = −1 solved inside it (over-relaxed sweeps, each layer starting from the one below, which is

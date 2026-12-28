@@ -2,7 +2,8 @@
 // printer's run-length encoding, a row at a time, so a 12K layer never exists as a full bitmap.
 
 import { gooHeader, GOO_ENDING, LayerEncoder, layerRecord, type HeaderInfo } from './goo.ts'
-import { estimateSeconds, isSlow, layerExposure, type ResinPrinter, type ResinSettings } from './printers.ts'
+import { estimateSeconds, layerExposure, type ResinPrinter, type ResinSettings } from './printers.ts'
+import { liftSpeedFor, plainPull, sections } from './loads.ts'
 import { CupFinder, type ResinCup } from './cups.ts'
 import { ventBalls, type Vent } from './vents.ts'
 import { blurRow, LayerRows, offsetRows } from './rows.ts'
@@ -171,6 +172,18 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
   let bytes = 0
   let litPixels = 0
   const areas: number[] = []
+  // Each layer's own lift speed: slowed only as much as its shape needs (see liftSpeedFor). The pull
+  // comes from the model's cross-sections, scaled to the layer's exact area.
+  const speeds: (number | null)[] = []
+  const slabs = s.slowArea > 0 ? sections(p) : []
+  const slabStep = slabs.length > 1 ? slabs[1]!.z - slabs[0]!.z : 1
+  const liftSpeedAt = (l: number, area: number): number | null => {
+    if (!(s.slowArea > 0) || l < s.bottomLayers || !slabs.length) return null
+    const z = minZ + (l + 0.5) * s.layerHeight
+    const k = slabs[Math.max(0, Math.min(slabs.length - 1, Math.round((z - slabs[0]!.z) / slabStep)))]!
+    const shape = k.area > 1e-6 && k.pull ? k.pull / plainPull(k.area) : 1
+    return liftSpeedFor(plainPull(area) * shape, s.slowArea * 100, s.liftSpeed, Math.min(s.liftSpeed, s.slowSpeed))
+  }
 
   /**
    * Rasteriser over the layers, in order: `layer(l, span, endRow)` reports, row by row, the inside
@@ -613,14 +626,16 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
     const image = enc.finish()
     litPixels += enc.lit
     areas.push(enc.lit * pxW * pxH)
-    const record = layerRecord(s, { z: (l + 1) * h, exposure: layerExposure(s, l), bottom: l < s.bottomLayers, slow: isSlow(s, l, areas[l]!) }, image)
+    const speed = liftSpeedAt(l, areas[l]!)
+    speeds.push(speed)
+    const record = layerRecord(s, { z: (l + 1) * h, exposure: layerExposure(s, l), bottom: l < s.bottomLayers, slow: speed }, image)
     parts.push(record)
     bytes += record.length
     if (progress && progress(hollow ? 0.3 + ((l + 1) / layerCount) * 0.7 : (l + 1) / layerCount) === false) throw new Error('canceled')
   }
 
   const volumeMm3 = litPixels * pxW * pxH * h
-  const printSeconds = estimateSeconds(s, layerCount, areas)
+  const printSeconds = estimateSeconds(s, layerCount, areas, speeds)
   const weightG = (volumeMm3 / 1000) * s.density
   const info: HeaderInfo = {
     printer: pr,

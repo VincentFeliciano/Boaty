@@ -251,7 +251,7 @@
       {/each}
       <button class="ghost mini-btn" onclick={() => setSetting('bands', [...(s.bands ?? []), { from: (s.bands ?? []).at(-1)?.to ?? 0, to: ((s.bands ?? []).at(-1)?.to ?? 0) + 5, exposure: s.exposure }])}>Add a height range</button>
       <div class="grid2">
-        <label class="field" title="Layers bigger than this lift slowly, so big flat areas peel gently. 0 turns it off."><span>Lift slowly above <i>cm²</i></span><input type="number" min="0" max="500" step="1" value={s.slowArea ?? 0} onchange={(e) => setNum('slowArea', e, 0, 500)} /></label>
+        <label class="field" title="Layers that would pull harder than a solid round layer of this size lift slower, just enough to pull no harder; the slow lift is the slowest they go. Wide solid layers slow down most, thin walls and outlines hardly at all. 0 turns it off."><span>Lift slowly above <i>cm²</i></span><input type="number" min="0" max="500" step="1" value={s.slowArea ?? 0} onchange={(e) => setNum('slowArea', e, 0, 500)} /></label>
         <label class="field"><span>Slow lift <i>mm/min</i></span><input type="number" min="5" max="300" step="5" value={s.slowSpeed ?? 30} disabled={!s.slowArea} onchange={(e) => setNum('slowSpeed', e, 5, 300)} /></label>
       </div>
       <p class="hint small">These use the printer’s per-layer settings. Some older firmware ignores them.</p>

@@ -172,13 +172,16 @@ export function layerExposure(s: ResinSettings, l: number): number {
 
 /** Whether layers have their own exposure or lift, so the file must tell the printer to use them. */
 export const perLayer = (s: ResinSettings) => !!s.bands?.length || s.slowArea > 0
-/** Whether a layer of this area (mm²) is one to lift slowly. */
+/** Whether a layer of this area (mm²) is one to lift slowly (by area alone, when its shape isn't known). */
 export const isSlow = (s: ResinSettings, l: number, areaMm2: number) => s.slowArea > 0 && l >= s.bottomLayers && areaMm2 > s.slowArea * 100
 
-/** How the plate moves on one layer: both lift stages and both return stages (mm, mm/min). */
-export function layerMotion(s: ResinSettings, bottom: boolean, slow = false) {
+/**
+ * How the plate moves on one layer: both lift stages and both return stages (mm, mm/min). `slow` is
+ * true for the slow lift speed, or the speed this layer should lift at.
+ */
+export function layerMotion(s: ResinSettings, bottom: boolean, slow: boolean | number | null = false) {
   const lift1 = bottom ? s.bottomLiftDistance : s.liftDistance
-  const speed1 = bottom ? s.bottomLiftSpeed : slow ? Math.min(s.liftSpeed, s.slowSpeed) : s.liftSpeed
+  const speed1 = bottom ? s.bottomLiftSpeed : typeof slow === 'number' ? Math.min(s.liftSpeed, slow) : slow ? Math.min(s.liftSpeed, s.slowSpeed) : s.liftSpeed
   const lift2 = Math.max(0, s.lift2Distance || 0)
   const total = lift1 + lift2
   const retract2 = Math.min(total, Math.max(0, s.retract2Distance || 0))
@@ -195,7 +198,7 @@ export function layerMotion(s: ResinSettings, bottom: boolean, slow = false) {
 }
 
 /** Seconds one layer takes: exposure, waits, then the lift and the return (both stages). */
-export function layerSeconds(s: ResinSettings, bottom: boolean, exposure = bottom ? s.bottomExposure : s.exposure, slow = false) {
+export function layerSeconds(s: ResinSettings, bottom: boolean, exposure = bottom ? s.bottomExposure : s.exposure, slow: boolean | number | null = false) {
   const m = layerMotion(s, bottom, slow)
   const t = (d: number, v: number) => (d > 0 ? (d / Math.max(1, v)) * 60 : 0)
   return (
@@ -211,8 +214,9 @@ export function layerSeconds(s: ResinSettings, bottom: boolean, exposure = botto
   )
 }
 
-export function estimateSeconds(s: ResinSettings, layers: number, areas?: number[]) {
+/** `speeds`: each layer's own lift speed (null = normal), when known; else slow by area alone. */
+export function estimateSeconds(s: ResinSettings, layers: number, areas?: number[], speeds?: (number | null)[]) {
   let total = 0
-  for (let l = 0; l < layers; l++) total += layerSeconds(s, l < s.bottomLayers, layerExposure(s, l), !!areas && isSlow(s, l, areas[l] ?? 0))
+  for (let l = 0; l < layers; l++) total += layerSeconds(s, l < s.bottomLayers, layerExposure(s, l), speeds ? (speeds[l] ?? null) : !!areas && isSlow(s, l, areas[l] ?? 0))
   return total
 }

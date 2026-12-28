@@ -144,8 +144,8 @@ export interface LayerInfo {
   z: number
   exposure: number
   bottom: boolean
-  /** Lift slowly: a big layer. */
-  slow?: boolean
+  /** Lift slowly: a big layer (true: at the slow speed; a number: at that speed, mm/min). */
+  slow?: boolean | number | null
 }
 
 /** One layer record: settings, then the encoded image between its marker and checksum. */

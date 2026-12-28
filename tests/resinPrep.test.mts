@@ -327,6 +327,16 @@ test('big layers lift slower and take longer', () => {
   assert.equal(speed(60), 20)
   assert.ok(r.printSeconds > sliceResin({ positions: m, printer, settings, softwareVersion: 't' }).printSeconds)
 })
+test('slow lifts follow the shape: a thin strip past the size keeps more speed than a plate', () => {
+  const st = { ...settings, slowArea: 1, slowSpeed: 20 }
+  // A 75 × 2 mm strip (150 mm², past the 100 mm² setting) under a 16 × 16 mm plate (256 mm²).
+  const m = concat(geo(new BoxGeometry(75, 2, 3), [0, 0, 1.5]), geo(new BoxGeometry(16, 16, 2), [0, 0, 4]))
+  const r = sliceResin({ positions: m, printer, settings: st, softwareVersion: 't' })
+  const speed = (l: number) => new DataView(r.parts[l + 1]!.buffer, r.parts[l + 1]!.byteOffset).getFloat32(34)
+  const strip = speed(15), plate = speed(45)
+  assert.ok(plate < st.liftSpeed && plate >= 20, `plate ${plate}`)
+  assert.ok(strip > plate, `strip ${strip}, plate ${plate}`)
+})
 test('fixed supports: exactly the ones given, sizes kept, and spots round-trip', () => {
   const box = geo(new BoxGeometry(20, 20, 10), [5, 3, 25])
   const auto = generateSupports(box, on)

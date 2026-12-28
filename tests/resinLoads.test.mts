@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, Euler, ExtrudeGeometry, Shape, Matrix4, SphereGeometry, Vector3 } from 'three'
 import { BIG_PREVIEW, setGooPreviews, SMALL_PREVIEW } from '../src/engine/resin/goo.ts'
-import { buckleRadius, PEEL, plainPull, SAFETY, sections, SUCTION, tipLoads } from '../src/engine/resin/loads.ts'
+import { buckleRadius, discPull, liftSpeedFor, PEEL, plainPull, SAFETY, sections, SUCTION, tipLoads } from '../src/engine/resin/loads.ts'
 import { sliceSupported } from '../src/engine/resin/pipeline.ts'
 import { DEFAULT_RESIN, type ResinPrinter } from '../src/engine/resin/printers.ts'
 import { DEFAULT_SUPPORTS, SUPPORT_PRESETS } from '../src/engine/resin/supports.ts'
@@ -80,6 +80,33 @@ const near = (a: number, b: number, by: number, what: string) => assert.ok(Math.
   // Slabs made by hand (no shape) still pull by area, as before.
   const plain = tipLoads([{ x: 0, y: 0, z: 1, tr: 0.2 }], [{ z: 1, area: 100, x: 0, y: 0, weight: 0 }]).most[0]!
   near(plain, plainPull(100), 1e-9, 'area-only slab')
+}
+// Lift speed per layer: as fast as possible while pulling no harder than a disc of the set size.
+{
+  const R = Math.PI / 2
+  const mid = (p: Float32Array) => {
+    const s = sections(p)
+    return s[Math.floor(s.length / 2)]!
+  }
+  // The disc formula agrees with the solved discs, capped or not.
+  for (const r of [5, 10, 20, 40]) {
+    const d = mid(solid(new CylinderGeometry(r, r, 10, 128), R))
+    near(discPull(d.area) / d.pull!, 1, 0.04, `disc ${r}`)
+  }
+  const limit = 1000 // 10 cm²
+  // Smaller than the limit: full speed.
+  assert.equal(liftSpeedFor(discPull(500), limit, 120, 30), null)
+  // A disc of 13 cm²: slowed, but not to the floor, and to exactly the pull of the limit.
+  const v = liftSpeedFor(discPull(1300), limit, 120, 30)!
+  assert.ok(v > 30 && v < 120, `speed ${v}`)
+  const at = discPull(1300) * (0.1 + (0.9 * v) / 120)
+  near(at, discPull(limit), 0.05 * discPull(limit), 'slowed to the limit')
+  // A thin strip of the same area sucks far less: it lifts faster than the disc.
+  const strip = mid(solid(new BoxGeometry(2, 650, 10)))
+  const vs = liftSpeedFor(strip.pull!, limit, 120, 30)
+  assert.ok(vs === null || vs > v, `strip ${vs} vs disc ${v}`)
+  // Far past the limit: the slowest it may go.
+  assert.equal(liftSpeedFor(discPull(50000), limit, 120, 30), 30)
 }
 // Four even tips share the pull, and a tip far from the middle carries more than one near it.
 {
