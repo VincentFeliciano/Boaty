@@ -6,7 +6,7 @@ import { estimateSeconds, layerExposure, type ResinPrinter, type ResinSettings }
 import { liftSpeedFor, plainPull, sections } from './loads.ts'
 import { CupFinder, type ResinCup } from './cups.ts'
 import { ventBalls, type Vent } from './vents.ts'
-import { blurRow, LayerRows, offsetRows } from './rows.ts'
+import { blurRow, copyRows, intersectRows, LayerRows, offsetRows } from './rows.ts'
 
 export interface ResinJob {
   /** World-space, non-indexed triangles (x,y,z per vertex). */
@@ -499,6 +499,12 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
   const levels = s.antialias ? (s.aaLevel ?? 0) : 2
   const rawRows = new LayerRows(pr.resY)
   const finalRows = new LayerRows(pr.resY)
+  // Z overcure compensation: the last few layers as designed. A pixel prints only if it was solid in
+  // all of them too, so each surface facing the plate starts that many layers later; the light that
+  // cures on past the layers below it fills them in. Before the first layer counts as solid.
+  const zLayers = Math.max(0, Math.min(20, Math.round((s.zComp ?? 0) / h)))
+  const zPast = Array.from({ length: zLayers }, () => new LayerRows(pr.resY))
+  const zRows = new LayerRows(pr.resY)
 
   for (let l = 0; l < layerCount; l++) {
     const enc = new LayerEncoder()
@@ -587,16 +593,28 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
       }
     }
     finalRows.end()
+    let printRows = finalRows
+    if (zLayers) {
+      const past = zPast.slice(0, Math.min(l, zLayers))
+      if (past.length) {
+        intersectRows(finalRows, past, zRows)
+        printRows = zRows
+      }
+      // Remember this layer as designed (oldest out).
+      const oldest = zPast.pop()!
+      copyRows(finalRows, oldest)
+      zPast.unshift(oldest)
+    }
     // 3. Into the printer's image: blurred edges, anti-aliased edges, or plain pixels.
     if (blur > 0) {
       for (let r = 0; r < pr.resY; r++) {
-        const runs = blurRow(finalRows, r, blur, pr.resX, levels)
+        const runs = blurRow(printRows, r, blur, pr.resX, levels)
         for (let i = 0; i < runs.length; i += 2) enc.run(runs[i]!, runs[i + 1]!)
       }
     } else {
       const emit = rowEmitter(enc, pr.resX, s.antialias, s.aaLevel ?? 0)
       for (let r = 0; r < pr.resY; r++) {
-        finalRows.get(r, rowSpans)
+        printRows.get(r, rowSpans)
         for (let i = 0; i < rowSpans.length; i += 2) emit.span(rowSpans[i]!, rowSpans[i + 1]!)
         emit.endRow()
       }

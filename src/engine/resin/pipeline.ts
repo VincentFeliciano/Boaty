@@ -50,7 +50,7 @@ export function supportsWithoutIslands(
     const resX = Math.ceil((x1 - x0) / QUICK) + 8
     const resY = Math.ceil((y1 - y0) / QUICK) + 8
     const printer = { id: 'quick', name: 'quick', resX, resY, sizeX: resX * QUICK, sizeY: resY * QUICK, sizeZ: z1 + 10 }
-    const quick = { ...settings, layerHeight: h, antialias: false, blur: 0, xyComp: 0, bottomXyComp: 0, mirror: false }
+    const quick = { ...settings, layerHeight: h, antialias: false, blur: 0, xyComp: 0, bottomXyComp: 0, zComp: 0, mirror: false }
     const found = sliceResin({ positions: p, printer, settings: quick, softwareVersion: '' }, (d) => progress?.(Math.min(1, (pass + d) / (PASSES + 1)))).islands
     // An island that stays where a support was already tried can't be reached; don't pile more on it.
     const fresh = found

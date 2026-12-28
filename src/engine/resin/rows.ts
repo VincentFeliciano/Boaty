@@ -166,3 +166,37 @@ export function blurRow(src: LayerRows, r: number, b: number, width: number, lev
   if (x < width) put(width - x, value(x))
   return runs
 }
+
+/** Copies `src` into `dst` (same row count). */
+export function copyRows(src: LayerRows, dst: LayerRows) {
+  if (dst.xs.length < src.n) dst.xs = new Float64Array(Math.max(src.n, dst.xs.length * 2))
+  dst.xs.set(src.xs.subarray(0, src.n))
+  dst.n = src.n
+  dst.start.set(src.start)
+}
+
+/** Where `a` and every one of `others` are all solid, row by row, into `out`. Spans must be sorted. */
+export function intersectRows(a: LayerRows, others: LayerRows[], out: LayerRows) {
+  out.reset()
+  let cur: number[] = [], next: number[] = []
+  const tmp: number[] = []
+  for (let r = 0; r < a.rows; r++) {
+    out.at(r)
+    a.get(r, cur)
+    for (const o of others) {
+      if (!cur.length) break
+      o.get(r, tmp)
+      next.length = 0
+      let i = 0, j = 0
+      while (i < cur.length && j < tmp.length) {
+        const lo = Math.max(cur[i]!, tmp[j]!), hi = Math.min(cur[i + 1]!, tmp[j + 1]!)
+        if (hi > lo) next.push(lo, hi)
+        if (cur[i + 1]! < tmp[j + 1]!) i += 2
+        else j += 2
+      }
+      ;[cur, next] = [next, cur]
+    }
+    for (let i = 0; i < cur.length; i += 2) out.push(cur[i]!, cur[i + 1]!)
+  }
+  out.end()
+}

@@ -327,6 +327,23 @@ test('big layers lift slower and take longer', () => {
   assert.equal(speed(60), 20)
   assert.ok(r.printSeconds > sliceResin({ positions: m, printer, settings, softwareVersion: 't' }).printSeconds)
 })
+test('Z overcure compensation: surfaces facing the plate start later, the rest is untouched', () => {
+  // A 10 × 10 block on the plate, and a 20 × 20 slab hanging over it from 4 to 6 mm.
+  const m = concat(geo(new BoxGeometry(10, 10, 2), [0, 0, 1]), geo(new BoxGeometry(20, 20, 2), [0, 0, 5]))
+  const plain = sliceResin({ positions: m, printer, settings, softwareVersion: 't' })
+  const comp = sliceResin({ positions: m, printer, settings: { ...settings, zComp: 0.3 }, softwareVersion: 't' })
+  const lit = (r: typeof plain, l: number) => litPixels(r.parts[l + 1]!)
+  // The block starts on the plate: every layer as before.
+  for (const l of [0, 1, 5, 19]) assert.equal(lit(comp, l), lit(plain, l), `block layer ${l}`)
+  // The slab's first three layers (4.0–4.3 mm) are left out, then it prints in full.
+  for (const l of [40, 41, 42]) {
+    assert.ok(lit(plain, l) > 0, `layer ${l} lit without`)
+    assert.equal(lit(comp, l), 0, `layer ${l} left out`)
+  }
+  assert.equal(lit(comp, 43), lit(plain, 43))
+  assert.equal(lit(comp, 55), lit(plain, 55))
+  assert.ok(comp.volumeMm3 < plain.volumeMm3)
+})
 test('slow lifts follow the shape: a thin strip past the size keeps more speed than a plate', () => {
   const st = { ...settings, slowArea: 1, slowSpeed: 20 }
   // A 75 × 2 mm strip (150 mm², past the 100 mm² setting) under a 16 × 16 mm plate (256 mm²).

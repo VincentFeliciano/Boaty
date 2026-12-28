@@ -232,6 +232,7 @@
     <div class="grid2">
       <label class="field" title="Grows (+) or shrinks (−) every outline, to make up for resin curing wider than the light: shrink if holes close up and parts come out big"><span>XY compensation <i>mm</i></span><input type="number" min="-0.3" max="0.3" step="0.01" value={s.xyComp} onchange={(e) => setNum('xyComp', e, -0.3, 0.3)} /></label>
       <label class="field" title="Extra on the bottom layers only. Their long exposure makes them bulge (elephant foot): try −0.1"><span>Bottom layers XY <i>mm</i></span><input type="number" min="-0.5" max="0.3" step="0.01" value={s.bottomXyComp ?? 0} onchange={(e) => setNum('bottomXyComp', e, -0.5, 0.3)} /></label>
+      <label class="field" title="Overhangs and the roofs of sideways holes grow down into the gap as light cures past each layer. This leaves out their first layers to make up for it: raise it if sideways holes come out oval. 0 = off"><span>Z compensation <i>mm</i></span><input type="number" min="0" max="1" step="0.05" value={s.zComp ?? 0} onchange={(e) => setNum('zComp', e, 0, 1)} /></label>
       <label class="field" title="Softens every edge over this many pixels into grey, which hides layer-image pixel steps on most resins"><span>Edge blur <i>px</i></span><input type="number" min="0" max="4" step="1" value={s.blur} onchange={(e) => setNum('blur', e, 0, 4)} /></label>
     </div>
     <label class="check">

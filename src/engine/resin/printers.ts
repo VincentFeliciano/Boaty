@@ -111,9 +111,18 @@ export interface ResinSettings {
   xyComp: number
   /** Extra XY compensation on the bottom layers (mm, usually negative): pulls in the bulge of a long first exposure. */
   bottomXyComp: number
+  /**
+   * Z overcure compensation (mm): light goes on curing past each new layer, so a surface facing the
+   * plate (an overhang, the roof of a sideways hole) grows down into the gap by about this much. Its
+   * first layers are left out to make up for it. 0 = off.
+   */
+  zComp?: number
   /** Exposure between two heights (mm) instead of the normal one; bottom and transition layers keep theirs. */
   bands: { from: number; to: number; exposure: number }[]
-  /** Layers with more lit area than this (cm²) lift at `slowSpeed` (mm/min); 0 = off. */
+  /**
+   * Layers pulling harder than a solid round layer of this area (cm²) lift slower, down to `slowSpeed`
+   * (mm/min); 0 = off.
+   */
   slowArea: number
   slowSpeed: number
   /** Edge blur (pixels, 0–8): softens edges into grey to hide layer lines and pixel steps. 0 = off. */
