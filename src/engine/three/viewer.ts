@@ -1,8 +1,6 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js'
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { buildPlate } from './buildPlate'
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
@@ -126,8 +124,6 @@ export class Viewer {
   private tumble: TrackballControls
   private tumbling = false
   private navOn = true
-  /** Reflections for the build platform's metal, made the first time it is drawn. */
-  private metalEnv: THREE.Texture | null = null
   private gizmo: TransformControls
   private bed = new THREE.Group()
   private neon = new THREE.Group()
@@ -186,8 +182,6 @@ export class Viewer {
   /** The support triangles on show, and how far the stand-ins were raised (for highlights). */
   private supportTris: Float32Array | null = null
   private supportShift = 0
-  /** The printer's build platform drawn under the raft (mm). */
-  private platform: { w: number; d: number } | null = null
   private islandCenters: THREE.Vector3[] = []
   private islandAtInv = new THREE.Matrix4()
   private islandFocus = -1
@@ -687,19 +681,18 @@ export class Viewer {
   setSupports(triangles: Float32Array | null, lift = 0) {
     if (this.supportView) {
       this.scene.remove(this.supportView)
-      for (const o of this.supportView.children) {
-        if (o.userData.platform) disposeObject(o)
-        else if (o.userData.own) (o as THREE.Mesh).geometry.dispose()
-      }
+      for (const o of this.supportView.children) if (o.userData.own) (o as THREE.Mesh).geometry.dispose()
       this.supportView = null
       if (this.model) this.model.visible = true
-      this.bed.visible = true
       this.setTumble(false)
       this.supportTris = null
       this.setHighlight(null)
-      this.gizmo.getHelper().visible = true
+      this.attachGizmo()
     }
-    if (!triangles?.length || !this.model) return
+    if (!triangles?.length || !this.model) {
+      this.updateBBox()
+      return
+    }
     this.model.updateMatrixWorld(true)
     const box = new THREE.Box3().setFromObject(this.model, true)
     const dz = lift - box.min.z
@@ -723,29 +716,16 @@ export class Viewer {
     const sup = new THREE.Mesh(geom, new THREE.MeshStandardMaterial({ color: 0x9fb3c8, roughness: 0.55, metalness: 0.05 }))
     sup.userData.own = true
     g.add(sup)
-    if (this.platform) {
-      // The build platform the raft is printed on, in place of the workspace's flat bed.
-      if (!this.metalEnv) {
-        const pm = new THREE.PMREMGenerator(this.renderer)
-        this.metalEnv = pm.fromScene(new RoomEnvironment(), 0.04).texture
-        pm.dispose()
-      }
-      const plate = buildPlate(this.platform.w, this.platform.d, this.metalEnv)
-      plate.userData.platform = true
-      g.add(plate)
-      this.bed.visible = false
-    }
+    // The real model is hidden behind its raised stand-ins: nothing may grab and move it unseen,
+    // and its outline (where it stood before the lift) goes too. The raft stands on the usual bed,
+    // which is drawn behind anything at the same height, so the two never flicker.
     this.model.visible = false
-    this.gizmo.getHelper().visible = false
     this.supportView = g
+    this.gizmo.detach()
+    this.updateBBox()
     this.scene.add(g)
     this.setTumble(true)
     this.showPrinted()
-  }
-
-  /** Draws the printer's build platform under the supports, sized w × d (mm); null hides it. */
-  setPlatform(size: { w: number; d: number } | null) {
-    this.platform = size
   }
 
   /**
@@ -805,7 +785,7 @@ export class Viewer {
       const e = new THREE.Vector3()
       root.traverse((o) => {
         const m = o as THREE.Mesh
-        if (!m.isMesh || o.userData.own || o.userData.platform || o.parent?.userData.platform || !m.geometry?.getAttribute('position')) return
+        if (!m.isMesh || o.userData.own || !m.geometry?.getAttribute('position')) return
         const pos = m.geometry.getAttribute('position')
         const idx = m.geometry.getIndex()
         const count = idx ? idx.count : pos.count
@@ -1152,7 +1132,7 @@ export class Viewer {
   }
 
   private attachGizmo() {
-    if (!this.model || !this.target || this.tool === 'select' || this.surfaceTool() || this.preview?.visible) {
+    if (!this.model || !this.target || this.tool === 'select' || this.surfaceTool() || this.preview?.visible || this.supportView) {
       this.gizmo.detach()
       return
     }
@@ -1665,7 +1645,6 @@ export class Viewer {
     this.gizmo.dispose()
     this.controls.dispose()
     this.tumble.dispose()
-    this.metalEnv?.dispose()
     this.composer.dispose()
     this.renderer.dispose()
     this.renderer.domElement.remove()

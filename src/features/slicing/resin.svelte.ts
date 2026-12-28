@@ -676,8 +676,6 @@ export function setHollow<K extends keyof HollowChoice>(key: K, value: HollowCho
 /** Supports drawn in the 3D view (kept out of reactive state). */
 let supportPreview: { triangles: Float32Array; lift: number; model: Uint8Array } | null = null
 function showSupports() {
-  const p = resinPrinter()
-  getViewer()?.setPlatform({ w: p.sizeX, d: p.sizeY })
   getViewer()?.setSupports(resin.showSupports && supportPreview ? supportPreview.triangles : null, supportPreview?.lift ?? 0)
 }
 /**
