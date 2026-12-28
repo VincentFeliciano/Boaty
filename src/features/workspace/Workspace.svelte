@@ -6,6 +6,7 @@
   import ToolOptions from './ToolOptions.svelte'
   import { initSlicing, openGcodeFile, sl } from '../slicing/store.svelte'
   import { onResinPick } from '../slicing/resinPick.svelte'
+  import { drilling, onDrillSurface } from '../model-editor/drill.svelte'
   import { pictureToModel } from '../model-editor/picture.svelte'
   import { Viewer, type Tool, type ViewPreset } from '../../engine/three/viewer'
   import { fmtInt, fmtNum } from '../../app/format'
@@ -93,7 +94,7 @@
   onMount(() => {
     const v = new Viewer(host)
     attachViewer(v)
-    v.onSurface = (kind, hit, e) => (ws.tool === 'paint' ? onPaintSurface(kind, hit, e) : ws.tool === 'sculpt' ? onSculptSurface(kind, hit, e) : ws.tool === 'pin' ? onResinPick(kind, hit) : onMeasureSurface(kind, hit))
+    v.onSurface = (kind, hit, e) => (ws.tool === 'paint' ? onPaintSurface(kind, hit, e) : ws.tool === 'sculpt' ? onSculptSurface(kind, hit, e) : ws.tool === 'pin' ? (drilling() ? onDrillSurface(kind, hit) : onResinPick(kind, hit)) : onMeasureSurface(kind, hit))
     setThumbnailer(() => v.snapshot())
     const offAccent = onAccent((hex) => v.setAccent(hex))
     const offSlicing = initSlicing()

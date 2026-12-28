@@ -1507,6 +1507,33 @@ export function combineParts(op: BooleanOp) {
   })
 }
 
+/**
+ * A round hole into a part, square to its surface where it was clicked: `depth` mm deep, or right
+ * through when depth is 0. Starts a little outside the surface so the edge comes out clean.
+ */
+export function drillHole(hit: { part: THREE.Object3D; point: THREE.Vector3; normal: THREE.Vector3 }, diameter: number, depth: number) {
+  return edit('Drill hole', async (doc) => {
+    const part = partsOf(doc).find((p) => p === hit.part) ?? doc.sel
+    const r = Math.max(0.2, diameter / 2)
+    const into = hit.normal.clone().normalize().negate()
+    part.updateMatrixWorld(true)
+    const through = !(depth > 0)
+    const box = new THREE.Box3().setFromObject(part, true)
+    const len = (through ? box.getSize(new THREE.Vector3()).length() + 2 : depth) + 1
+    // From 1 mm outside the surface, in along the surface's inward normal.
+    const g = new THREE.CylinderGeometry(r, r, len, Math.max(24, Math.min(96, Math.round(r * 16))))
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), into))
+    const mid = hit.point.clone().addScaledVector(into, len / 2 - 1)
+    g.translate(mid.x, mid.y, mid.z)
+    const bit = new Float32Array((g.index ? g.toNonIndexed() : g).getAttribute('position').array)
+    g.dispose()
+    const [out] = await runCsg({ op: 'boolean', kind: 'difference', solids: [tris(part), bit], names: [nameOf(part), 'Hole'] })
+    if (!out?.length) throw new Error('Nothing would be left.')
+    replaceParts(doc, [part], [partFromTriangles(out, info(part).name, materialOf(part))], 'Drill hole')
+    return `Drilled a ${diameter} mm hole ${through ? 'right through' : `${depth} mm deep`}.`
+  })
+}
+
 /** Cuts the selected part with a plane across `axis` at `at` mm; keeps both halves (pulled apart), or one. */
 export function cutPart(axis: 'x' | 'y' | 'z', at: number, keep: 'both' | 'low' | 'high' = 'both') {
   return edit('Cut', async (doc) => {

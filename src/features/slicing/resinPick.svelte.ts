@@ -4,6 +4,7 @@
 import type { SurfaceHit } from '../../engine/three/viewer'
 import { getViewer, onModelChange, setTool, ws } from '../workspace/store.svelte'
 import { clearResult, resin, toggleSupportView } from './resin.svelte'
+import { drill } from '../model-editor/drill.svelte'
 
 export type PickKind = 'support' | 'drain' | 'block' | 'paint' | 'rub'
 interface Spot {
@@ -95,6 +96,7 @@ export function startPick(kind: PickKind) {
     pick.modelId = ws.activeId
   }
   pick.kind = kind
+  drill.on = false
   // Pick on the model itself, not the raised stand-in shown with supports.
   if (resin.showSupports) toggleSupportView(false)
   if (ws.tool !== 'pin') setTool('pin')

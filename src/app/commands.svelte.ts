@@ -4,6 +4,7 @@ import { checkNow as checkForUpdates } from './updates.svelte'
 import { openProject, saveProject, sliceAllPlates } from './project.svelte'
 import { openGcodeFile } from '../features/slicing/store.svelte'
 import { pictureToModel } from '../features/model-editor/picture.svelte'
+import { startDrill } from '../features/model-editor/drill.svelte'
 import { focusAddress } from '../stores/browser.svelte'
 import { setModelsOpen, models } from '../features/models/store.svelte'
 import { bar, networkPrinters, refreshPrinters, setBarHidden } from '../features/printers/status.svelte'
@@ -161,6 +162,7 @@ export function commands(): Command[] {
     { id: 'merge', title: 'Merge all models into one solid', group: 'Modify', words: 'union join boolean combine', when: () => ws.parts.length > 1, run: () => combineParts('union') },
     { id: 'subtract', title: 'Subtract the selected model from the others', group: 'Modify', words: 'difference boolean cut out hole', when: () => ws.parts.length > 1, run: () => combineParts('difference') },
     { id: 'intersect', title: 'Keep only where the selected model overlaps', group: 'Modify', words: 'intersection boolean common', when: () => ws.parts.length > 1, run: () => combineParts('intersect') },
+    { id: 'drill-hole', title: 'Drill a hole (click the model)', group: 'Modify', words: 'hole keychain keyring screw hang bore cut out', when: hasModel, run: () => { sidebar('transform'); startDrill() } },
     { id: 'split-fit', title: 'Split to fit the printer (pegs on the cuts)', group: 'Modify', words: 'chop too big large cut pieces bed volume dowels', when: hasModel, run: () => splitToFit({ mode: 'smart', joiner: 'pegs', diameter: 5, clearance: 0.2 }) },
     { id: 'simplify', title: 'Simplify (fewer triangles, within 0.05 mm)', group: 'Modify', words: 'decimate reduce polygons', when: hasModel, run: () => simplifyPart(0.05) },
     { id: 'smooth', title: 'Smooth the surface', group: 'Modify', words: 'scan noise bumps relax', when: hasModel, run: () => smoothPart(10) },

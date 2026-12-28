@@ -20,6 +20,7 @@
   } from '../workspace/store.svelte'
   import PicturePanel from './PicturePanel.svelte'
   import { picture } from './picture.svelte'
+  import { drill, drilling, startDrill, stopDrill } from './drill.svelte'
 
   type Axis = 'x' | 'y' | 'z'
   let cutOpen = $state(false)
@@ -78,7 +79,11 @@
   $effect(() => {
     getViewer()?.setCutPlane(cutOpen ? axis : null, at)
   })
-  onDestroy(() => getViewer()?.setCutPlane(null, 0))
+  onDestroy(() => {
+    getViewer()?.setCutPlane(null, 0)
+    if (drilling()) stopDrill()
+  })
+  const through = $derived(!(drill.depth > 0))
 
   async function doCut() {
     await cutPart(axis, at, keep)
@@ -98,6 +103,24 @@
       <button class="ghost" disabled={busy} title="Join every model on the plate into one solid" onclick={() => combineParts('union')}><Icon name="merge" size={13} />Merge</button>
       <button class="ghost" disabled={busy} title="Cut the selected model out of the others (it acts as the cutting tool and is removed)" onclick={() => combineParts('difference')}><Icon name="subtract" size={13} />Subtract</button>
       <button class="ghost" disabled={busy} title="Keep only where the selected model overlaps the others" onclick={() => combineParts('intersect')}><Icon name="intersect" size={13} />Overlap</button>
+    </div>
+  {/if}
+
+  <button class="ghost wide" class:on={drilling()} disabled={busy && !drilling()} title="Click the model to cut a round hole there, square to the surface: keychain loops, screw holes, hanging holes" onclick={() => (drilling() ? stopDrill() : startDrill())}>
+    <Icon name="target" size={13} />{drilling() ? 'Done drilling' : 'Drill hole…'}
+  </button>
+  {#if drilling()}
+    <div class="cut">
+      <p class="sub">Click the model where the hole goes. Each click drills one; Undo takes it back.</p>
+      <div class="opt">
+        <span class="lbl">Width</span>
+        <input type="number" min="0.5" max="100" step="0.5" bind:value={drill.diameter} aria-label="Hole width in mm" /> mm
+      </div>
+      <div class="opt">
+        <span class="lbl">Depth</span>
+        <label class="check"><input type="checkbox" checked={through} onchange={(e) => (drill.depth = e.currentTarget.checked ? 0 : 5)} />Right through</label>
+        {#if !through}<input type="number" min="0.2" max="500" step="0.5" bind:value={drill.depth} aria-label="Hole depth in mm" /> mm{/if}
+      </div>
     </div>
   {/if}
 
