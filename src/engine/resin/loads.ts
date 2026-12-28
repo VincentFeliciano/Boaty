@@ -7,14 +7,20 @@
 // the film (in step with the area). The rest is suction: as the layer lifts, resin has to flow in from
 // the edges to fill the gap (Stefan's squeeze film), so the pressure under the layer drops most far
 // from any edge. It solves ∇²φ = −1 inside the outline with φ = 0 on it (for a disc of radius R,
-// φ = (R² − r²)/4, and the pull grows with R⁴): thin walls and rings barely suck, solid blobs suck
-// hard, and a hole or a gap lets resin in from inside as well. Suction can't pass one atmosphere
+// φ = (R² − r²)/4, and the pull grows with R⁴, as Pan et al. derive), so thin walls and strips suck
+// little and solid blobs hard. A hole in a layer is no help: the part closes it off above, so it
+// lifts like a sealed cup and is counted as solid (measured: the same area spread into a grid of
+// holes pulled up to 1.75× harder). Suction can't pass one atmosphere
 // (the resin cavitates first), and a flexing film peels in from the edges well before that.
 
 /** Pull of a layer leaving the film, a hard one, for a 10 mm solid disc (N per mm²). */
 export const PEEL = 0.01
-/** Share of that pull that is suction; the rest is the layer sticking to the film. */
-export const SUCTION = 0.3
+/**
+ * Share of that pull that is suction; the rest is the layer sticking to the film. Fitted to Pan et
+ * al. 2017 (Rapid Prototyping J. 23(2)), solid 314 mm² layers: a disc pulled 6.16 N, a hexagon 5.87,
+ * a triangle 5.45 and a star 4.9, which this reproduces to within a few percent.
+ */
+export const SUCTION = 0.14
 /** φ averaged over a 10 mm solid disc (mm²): where the shape makes no difference to the pull. */
 const PHI_REF = 25 / 8
 /**
@@ -99,6 +105,19 @@ function suctionOf(segs: number[][], x0: number, y0: number, x1: number, y1: num
       phi.fill(0)
       return { g: 0, cx: 0, cy: 0 }
     }
+    // Holes closed all round are sealed cups: fill everything the outside can't reach.
+    const seen = new Uint8Array(nx * ny)
+    const todo: number[] = [0]
+    seen[0] = 1
+    while (todo.length) {
+      const k = todo.pop()!
+      const i = k % nx, j = (k - i) / nx
+      if (i > 0 && !seen[k - 1] && !inside[k - 1]) (seen[k - 1] = 1), todo.push(k - 1)
+      if (i < nx - 1 && !seen[k + 1] && !inside[k + 1]) (seen[k + 1] = 1), todo.push(k + 1)
+      if (j > 0 && !seen[k - nx] && !inside[k - nx]) (seen[k - nx] = 1), todo.push(k - nx)
+      if (j < ny - 1 && !seen[k + nx] && !inside[k + nx]) (seen[k + nx] = 1), todo.push(k + nx)
+    }
+    for (let k = 0; k < inside.length; k++) if (!seen[k]) inside[k] = 1
     for (let k = 0; k < phi.length; k++) if (!inside[k]) phi[k] = 0
     // Over-relaxed Gauss–Seidel; the border row and column stay outside, so neighbours always exist.
     for (let it = 0; it < 600; it++) {

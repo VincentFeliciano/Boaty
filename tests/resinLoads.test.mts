@@ -43,19 +43,35 @@ const near = (a: number, b: number, by: number, what: string) => assert.ok(Math.
   // A 10 mm disc pulls what the area alone always said.
   near(d10.pull! / plainPull(d10.area), 1, 0.06, '10 mm disc unchanged')
   // Twice as wide pulls much more per mm² (squeeze film), but never past the suction cap.
-  assert.ok(d20.pull! / d20.area > 1.6 * (d10.pull! / d10.area), 'wider sucks harder')
+  assert.ok(d20.pull! / d20.area > 1.3 * (d10.pull! / d10.area), 'wider sucks harder')
   assert.ok(d40.pull! / d40.area > d20.pull! / d20.area)
   assert.ok(d40.pull! / d40.area < PEEL * (1 - SUCTION) + 0.05 + 1e-9, 'capped')
   // Same area, thin shape: little suction left.
   const strip = mid(solid(new BoxGeometry(1, 78.5, 10)))
   near(strip.area, d10.area, 1, 'same area')
-  assert.ok(strip.pull! < 0.8 * d10.pull!, `strip ${strip.pull} vs disc ${d10.pull}`)
+  assert.ok(strip.pull! < 0.9 * d10.pull!, `strip ${strip.pull} vs disc ${d10.pull}`)
   assert.ok(strip.pull! >= plainPull(strip.area) * (1 - SUCTION) - 1e-9, 'sticking stays')
-  // A ring drains from inside too: far less than the solid disc it outlines.
-  const ring = mid(solid(new CylinderGeometry(20, 20, 10, 128), R))
-  const tube = new ExtrudeGeometry(Object.assign(new Shape().absarc(0, 0, 20, 0, Math.PI * 2, false), { holes: [new Shape().absarc(0, 0, 18, 0, Math.PI * 2, true)] }), { depth: 10, curveSegments: 64, bevelEnabled: false })
-  const r = mid(solid(tube))
-  assert.ok(r.pull! / r.area < 0.3 * (ring.pull! / ring.area), `ring ${r.pull} disc ${ring.pull}`)
+  // Pan et al.'s shapes, all 314 mm²: the thinner the shape (area / perimeter), the less it pulls,
+  // about as measured (disc 6.16 N, triangle 5.45, star 4.9).
+  const prism = (pts: [number, number][]) => {
+    const sh = new Shape().moveTo(...pts[0]!)
+    for (const q of pts.slice(1)) sh.lineTo(...q)
+    const g = new ExtrudeGeometry(sh, { depth: 10, bevelEnabled: false })
+    const s = mid(new Float32Array(g.getAttribute('position').array))
+    return s.pull! * (314 / s.area)
+  }
+  const ring = (n: number, r: (i: number) => number) => Array.from({ length: n }, (_, i) => [r(i) * Math.cos((i / n) * 2 * Math.PI + Math.PI / 2), r(i) * Math.sin((i / n) * 2 * Math.PI + Math.PI / 2)] as [number, number])
+  const tri = prism(ring(3, () => 15.57)), star = prism(ring(10, (i) => (i % 2 ? 0.42 : 1) * 16.85))
+  near(tri / d20.pull!, 5.45 / 6.16, 0.04, 'triangle vs disc')
+  near(star / d20.pull!, 4.9 / 6.16, 0.05, 'star vs disc')
+  // A hole closed all round lifts like a sealed cup: a square ring pulls harder than a solid square
+  // of the same area.
+  const frame = new Shape().moveTo(-10, -10).lineTo(10, -10).lineTo(10, 10).lineTo(-10, 10).lineTo(-10, -10)
+  frame.holes.push(new Shape().moveTo(-6, -6).lineTo(-6, 6).lineTo(6, 6).lineTo(6, -6).lineTo(-6, -6) as never)
+  const fr = mid(new Float32Array(new ExtrudeGeometry(frame, { depth: 10, bevelEnabled: false }).getAttribute('position').array))
+  const sq = mid(solid(new BoxGeometry(16, 16, 10)))
+  near(fr.area, sq.area, 2, 'same area')
+  assert.ok(fr.pull! > 1.1 * sq.pull!, `frame ${fr.pull} vs square ${sq.pull}`)
   // A solid square with a long thin arm: the area's middle is dragged towards the arm, but the
   // suction stays in the square, so the pull is centred closer to it.
   const flag = new Shape().moveTo(0, 0).lineTo(16, 0).lineTo(16, 7.5).lineTo(46, 7.5).lineTo(46, 8.5).lineTo(16, 8.5).lineTo(16, 16).lineTo(0, 16).lineTo(0, 0)
