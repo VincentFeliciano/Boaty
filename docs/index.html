@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Boaty | The browser slicer for resin and FDM printers</title>
+<meta name="claude:search" content="A retro mid-century website for Boaty, a Windows browser slicer for resin and FDM 3D printers made by PLYMR. Visitors watch demo videos, try colour themes, read features and printer formats, and download the app. Black and mustard yellow with orange, red and teal stripes, boat step-and-repeat pattern, slab-serif poster type, and brutalist square cards with thick black borders and heavy offset shadows.">
 <meta name="description" content="Boaty is a free Windows browser slicer from PLYMR: find a model, check and fix it, add supports and slice for resin and FDM printers, all in one app.">
 <meta property="og:title" content="Boaty | The browser slicer">
 <meta property="og:description" content="Find, fix, support and slice 3D models for resin and FDM printers, all in one Windows app.">
@@ -21,7 +22,7 @@
 <meta name="apple-mobile-web-app-title" content="Boaty">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Jost:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Jost:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;--ink:#0e0d0c;--coal:#1a1714;--mustard:#f8c51a;--accent:#f8c51a;--orange:#d2642b;--red:#c7352b;--teal:#2f6266;--deep:#1c3437;--cream:#ede2c8;--paper:#f7f0dd;--stone:#9a958a;
   --panel:#1a1714;--surface:#221e1a;--elevated:#2a2520;--text:#ede2c8;--muted:#a8a296;--border:rgba(237,226,200,.12);--glow:none;
@@ -225,6 +226,7 @@ a:focus-visible,button:focus-visible{outline:3px solid var(--mustard);outline-of
 @media(max-width:820px){.steps{grid-template-columns:1fr}.guide{padding:24px 18px 20px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
+<link rel="stylesheet" href="brutal.css?v=b1">
 </head>
 <body>
 <div class="stripes top" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -250,7 +252,7 @@ a:focus-visible,button:focus-visible{outline:3px solid var(--mustard);outline-of
     </div>
     <figure class="screen">
       <img src="screenshot.jpg" alt="Boaty with a model on resin supports, checked and ready to print" width="1100" height="810">
-      <div class="burst">Early<br>access!</div>
+      <div class="burst-sh"><div class="burst">Early<br>access!</div></div>
     </figure>
   </div>
 </section>
