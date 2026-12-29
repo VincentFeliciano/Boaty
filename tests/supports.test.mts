@@ -121,6 +121,12 @@ test('hollowing leaves walls of the chosen thickness', () => {
   assert.equal(hol.islandCount, 0)
 })
 
+test('no pixel row goes missing where two triangles meet, and hollowing is the same mirrored or not', () => {
+  const run = (mirror: boolean, hol?: typeof hollow) => sliceResin({ positions: cube20(), printer, settings: { ...settings, mirror }, softwareVersion: 'test', hollow: hol })
+  for (const mirror of [true, false]) for (const a of run(mirror).areas) assert.ok(Math.abs(a - 400) < 1e-6, `${a}`)
+  assert.ok(Math.abs(run(true, hollow).volumeMm3 - run(false, hollow).volumeMm3) < 40)
+})
+
 test('parts thinner than two walls stay solid', () => {
   const bar = geo(new BoxGeometry(30, 3.5, 10), [0, 0, 5])
   const a = sliceResin({ positions: bar, printer, settings, softwareVersion: 'test' })

@@ -1,5 +1,5 @@
 import { BIG_PREVIEW, decodeLayer, setGooPreviews, SMALL_PREVIEW } from '../../engine/resin/goo'
-import { DEFAULT_RESIN, withResinDefaults, formatOf, RESIN_FORMATS, RESIN_PRINTERS, type ResinPrinter, type ResinSettings } from '../../engine/resin/printers'
+import { DEFAULT_RESIN, mirrorOldSettings, withResinDefaults, formatOf, RESIN_FORMATS, RESIN_PRINTERS, type ResinPrinter, type ResinSettings } from '../../engine/resin/printers'
 import { gooToCtb } from '../../engine/resin/ctb'
 import { gooToAnycubic, isAnycubic } from '../../engine/resin/anycubic'
 import { cancelResin, runResin } from '../../engine/resin/runResin'
@@ -25,6 +25,15 @@ import { activeModel, BED, exportActive, getViewer, onModelChange, selectedPartI
 export type ResinStep = 'setup' | 'model' | 'supports' | 'print'
 
 export type SliceMode = 'fdm' | 'resin'
+
+const savedSettings = load('boaty.resinSettings', { ...DEFAULT_RESIN })
+const savedProfiles = load<Record<string, ResinSettings>>('boaty.resinProfiles', {})
+if (!localStorage.getItem('boaty.resinMirrorFixed')) {
+  mirrorOldSettings(savedSettings, savedProfiles)
+  localStorage.setItem('boaty.resinSettings', JSON.stringify(savedSettings))
+  localStorage.setItem('boaty.resinProfiles', JSON.stringify(savedProfiles))
+  localStorage.setItem('boaty.resinMirrorFixed', '1')
+}
 
 const CUSTOM: ResinPrinter = { id: 'custom', name: 'Custom resin printer', resX: 11520, resY: 5120, sizeX: 218.88, sizeY: 122.88, sizeZ: 220 }
 
@@ -94,7 +103,7 @@ export const resin = $state({
   mode: (localStorage.getItem('boaty.sliceMode') === 'resin' ? 'resin' : 'fdm') as SliceMode,
   printerId: localStorage.getItem('boaty.resinPrinter') ?? RESIN_PRINTERS[1]!.id,
   custom: load('boaty.resinCustom', CUSTOM),
-  settings: load('boaty.resinSettings', DEFAULT_RESIN),
+  settings: savedSettings,
   supports: { ...DEFAULT_SUPPORTS, ...load<Partial<SupportSettings>>('boaty.resinSupports', {}) } as SupportSettings,
   hollow: { ...DEFAULT_HOLLOW, ...load<Partial<HollowChoice>>('boaty.resinHollow', {}) } as HollowChoice,
   /** Saving the model with its supports as one STL, where it went, and what went wrong. */
@@ -153,7 +162,7 @@ export const resin = $state({
   /** What the one-click "Get it ready" is doing. */
   auto: null as string | null,
   /** Saved resin profiles: name → exposure settings. */
-  profiles: load<Record<string, ResinSettings>>('boaty.resinProfiles', {}),
+  profiles: savedProfiles,
   profile: localStorage.getItem('boaty.resinProfile') ?? '',
   /** One-click boosts that are on: what each changed, from what to what. */
   boosts: load<Partial<Record<Boost, { before: BoostChange; after: BoostChange }>>>('boaty.resinBoosts', {}),
@@ -968,8 +977,10 @@ let layerView: { c0: number; r0: number; scale: number; w: number; h: number } |
 let centre: { c: number; r: number } | null = null
 export const layerAt = () => layerView
 export const pixelMm = () => (resin.result ? resin.result.printer.sizeX / resin.result.printer.resX : 0.02)
+/** Mirrored layer images are shown the right way round, as the model looks from above. */
+const across = (x: number) => (resin.result?.mirror ? 1 - x : x)
 /** Picture position (0–1) to layer pixels. */
-const toPixel = (x: number, y: number) => ({ col: layerView!.c0 + x * layerView!.w * layerView!.scale, row: layerView!.r0 + y * layerView!.h * layerView!.scale })
+const toPixel = (x: number, y: number) => ({ col: layerView!.c0 + across(x) * layerView!.w * layerView!.scale, row: layerView!.r0 + y * layerView!.h * layerView!.scale })
 
 export function resetView() {
   resin.layerZoom = 1
@@ -989,7 +1000,7 @@ export function zoomLayer(by: number, x: number, y: number) {
 }
 export function panLayer(dx: number, dy: number) {
   if (!layerView || resin.layerZoom === 1) return
-  centre = { c: layerView.c0 + (0.5 + dx) * layerView.w * layerView.scale, r: layerView.r0 + (0.5 + dy) * layerView.h * layerView.scale }
+  centre = { c: layerView.c0 + across(0.5 + dx) * layerView.w * layerView.scale, r: layerView.r0 + (0.5 + dy) * layerView.h * layerView.scale }
   showLayer(resin.layer)
 }
 
@@ -1161,6 +1172,10 @@ export function showLayer(n: number) {
     img.data[i * 4 + 3] = 255
   }
   g.putImageData(img, 0, 0)
+  if (r.mirror) {
+    g.setTransform(-1, 0, 0, 1, w, 0)
+    g.drawImage(canvas, 0, 0)
+  }
   // Ring the islands that start on this layer.
   g.lineWidth = 2
   r.islands.forEach((isl, i) => {

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { BoxGeometry, CylinderGeometry, TorusGeometry, TorusKnotGeometry } from 'three'
 import { checksum, decodeLayer, GOO_HEADER_SIZE, LayerEncoder, readLayers } from '../src/engine/resin/goo.ts'
-import { DEFAULT_RESIN, estimateSeconds, layerExposure, layerMotion, RESIN_PRINTERS, withResinDefaults, type ResinPrinter } from '../src/engine/resin/printers.ts'
+import { DEFAULT_RESIN, estimateSeconds, layerExposure, layerMotion, mirrorOldSettings, RESIN_PRINTERS, withResinDefaults, type ResinPrinter } from '../src/engine/resin/printers.ts'
 import { ResinFitError, sliceResin } from '../src/engine/resin/slice.ts'
 import { exposureTest, TEST_LEVELS } from '../src/engine/resin/exposureTest.ts'
 
@@ -20,7 +20,7 @@ function test(name: string, fn: () => void) {
 
 // A small test printer: 0.1 mm pixels so results are easy to reason about.
 const tiny: ResinPrinter = { id: 't', name: 'Test', resX: 400, resY: 200, sizeX: 40, sizeY: 20, sizeZ: 50 }
-const binary = { ...DEFAULT_RESIN, layerHeight: 0.1, antialias: false }
+const binary = { ...DEFAULT_RESIN, layerHeight: 0.1, antialias: false, mirror: false }
 
 function geo(g: BoxGeometry | CylinderGeometry | TorusGeometry | TorusKnotGeometry, offset: [number, number, number] = [0, 0, 0]) {
   const n = g.toNonIndexed()
@@ -162,6 +162,22 @@ test('mirroring flips columns', () => {
   for (let r = 0; r < 200; r += 7) for (let c = 0; c < 400; c += 3) assert.equal(a[r * 400 + c], b[r * 400 + 399 - c])
 })
 
+test('layer images are mirrored unless switched off, and older saved settings are switched on', () => {
+  assert.equal(DEFAULT_RESIN.mirror, true)
+  assert.equal(withResinDefaults({ exposure: 2 }).mirror, true)
+  const old = { ...DEFAULT_RESIN, mirror: false, exposure: 3 }
+  const saved = { grey: { ...DEFAULT_RESIN, mirror: false } }
+  mirrorOldSettings(old, saved)
+  assert.ok(old.mirror && saved.grey.mirror && old.exposure === 3)
+  // A block to the model's right (+X) is lit left of the middle, and the file says so.
+  const pos = concat(geo(new BoxGeometry(2, 2, 4), [-7, 0, 2]), geo(new BoxGeometry(6, 2, 4), [6, 0, 2]))
+  const out = join(sliceResin({ positions: pos, printer: tiny, settings: { ...binary, mirror: true }, softwareVersion: 't' }).parts)
+  const px = image(out, 5).px
+  let left = 0, right = 0
+  for (let r = 0; r < 200; r++) for (let c = 0; c < 400; c++) if (px[r * 400 + c]) c < 200 ? left++ : right++
+  assert.ok(left > right * 2, `${left} vs ${right}`)
+})
+
 test('models that do not fit are refused with a helpful note', () => {
   assert.throws(
     () => sliceResin({ positions: geo(new BoxGeometry(15, 35, 5)), printer: tiny, settings: binary, softwareVersion: 't' }),
@@ -208,7 +224,7 @@ test('two floating parts in the same layer are two islands', () => {
 
 test('exposure test: five pieces at stepped grey levels with pins, holes and counting dots', () => {
   const pr: ResinPrinter = { id: 'e', name: 'Exp', resX: 1200, resY: 400, sizeX: 120, sizeY: 40, sizeZ: 50 }
-  const r = exposureTest(pr, { ...DEFAULT_RESIN, exposure: 2, layerHeight: 0.05 }, 't')
+  const r = exposureTest(pr, { ...DEFAULT_RESIN, exposure: 2, layerHeight: 0.05, mirror: false }, 't')
   assert.deepEqual(r.times, TEST_LEVELS.map((f) => Math.round(2 * f * 10) / 10))
   assert.equal(r.layers, 100)
   const file = join(r.parts)

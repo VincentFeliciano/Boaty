@@ -235,10 +235,11 @@
       <label class="field" title="Overhangs and the roofs of sideways holes grow down into the gap as light cures past each layer. This leaves out their first layers to make up for it: raise it if sideways holes come out oval. 0 = off"><span>Z compensation <i>mm</i></span><input type="number" min="0" max="1" step="0.05" value={s.zComp ?? 0} onchange={(e) => setNum('zComp', e, 0, 1)} /></label>
       <label class="field" title="Softens every edge over this many pixels into grey, which hides layer-image pixel steps on most resins"><span>Edge blur <i>px</i></span><input type="number" min="0" max="4" step="1" value={s.blur} onchange={(e) => setNum('blur', e, 0, 4)} /></label>
     </div>
-    <label class="check">
+    <label class="check" title="Leave this on. The printer's screen lights the print from below, so the images have to be mirrored for the print to match the model. Turn it off only if your prints come out backwards">
       <input type="checkbox" checked={s.mirror} onchange={(e) => setSetting('mirror', e.currentTarget.checked)} />
       Mirror layer images
     </label>
+    {#if !s.mirror}<p class="hint small">Off: on most printers, text and pictures will print backwards.</p>{/if}
     </ResinCard>
 
     <ResinCard advanced title="Different settings on some layers" note={s.bands?.length || s.slowArea ? 'on' : ''} fold="bands">

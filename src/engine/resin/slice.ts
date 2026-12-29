@@ -218,6 +218,12 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
         let k = 0
         const pts = [0, 0, 0, 0]
         const edge = (i: number, j: number, zi: number, zj: number) => {
+          // Always from the lower corner, so the two triangles sharing an edge cut it at exactly the
+          // same point: a rounding difference there could leave a pixel row unlit.
+          if (zi > zj) {
+            ;[i, j] = [j, i]
+            ;[zi, zj] = [zj, zi]
+          }
           const f = (z - zi) / (zj - zi)
           pts[k++] = p[o + i]! + (p[o + j]! - p[o + i]!) * f
           pts[k++] = p[o + i + 1]! + (p[o + j + 1]! - p[o + i + 1]!) * f

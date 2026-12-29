@@ -64,7 +64,7 @@
         <label class="lbl">{kind === 'lithophane' ? 'Thickest' : 'Top'} <input class="mono num" type="number" min="0.4" max="40" step="0.1" bind:value={maxMm} />mm</label>
       </div>
       <label class="lbl">Frame <input class="mono num" type="number" min="0" max="20" step="0.5" bind:value={border} />mm</label>
-      {#if kind === 'lithophane'}<p class="hint small">Print it standing up at 100% infill with a 0.4 mm nozzle or finer, in white. Around 0.8 to 3 mm suits most lights.</p>{/if}
+      {#if kind === 'lithophane'}<p class="hint small">The raised side faces you and the light goes behind the flat side. Seen from the flat side it is backwards.</p><p class="hint small">Print it standing up at 100% infill with a 0.4 mm nozzle or finer, in white. Around 0.8 to 3 mm suits most lights.</p>{/if}
     {:else}
       <div class="opt">
         <label class="lbl">Height <input class="mono num" type="number" min="2" max="300" step="1" bind:value={logoH} />mm</label>

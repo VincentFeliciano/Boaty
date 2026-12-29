@@ -89,6 +89,18 @@ test('a lithophane is a closed solid whose thickness follows darkness', () => {
   assert.ok(Math.abs(volume(half) - (100 * 3 + 100 * 0.8)) < 6, `${volume(half)}`)
 })
 
+test('a lithophane reads the right way round from its raised side', () => {
+  // Only the picture's top left corner is dark: the thick corner is at -X, +Y seen from above.
+  const tris = reliefSolid(flat(40, 20, (x, y) => (x < 10 && y < 8 ? 0 : 255)), { mode: 'lithophane', widthMm: 20, minMm: 0.8, maxMm: 3, border: 0, step: 0.5 })
+  let n = 0
+  for (let i = 0; i < tris.length; i += 3)
+    if (tris[i + 2]! > 2.9) {
+      n++
+      assert.ok(tris[i]! < -4 && tris[i + 1]! > 0, `${tris[i]}, ${tris[i + 1]}`)
+    }
+  assert.ok(n > 0)
+})
+
 test('a relief raises the bright parts, and a frame comes out at full thickness', () => {
   const white = flat(20, 20, () => 255)
   const r = reliefSolid(white, { mode: 'relief', widthMm: 10, minMm: 1, maxMm: 2, border: 0, step: 0.5 })

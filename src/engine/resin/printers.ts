@@ -127,7 +127,11 @@ export interface ResinSettings {
   slowSpeed: number
   /** Edge blur (pixels, 0–8): softens edges into grey to hide layer lines and pixel steps. 0 = off. */
   blur: number
-  /** Mirror the layer images left-to-right. */
+  /**
+   * Mirror the layer images left-to-right. On for every printer here: the print hangs over the screen
+   * and is lit from below, so an image drawn as the model looks from above prints backwards. Off is
+   * only for a printer that flips the images itself.
+   */
   mirror: boolean
   /** g/ml, for the weight estimate. */
   density: number
@@ -162,12 +166,21 @@ export const DEFAULT_RESIN: ResinSettings = {
   slowArea: 0,
   slowSpeed: 30,
   blur: 0,
-  mirror: false,
+  mirror: true,
   density: 1.1,
 }
 
 /** Settings saved before a field existed get its default. */
 export const withResinDefaults = (s: Partial<ResinSettings>): ResinSettings => ({ ...DEFAULT_RESIN, ...s })
+
+/**
+ * Up to 0.5.31 mirroring was off unless ticked, so prints came out backwards. Turns it on in settings
+ * and saved resins from then; run once, so switching it off afterwards sticks.
+ */
+export function mirrorOldSettings(settings: ResinSettings, profiles: Record<string, ResinSettings>) {
+  settings.mirror = true
+  for (const p of Object.values(profiles)) p.mirror = true
+}
 
 /** Exposure (s) of layer `l` (0 = first): bottom, then the transition steps, then normal. */
 export function layerExposure(s: ResinSettings, l: number): number {
