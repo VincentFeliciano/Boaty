@@ -144,6 +144,20 @@ a:focus-visible,button:focus-visible{outline:3px solid var(--mustard);outline-of
 .warn p{margin:0;font-size:16px}
 @media(max-width:760px){.install-in{grid-template-columns:1fr}}
 
+.litho-sec{padding:clamp(60px,8vw,100px) 0;background:var(--deep);color:var(--cream)}
+.litho-in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(32px,5vw,64px);align-items:center}
+.litho-sec .kick{color:var(--mustard);font:700 15px var(--font);letter-spacing:.18em;text-transform:uppercase;margin:0 0 6px}
+.litho-sec h2{color:var(--paper);margin-bottom:14px}
+.litho-sec p{max-width:46ch;margin:0 0 14px}
+.litho-sec .cta{margin-top:10px}
+.litho-art{position:relative;margin:0;padding:0 0 18% 0}
+.litho-art::before{content:"";position:absolute;inset:-12% -8% 0 -4%;background:radial-gradient(closest-side,#f8c51a55,#f8c51a14 60%,transparent);pointer-events:none}
+.litho-art img{display:block;width:100%;height:auto}
+.lp-print{position:relative;margin-left:8%;border:8px solid var(--ink);border-radius:6px;box-shadow:0 18px 40px #000a;transform:rotate(2deg)}
+.lp-photo{position:absolute;left:0;bottom:0;width:52%;border:7px solid var(--paper);border-radius:4px;box-shadow:0 14px 30px #000a;transform:rotate(-6deg)}
+.lp-tag{position:absolute;left:12px;top:-16px;padding:5px 14px;border-radius:999px;background:var(--paper);color:var(--ink);font:700 15px/1.2 var(--font);white-space:nowrap}
+.lp-tag.on{left:auto;right:14px;top:auto;bottom:-16px;background:var(--red);color:var(--paper)}
+@media(max-width:860px){.litho-in{grid-template-columns:1fr}}
 .plymr{padding:clamp(60px,8vw,96px) 0;background:var(--ink)}
 .plymr-in{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:28px;padding:clamp(24px,4vw,40px);border-radius:10px;background:var(--coal);box-shadow:0 0 0 6px var(--mustard)}
 .plymr img{width:clamp(150px,20vw,220px)}
@@ -331,6 +345,22 @@ a:focus-visible,button:focus-visible{outline:3px solid var(--mustard);outline-of
       <div class="ctas"><a class="cta" href="https://github.com/VincentFeliciano/Boaty/releases" id="get2">Download for Windows</a><button class="cta ghost" type="button" id="show-steps">See the steps in pictures</button></div>
     </div>
     <div class="warn"><b>That warning is normal</b><p>Boaty is still in early access and isn't signed with a Microsoft certificate yet, so Windows and your browser warn you about it. Lots of people know this already, but if it's new to you: it's expected, and the steps on the left get you past it.</p></div>
+  </div>
+</section>
+
+<section class="litho-sec" id="lithophanes">
+  <div class="wrap litho-in">
+    <figure class="litho-art">
+      <div class="lp-print"><img src="litho-print.jpg" alt="A white lithophane panel of a cathedral on a black stand, glowing with the light behind it" width="900" height="696" loading="lazy" decoding="async"><span class="lp-tag on">The print, lit</span></div>
+      <div class="lp-photo"><img src="litho-photo.jpg" alt="The original color photo of the same cathedral at sunset" width="720" height="408" loading="lazy" decoding="async"><span class="lp-tag">The photo</span></div>
+    </figure>
+    <div>
+      <p class="kick">Pictures to prints</p>
+      <h2>Turn a photo into a lithophane</h2>
+      <p>Boaty makes a lithophane from any picture, ready to slice. A plain panel turns into your photo once there's a light behind it.</p>
+      <p>Not on Windows? Make the STL free in your browser with the PLYMR lithophane maker.</p>
+      <a class="cta" href="https://plymrco.com/lithophane/">Try the free maker</a>
+    </div>
   </div>
 </section>
 
