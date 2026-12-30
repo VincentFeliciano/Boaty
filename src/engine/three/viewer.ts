@@ -181,6 +181,10 @@ export class Viewer {
   onPreviewProgress: ((layer: number, done: number, playing: boolean) => void) | null = null
   /** Problem highlights, drawn in the space the check measured and moved along with the model. */
   private marks = new THREE.Group()
+  /** Problem marks whose brightness follows the zoom: `far` away and `close` up. */
+  private markGlow: { mat: THREE.Material & { color: THREE.Color }; color: THREE.Color; far: number; close: number }[] = []
+  /** The marked model's extent, in the marks' own space. */
+  private markBall = new THREE.Sphere()
   /** Hole rings live in world space so they keep their screen size. */
   private rings = new THREE.Group()
   private ringCenters: THREE.Vector3[] = []
@@ -488,10 +492,42 @@ export class Viewer {
     const wave = 0.5 + 0.5 * Math.sin(t * (this.markFocused ? 5 : 2.5))
     for (const { mat, base } of this.markPulse) mat.opacity = base * (0.55 + 0.45 * wave)
     const scale = 0.045 * (this.markFocused ? 1 + 0.35 * wave : 1 + 0.15 * wave)
+    // Glow only when there is room for it: close up a little, from far away none.
+    const near = THREE.MathUtils.clamp(this.screenSize() / 0.8, 0, 1)
+    for (const { mat, color, far, close } of this.markGlow) mat.color.copy(color).multiplyScalar(far + (close - far) * near)
     this.rings.children.forEach((sprite, i) => {
       sprite.position.copy(this.ringCenters[i]!).applyMatrix4(this.marks.matrix)
       sprite.scale.setScalar(scale)
     })
+    this.thinRings(this.rings.children, 0.045)
+  }
+
+  /** The model's radius on screen, as a share of half the view's height. */
+  private screenSize() {
+    const c = this.markBall.center.clone().applyMatrix4(this.marks.matrix)
+    if (this.camera === this.ortho) return (this.markBall.radius * this.ortho.zoom) / this.orthoHalf
+    return this.markBall.radius / (Math.max(1e-3, this.persp.position.distanceTo(c)) * Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2)))
+  }
+
+  /**
+   * Rings keep their size on screen, so zoomed out they pile up. Where one would cover another only
+   * the first is drawn; zooming in brings the rest back.
+   */
+  private thinRings(rings: THREE.Object3D[], size: number, keep = -1) {
+    const width = size / (this.camera === this.ortho ? this.orthoHalf / this.ortho.zoom : Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2)))
+    const gap = width * width * 0.7
+    const kept: number[] = []
+    const p = new THREE.Vector3()
+    const place = (r: THREE.Object3D, always: boolean) => {
+      p.copy(r.position).project(this.camera)
+      const x = p.x * this.persp.aspect
+      let clear = true
+      for (let k = 0; k < kept.length && clear; k += 2) clear = (kept[k]! - x) ** 2 + (kept[k + 1]! - p.y) ** 2 > gap
+      r.visible = clear || always
+      if (r.visible) kept.push(x, p.y)
+    }
+    if (rings[keep]) place(rings[keep]!, true)
+    rings.forEach((r, i) => i !== keep && place(r, false))
   }
 
   /**
@@ -504,6 +540,8 @@ export class Viewer {
     this.markAtInv.copy(at).invert()
     this.markFocused = !!focus
     const keys = focus ? (focus === 'openEdges' ? ['openEdges', 'holeCenters'] : [focus]) : DEFAULT_MARKS
+    if (this.model) new THREE.Box3().setFromObject(this.model).getBoundingSphere(this.markBall)
+    this.markBall.applyMatrix4(new THREE.Matrix4().multiplyMatrices(this.model?.matrixWorld ?? new THREE.Matrix4(), this.markAtInv).invert())
     const box = new THREE.Box3()
     for (const key of keys as MarkKey[]) {
       const data = marks[key]
@@ -552,7 +590,9 @@ export class Viewer {
         this.marks.add(ghost)
       } else if (style.kind === 'edges') {
         // Bright where visible, dim where the model hides it.
-        const front = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: color.clone().multiplyScalar(3), toneMapped: false }))
+        const frontMat = new THREE.LineBasicMaterial({ color, toneMapped: false })
+        this.markGlow.push({ mat: frontMat, color: color.clone(), far: 0.95, close: 1.6 })
+        const front = new THREE.LineSegments(geo, frontMat)
         const backMat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.4, depthTest: false, toneMapped: false })
         const back = new THREE.LineSegments(geo, backMat)
         front.renderOrder = 11
@@ -561,7 +601,7 @@ export class Viewer {
         this.markPulse.push({ mat: backMat, base: 0.4 })
       } else {
         const mat = new THREE.PointsMaterial({
-          color: color.clone().multiplyScalar(2.5),
+          color: color.clone().multiplyScalar(1.2),
           size: 7,
           sizeAttenuation: false,
           depthTest: false,
@@ -600,6 +640,7 @@ export class Viewer {
       sprite.scale.setScalar(focused ? 0.06 * (1 + 0.35 * wave) : 0.035)
       sprite.material.opacity = this.islandFocus < 0 || focused ? 0.6 + 0.4 * wave : 0.35
     })
+    this.thinRings(this.islands.children, 0.035, this.islandFocus)
   }
 
   /**
@@ -615,7 +656,7 @@ export class Viewer {
     this.islandFocus = focus
     if (!points?.length || !at) return
     this.islandAtInv.copy(at).invert()
-    const color = new THREE.Color('#ff3df2').multiplyScalar(2.5)
+    const color = new THREE.Color('#ff3df2').multiplyScalar(1.2)
     for (const p of points) {
       const sprite = new THREE.Sprite(
         new THREE.SpriteMaterial({ map: getRingTexture(), color, sizeAttenuation: false, depthTest: false, transparent: true, toneMapped: false }),
@@ -672,12 +713,13 @@ export class Viewer {
   private addRing(center: THREE.Vector3, color: THREE.Color) {
     const mat = new THREE.SpriteMaterial({
       map: getRingTexture(),
-      color: color.clone().multiplyScalar(2.5),
+      color: color.clone(),
       sizeAttenuation: false,
       depthTest: false,
       transparent: true,
       toneMapped: false,
     })
+    this.markGlow.push({ mat, color: color.clone(), far: 0.95, close: 1.25 })
     const sprite = new THREE.Sprite(mat)
     sprite.renderOrder = 12
     this.rings.add(sprite)
@@ -697,6 +739,7 @@ export class Viewer {
     }
     this.ringCenters = []
     this.markPulse = []
+    this.markGlow = []
     this.markFocused = false
   }
 
