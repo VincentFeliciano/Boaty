@@ -244,6 +244,15 @@ export interface SliceRange {
   settings: Record<string, string>
 }
 
+/** Some of an object's triangles, in order, and the filament they print with. */
+export interface SlicePiece {
+  name: string
+  count: number
+  filament: number
+}
+
+export type PaintCodes = Partial<Record<PaintLayer, Record<number, string>>>
+
 export interface SliceObject {
   name: string
   /** Triangles in plate space (mm, plate centre at x = y = 0, bed at z = 0), 9 floats each. */
@@ -252,6 +261,10 @@ export interface SliceObject {
   paint?: Partial<Record<PaintLayer, Uint8Array>>
   /** Filament (1-based) this object prints with. */
   filament?: number
+  /** Consecutive triangles that print with their own filament (a model made of several colours). */
+  pieces?: SlicePiece[]
+  /** Triangles painted in more than one state, by number, as slicers write them. These win over `paint`. */
+  codes?: PaintCodes
   /** Engine settings for this object only. */
   settings?: Record<string, string>
   modifiers?: SliceModifier[]
@@ -303,6 +316,8 @@ export interface SliceSummary {
 
 export interface SliceResult {
   ok: boolean
+  /** The filament numbers the plate used, when they were renumbered from 1 to fit a filament unit. */
+  renumbered?: number[]
   jobId?: string
   gcodeName?: string
   gcodeSize?: number

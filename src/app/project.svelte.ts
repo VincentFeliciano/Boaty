@@ -1,8 +1,8 @@
 // Projects: every open plate (each tab is a plate) with its parts, paint, modifiers, per-part
 // settings, colour changes and the slice settings, saved as one .boaty file and opened again.
 import { unzipSync, zipSync, strToU8, strFromU8 } from 'three/examples/jsm/libs/fflate.module.js'
-import { activate, openModelIds, openProjectPlate, plateProject, ws, type PartMeta } from '../features/workspace/store.svelte'
-import { layerActionsOf, saneSettings, sl, slice, saveGcode } from '../features/slicing/store.svelte'
+import { activate, openModelIds, openProjectPlate, plateProject, ws, type PartMeta, setFilamentColors } from '../features/workspace/store.svelte'
+import { layerActionsOf, colorsOf, saneSettings, sl, slice, saveGcode } from '../features/slicing/store.svelte'
 import type { LayerAction, SliceSettings } from '../types/slicing'
 
 interface ProjectJson {
@@ -97,6 +97,7 @@ export async function openProjectBytes(fileName: string, data: Uint8Array) {
     const s = json.settings
     if (s && typeof s.machine === 'string' && typeof s.process === 'string' && typeof s.filament === 'string') {
       sl.settings = saneSettings(s)
+      setFilamentColors(colorsOf().map((c) => c.color))
     }
     ws.notice = { text: `Opened ${fileName}: ${opened} plate${opened === 1 ? '' : 's'}.` }
     return opened

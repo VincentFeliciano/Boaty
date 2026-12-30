@@ -123,6 +123,7 @@
     newValue = ''
   }
 
+  const several = $derived((ws.parts[ws.selPart]?.pieces ?? 0) > 0)
   /** Prints the part with a filament, and shows it in that filament's colour. */
   function pickFilament(n: number) {
     setPartFilament(n)
@@ -186,7 +187,8 @@
         {#if !part.role}
           <label class="field" title="Which filament prints this part. Add more under Filaments.">
             <span>Filament</span>
-            <select value={String(part.filament ?? 1)} onchange={(e) => pickFilament(Number(e.currentTarget.value))}>
+            <select value={several ? '' : String(part.filament ?? 1)} onchange={(e) => e.currentTarget.value && pickFilament(Number(e.currentTarget.value))}>
+              {#if several}<option value="">Several, as in the file</option>{/if}
               {#each Array(Math.max(colorsOf().length, part.filament ?? 1)) as _, i}<option value={String(i + 1)}>{i + 1}{colorsOf()[i] ? ` · ${colorsOf()[i]!.color}` : ' (not set up)'}</option>{/each}
             </select>
           </label>

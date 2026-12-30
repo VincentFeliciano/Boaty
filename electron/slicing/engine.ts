@@ -24,7 +24,7 @@ import { applyLayerActions, bedFromSettings, buildJobPreset, customPreset, parse
 import { brimWidthFix } from './adhesion'
 import { BUILTIN_PRESETS, BUILTIN_REV } from './builtins'
 import { countChanges, cleanMulticolor, colorProblem, colorSetup, handSwapKeys, multicolorArgs, placeTower, slotsFor, slotsOf, towerArgs } from './multicolor'
-import { bedPolygon, buildProject3mf, filamentsUsed, maxFilament, validObjects, wantsPaintedSupportOnly } from './threemf'
+import { bedPolygon, buildProject3mf, filamentList, filamentsUsed, maxFilament, renumber, validObjects, wantsPaintedSupportOnly } from './threemf'
 import { flashforgeMismatch, gcodeFlavorOf, gcodePreview, gxInfoFromGcode, printerModelOf, toGx, wantsGx } from '../gx'
 
 const GX_FILTER = { name: 'Flashforge print file (.gx)', extensions: ['gx'] }
@@ -432,7 +432,7 @@ export class SlicingEngine {
     await pruneJobs(jobId)
 
     const stem = sanitizeFileName(req.name).replace(/\.[^.]+$/, '') || 'model'
-    const objects = req.objects?.length ? validObjects(req.objects) : null
+    let objects = req.objects?.length ? validObjects(req.objects) : null
     let presetSupports = false
     let klipper = false
     if (req.objects?.length && !objects) return { ok: false, error: 'The plate couldn’t be prepared for slicing.' }
@@ -448,9 +448,18 @@ export class SlicingEngine {
     klipper = resolved.gcode_flavor === 'klipper'
     // Several filaments: what the printer can do, and which filaments this plate needs.
     const mc = cleanMulticolor(s.multicolor)
-    const highest = objects ? Math.max(1, ...objects.map(maxFilament)) : 1
-    const slots = slotsFor(slotsOf(s), highest)
     const setup = colorSetup(resolved, s.machine, mc)
+    let highest = objects ? Math.max(1, ...objects.map(maxFilament)) : 1
+    let slots = slotsFor(slotsOf(s), highest)
+    let renumbered: number[] | undefined
+    const list = objects ? filamentList(objects) : []
+    // Filament units have four slots: a plate with up to four filaments uses 1 to 4, whatever their numbers here.
+    if (objects && setup.kind === 'unit' && highest > 4 && list.length <= 4) {
+      objects = renumber(objects, list)
+      slots = list.map((n) => slots[n - 1]!)
+      highest = list.length
+      renumbered = list
+    }
     const problem = highest > 1 ? colorProblem(highest, setup) : null
     if (problem) return { ok: false, error: problem }
     const used = objects ? filamentsUsed(objects) : 1
@@ -488,7 +497,7 @@ export class SlicingEngine {
     }
 
     const files: Record<PresetKind, string> = { machine: '', process: '', filament: '' }
-    const chosen: Record<PresetKind, string> = { machine: s.machine, process: s.process, filament: s.filament }
+    const chosen: Record<PresetKind, string> = { machine: s.machine, process: s.process, filament: slots[0]!.filament }
     const machineJson = await readImported('machine', s.machine)
     // A printer without a heated bed never gets a bed temperature.
     let overrides = machineJson?.boaty_heated_bed === false ? { ...s.overrides, bedTemp: 0 } : (s.overrides ?? {})
@@ -500,7 +509,9 @@ export class SlicingEngine {
     if (klipper && overrides.extra?.exclude_object === undefined) overrides = { ...overrides, extra: { ...overrides.extra, exclude_object: '1' } }
     for (const kind of KINDS) {
       const userJson = await readImported(kind, chosen[kind])
-      const preset = buildJobPreset(kind, { name: chosen[kind], userJson: userJson ?? undefined }, overrides, ENGINE.presetVersion)
+      // Temperatures and other changes typed in the panel belong to the main filament.
+      const mine = kind !== 'filament' || chosen.filament === s.filament ? overrides : overrides.bedTemp === 0 ? { bedTemp: 0 } : {}
+      const preset = buildJobPreset(kind, { name: chosen[kind], userJson: userJson ?? undefined }, mine, ENGINE.presetVersion)
       // The engine only resolves an inheriting preset when the file is one it loaded from its user folder.
       const file = join(data, 'user', 'default', kind, `Boaty job ${kind}.json`)
       await writeFile(file, JSON.stringify(preset, null, 2))
@@ -515,12 +526,12 @@ export class SlicingEngine {
     const filamentFiles = [files.filament]
     for (const [i, slot] of slots.entries()) {
       if (i === 0) continue
-      if (slot.filament === s.filament) {
+      if (slot.filament === slots[0]!.filament) {
         filamentFiles.push(files.filament)
         continue
       }
       const userJson = await readImported('filament', slot.filament)
-      const own = overrides.bedTemp === 0 ? { bedTemp: 0 } : {}
+      const own = slot.filament === s.filament ? overrides : overrides.bedTemp === 0 ? { bedTemp: 0 } : {}
       const preset = buildJobPreset('filament', { name: slot.filament, userJson: userJson ?? undefined }, own, ENGINE.presetVersion)
       preset.name = `Boaty job filament ${i + 1}`
       const file = join(data, 'user', 'default', 'filament', `Boaty job filament ${i + 1}.json`)
@@ -585,7 +596,7 @@ export class SlicingEngine {
         summary.changes = c.changes
         summary.towerG = summary.filamentG !== null ? +(summary.filamentG * c.towerShare).toFixed(2) : null
       }
-      return { ok: true, jobId, gcodeName: finalName, gcodeSize: size, summary }
+      return { ok: true, jobId, gcodeName: finalName, gcodeSize: size, summary, ...(renumbered ? { renumbered } : {}) }
     } finally {
       await rm(outDir, { recursive: true, force: true }).catch(() => {})
     }
@@ -887,6 +898,7 @@ async function fixLayerReset(machineFile: string, logFile: string): Promise<bool
 
 function explainEngineError(out: string): string {
   if (/was stopped/.test(out)) return 'Slicing was cancelled.'
+  if (/nozzle temperatures are incompatible/i.test(out)) return 'These filaments need nozzle temperatures too far apart to print together. Under Filaments, choose the same material (or ones with close temperatures) for each colour.'
   if (/not compatible with printer/i.test(out)) return 'The engine says this process or filament is not compatible with the printer. Pick one made for it.'
   {
     const v = /got error when validate: ([^\r\n]+)/.exec(out)

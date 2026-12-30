@@ -86,6 +86,8 @@ export interface ModelFile {
   data: Uint8Array
   sourceUrl?: string
   path?: string
+  /** Which plate of a 3MF with several to open, from 0. */
+  plate?: number
 }
 
 export interface SaveRequest {

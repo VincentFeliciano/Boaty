@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import type { SurfaceHit } from '../../engine/three/viewer'
 import { worldTriangles } from '../../engine/geometry/runPrintCheck'
 import type { PaintLayer } from '../../types/slicing'
+import { paintedPieces, readPaint } from '../../engine/paintCode'
 import { colorsOf } from '../slicing/store.svelte'
 import { activeParts, getViewer, onModelChange, partInfo, plateEdited, ws } from './store.svelte'
 
@@ -88,12 +89,19 @@ function stroke(hit: SurfaceHit, erase: boolean) {
   const r2 = paint.radius * paint.radius
   const { x, y, z } = hit.point
   const v = erase ? 0 : paint.value
+  const codes = partInfo(hit.part).codes?.[paint.layer]
   for (let t = 0; t < n; t++) {
     const dx = cent[t * 3]! - x, dy = cent[t * 3 + 1]! - y, dz = cent[t * 3 + 2]! - z
-    if (dx * dx + dy * dy + dz * dz <= r2) arr[t] = v
+    if (dx * dx + dy * dy + dz * dz <= r2) {
+      arr[t] = v
+      if (codes) delete codes[t]
+    }
   }
   // Big triangles can be wider than the brush: always paint the one under the pointer.
-  if (hit.tri < n) arr[hit.tri] = v
+  if (hit.tri < n) {
+    arr[hit.tri] = v
+    if (codes) delete codes[hit.tri]
+  }
   dirty = true
 }
 
@@ -168,9 +176,14 @@ export function clearPaint(layer: PaintLayer | 'all') {
   const part = activeParts()[ws.selPart]
   if (!part) return
   const pi = partInfo(part)
-  if (!pi.paint) return
-  if (layer === 'all') delete pi.paint
-  else delete pi.paint[layer]
+  if (!pi.paint && !pi.codes) return
+  if (layer === 'all') {
+    delete pi.paint
+    delete pi.codes
+  } else {
+    delete pi.paint?.[layer]
+    delete pi.codes?.[layer]
+  }
   plateEdited()
   drawPaint()
 }
@@ -184,8 +197,8 @@ export function drawPaint() {
   const layers: PaintLayer[] = ws.tool === 'paint' && !paint.showAll ? [paint.layer] : ['color', 'seam', 'supports']
   for (const part of activeParts()) {
     const pi = partInfo(part)
-    if (pi.role || !pi.paint) continue
-    const any = layers.some((l) => pi.paint![l] instanceof Uint8Array && pi.paint![l]!.some((x) => x > 0))
+    if (pi.role || (!pi.paint && !pi.codes)) continue
+    const any = layers.some((l) => (pi.paint?.[l] instanceof Uint8Array && pi.paint[l]!.some((x) => x > 0)) || Object.keys(pi.codes?.[l] ?? {}).length > 0)
     if (!any) continue
     const { tris } = geometryOf(part)
     const n = tris.length / 9
@@ -198,7 +211,21 @@ export function drawPaint() {
       return c
     }
     for (const l of layers) {
-      const arr = pi.paint[l]
+      // Triangles painted in several colours: each piece in its own.
+      if (pi.codes?.[l] && pi.paintedOn === n)
+        for (const [k, code] of Object.entries(pi.codes[l]!)) {
+          const t = Number(k)
+          const tree = done[t] ? null : readPaint(code)
+          if (tree === null) continue
+          done[t] = 1
+          const at = (i: number) => [tris[t * 9 + i * 3]!, tris[t * 9 + i * 3 + 1]!, tris[t * 9 + i * 3 + 2]!] as [number, number, number]
+          paintedPieces(tree, at(0), at(1), at(2), (state, a, b, c) => {
+            pos.push(...a, ...b, ...c)
+            const x = shade(l, state)
+            for (let q = 0; q < 3; q++) col.push(x.r, x.g, x.b)
+          })
+        }
+      const arr = pi.paint?.[l]
       if (!(arr instanceof Uint8Array) || arr.length !== n) continue
       for (let t = 0; t < n; t++) {
         if (!arr[t] || done[t]) continue

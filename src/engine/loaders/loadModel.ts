@@ -9,6 +9,7 @@ import type { ModelFile } from '../../types/ipc'
 import { countTriangles } from '../geometry/stats'
 import { threeMfUnitScale, withoutDisplayProperties } from './threemfFixes'
 import { plyTristripIndices } from './plyStrips'
+import { readSlicer3mf, type HelperKind, type ImportedObject, type Slicer3mf } from './slicer3mf'
 
 export function defaultMaterial() {
   return new THREE.MeshStandardMaterial({
@@ -54,6 +55,43 @@ function stlWarnings(buf: ArrayBuffer): string[] {
 export interface ParsedModel {
   root: THREE.Object3D
   warnings: string[]
+  /** The filaments a 3MF was made for, when it uses several; its parts count from 1 into this. */
+  filaments?: Slicer3mf['filaments']
+  /** The file's plates, when it has more than one. */
+  plates?: string[]
+}
+
+/** What a part from a slicer's 3MF brings along (in its userData until it is on the plate). */
+export type ImportedPart = Pick<ImportedObject, 'pieces' | 'paint' | 'codes'> & { role?: HelperKind; filament?: number }
+
+/** One mesh for each piece, so each can show its own colour. */
+export function pieceMeshes(tris: Float32Array, pieces: { count: number }[]): THREE.Group {
+  const g = new THREE.Group()
+  let at = 0
+  for (const p of pieces) {
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(tris.slice(at * 9, (at + p.count) * 9), 3))
+    g.add(meshFromGeometry(geo))
+    at += p.count
+  }
+  return g
+}
+
+/** A plate of a slicer's 3MF: one group for each object and helper part. */
+function importedRoot(plate: Slicer3mf['plates'][number]): THREE.Group {
+  const root = new THREE.Group()
+  const put = (name: string, tris: Float32Array, part: ImportedPart) => {
+    if (!tris.length) return
+    const g = pieceMeshes(tris, part.pieces)
+    g.name = name
+    g.userData.imported = part
+    root.add(g)
+  }
+  for (const o of plate.objects) {
+    put(o.name, o.tris, { pieces: o.pieces, paint: o.paint, codes: o.codes })
+    for (const h of o.helpers) put(h.name, h.tris, { pieces: [{ name: h.name, count: h.tris.length / 9, filament: h.filament ?? 1 }], paint: {}, codes: {}, role: h.kind, filament: h.filament })
+  }
+  return root
 }
 
 /**
@@ -105,6 +143,19 @@ export async function parseModel(file: ModelFile): Promise<ParsedModel> {
       break
     }
     case '3mf': {
+      // Colours, painted areas, helper parts and plates from a slicer's project. Anything it can't follow opens as plain shapes.
+      let made: Slicer3mf | null = null
+      try {
+        made = readSlicer3mf(bytes)
+      } catch (err) {
+        console.warn(`3mf colours: ${(err as Error).message}`)
+      }
+      if (made) {
+        root = importedRoot(made.plates[Math.min(made.plates.length - 1, Math.max(0, file.plate ?? 0))]!)
+        if (countTriangles(root) > 0) {
+          return { root, warnings, ...(made.filaments.length > 1 ? { filaments: made.filaments } : {}), ...(made.plates.length > 1 ? { plates: made.plates.map((p) => p.name) } : {}) }
+        }
+      }
       try {
         root = new ThreeMFLoader().parse(buf)
       } catch (err) {

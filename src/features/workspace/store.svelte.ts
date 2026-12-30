@@ -2,7 +2,8 @@ import * as THREE from 'three'
 import { tick } from 'svelte'
 import { formatFromName, MODEL_FORMATS, type ExportFormat, type ModelFile, type ModelFormat } from '../../types/ipc'
 import type { Projection, Tool, ViewPreset, Viewer } from '../../engine/three/viewer'
-import { parseModel } from '../../engine/loaders/loadModel'
+import { parseModel, pieceMeshes, type ImportedPart } from '../../engine/loaders/loadModel'
+import { cleanCodes, mapPaint, readPaint, writePaint } from '../../engine/paintCode'
 import { exportModel } from '../../engine/exporters/exportModel'
 import { countMeshes, countTriangles, measure, type ModelStats } from '../../engine/geometry/stats'
 import { engines, noteTime } from '../../app/engines.svelte'
@@ -20,7 +21,7 @@ import type { ChopOptions } from '../../engine/geometry/chop'
 import { smoothMesh } from '../../engine/geometry/smooth'
 import type { BooleanOp } from '../../engine/geometry/csg'
 import { worldPositions, write3mf } from '../../engine/exporters/threemf'
-import type { PaintLayer, SliceObject, SliceRange } from '../../types/slicing'
+import type { PaintCodes, PaintLayer, SliceObject, SlicePiece, SliceRange } from '../../types/slicing'
 
 function storedBed(): BedSize {
   try {
@@ -125,7 +126,7 @@ export const ws = $state({
   /** The active model's ignored issues (hidden from the check, kept so they can be shown again). */
   ignoredIssues: [] as Issue[],
   /** Models on the active tab's plate, and which one the transform tools act on. */
-  parts: [] as { name: string; triangles: number; color?: string; role?: PartRole; settings: number; painted: boolean }[],
+  parts: [] as { name: string; triangles: number; color?: string; role?: PartRole; settings: number; painted: boolean; pieces: number }[],
   /** The active model's edit and repair history, newest last. */
   history: [] as { label: string; note: string; at: number }[],
   selPart: 0,
@@ -199,6 +200,12 @@ interface PartInfo {
   ranges?: SliceRange[]
   /** Filament (1-based) this part prints with. */
   filament?: number
+  /** Runs of the part's triangles that print with their own filament (a multicolour model). */
+  pieces?: SlicePiece[]
+  /** Triangles painted in several states at once, by number; these win over `paint`. */
+  codes?: PaintCodes
+  /** How many triangles the part had when `codes` was made. */
+  paintedOn?: number
 }
 export type PartRole = 'modifier' | 'support-blocker' | 'support-enforcer' | 'negative'
 const info = (part: THREE.Object3D) => part.userData as PartInfo
@@ -284,6 +291,7 @@ function syncParts(doc: Doc | undefined) {
   for (const p of parts) {
     if (info(p).role) roleLook(p)
     else if (info(p).color) paintPart(p, info(p).color!)
+    else colorPieces(p)
   }
   ws.parts = parts.map((p) => ({
     name: info(p).name,
@@ -291,7 +299,8 @@ function syncParts(doc: Doc | undefined) {
     color: info(p).color,
     role: info(p).role,
     settings: Object.keys(info(p).settings ?? {}).length + (info(p).ranges?.length ?? 0),
-    painted: Object.values(info(p).paint ?? {}).some((a) => a instanceof Uint8Array && a.some((v) => v > 0)),
+    painted: Object.values(info(p).paint ?? {}).some((a) => a instanceof Uint8Array && a.some((v) => v > 0)) || Object.values(info(p).codes ?? {}).some((c) => Object.keys(c).length > 0),
+    pieces: piecesFit(info(p)) ? new Set(info(p).pieces!.map((x) => x.filament)).size : 0,
   }))
   ws.history = [...doc.history]
   ws.selPart = Math.max(0, parts.indexOf(doc.sel))
@@ -344,6 +353,8 @@ export async function checkNow() {
     const minWall = localStorage.getItem('boaty.sliceMode') === 'resin' ? 0.4 : 0.8
     const started = performance.now(), engine = engines.id
     const { marks, ...report } = await runPrintCheck(doc.wrapper, { x: BED.x, y: BED.y, z: BED.z }, doc.warnings, minWall)
+    if (await forgiveTouching(doc, report, marks, minWall)) report.verdict = verdictOf(report.issues)
+    if (docs.get(id) !== doc) return
     // The highlight buffers stay out of reactive state; Svelte would proxy them.
     noteTime({ what: 'scan', engine, model: ws.models.find((m) => m.id === id)?.name ?? '', triangles: report.stats.triangles, total: (performance.now() - started) / 1000 })
     doc.report = report
@@ -360,14 +371,47 @@ export async function checkNow() {
   }
 }
 
+/** What Repair can mend. */
+const MENDS = new Set(['nan', 'holes', 'nonmanifold', 'flipped', 'inverted', 'intersect'])
+
+/** Problems that touching pieces cause between them, though each piece is fine by itself. */
+const BETWEEN = new Set(['nonmanifold', 'flipped', 'inverted', 'intersect', 'overlap', 'parts'])
+
+/**
+ * A multicolour model is several solids that touch or overlap on purpose, which the check reads as one
+ * broken surface. Where every piece is sound alone, those findings go. True when any did.
+ */
+async function forgiveTouching(doc: Doc, report: PrintReport, marks: PrintMarks | undefined, minWall: number): Promise<boolean> {
+  if (!partsOf(doc).some((p) => (info(p).pieces?.length ?? 0) > 1 && piecesFit(info(p)))) return false
+  const found = report.issues.filter((i) => BETWEEN.has(i.code))
+  if (!found.length) return false
+  const own = new Set<string>()
+  for (const p of partsOf(doc)) {
+    if (info(p).role) continue
+    const meshes: THREE.Object3D[] = []
+    if (piecesFit(info(p))) p.traverse((o) => void ((o as THREE.Mesh).isMesh && meshes.push(o)))
+    else meshes.push(p)
+    for (const m of meshes) {
+      const r = await runPrintCheck(m, { x: 1e6, y: 1e6, z: 1e6 }, [], minWall)
+      for (const i of r.issues) own.add(i.code)
+    }
+  }
+  const gone = found.filter((i) => !own.has(i.code) || i.code === 'parts')
+  if (!gone.length) return false
+  report.issues = report.issues.filter((i) => !gone.includes(i))
+  for (const i of gone) if (marks && i.mark && !report.issues.some((x) => x.mark === i.mark)) delete marks[i.mark]
+  return true
+}
+
+const verdictOf = (issues: Issue[]) => (issues.some((i) => i.level === 'error') ? 'fail' : issues.some((i) => i.level === 'warn') ? 'attention' : 'ready') as PrintReport['verdict']
+
 /**
  * A report without the issues the user ignored, its verdict worked out again from what is left.
  */
 export function withoutIgnored(report: PrintReport, ignored: Set<string> | undefined): PrintReport {
   if (!ignored?.size) return report
   const issues = report.issues.filter((i) => !ignored.has(i.code))
-  const verdict = issues.some((i) => i.level === 'error') ? 'fail' : issues.some((i) => i.level === 'warn') ? 'attention' : 'ready'
-  return { ...report, issues, verdict }
+  return { ...report, issues, verdict: verdictOf(issues) }
 }
 
 function setActiveReport(doc: Doc) {
@@ -432,6 +476,9 @@ function markModified() {
  * Wraps the loaded object so its pivot sits at the geometric centre and the model rests
  * on the plate. Geometry is never modified; only the wrapper's transform changes.
  */
+/** Most plates of one file to open at once. */
+const MAX_PLATES = 12
+
 function wrap(obj: THREE.Object3D, name: string) {
   obj.updateMatrixWorld(true)
   const box = new THREE.Box3().setFromObject(obj, true)
@@ -446,6 +493,77 @@ function wrap(obj: THREE.Object3D, name: string) {
   return { wrapper, initialZ: size.z / 2 }
 }
 
+type Wanted = { color: string; material: string }[]
+/** Set by the slicing side: finds or adds the filaments a file was made for, and says which number each got. */
+let placeFilaments: ((wanted: Wanted, fresh: boolean) => { numbers: number[]; colors: string[] }) | null = null
+export const onFilaments = (fn: NonNullable<typeof placeFilaments>) => (placeFilaments = fn)
+/** The colour each filament shows in, for parts made of several. */
+let filamentColors: string[] = []
+
+/** Makes room for a file's filaments: they replace the list when nothing open uses several, else join it. */
+function takeFilaments(wanted: Wanted | undefined): number[] {
+  if (!wanted || !placeFilaments) return []
+  const inUse = [...docs.values()].some((d) => partsOf(d).some((p) => (info(p).filament ?? 1) > 1 || info(p).pieces || info(p).paint?.color))
+  const got = placeFilaments(wanted, !inUse)
+  filamentColors = got.colors
+  return got.numbers
+}
+
+/** Whether the part still has the triangles its pieces were counted from (edits and repairs change them). */
+const piecesFit = (pi: PartInfo) => !!pi.pieces?.length && pi.pieces.reduce((n, x) => n + x.count, 0) === pi.triangles
+
+/** Shows each piece of a multicolour part in its filament's colour. */
+function colorPieces(part: THREE.Object3D) {
+  const pi = info(part)
+  if (!piecesFit(pi) || pi.color || pi.role) return
+  const meshes: THREE.Mesh[] = []
+  part.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh)
+  })
+  if (meshes.length !== pi.pieces!.length) return
+  meshes.forEach((m, i) => {
+    const c = filamentColors[pi.pieces![i]!.filament - 1]
+    if (c && !Array.isArray(m.material)) (m.material as THREE.MeshStandardMaterial).color.set(c)
+  })
+}
+
+/** The filaments' colours changed: multicolour parts on every plate follow. */
+export function setFilamentColors(colors: string[]) {
+  filamentColors = colors
+  for (const doc of docs.values()) for (const p of partsOf(doc)) colorPieces(p)
+  viewer?.changed()
+}
+
+/** Puts what a slicer's 3MF says about a part onto the opened part, with filaments renumbered to Boaty's. */
+function takeImported(part: THREE.Group, from: ImportedPart, numbers: number[]) {
+  const pi = info(part)
+  const to = (n: number) => numbers[n - 1] ?? 1
+  if (from.role) {
+    pi.role = from.role
+    if (from.filament) pi.settings = { extruder: String(to(from.filament)) }
+    roleLook(part)
+    return
+  }
+  // Kept even for a part in one colour, so it shows that colour beside the others.
+  if (numbers.length > 1) pi.pieces = from.pieces.map((x) => ({ ...x, filament: to(x.filament) }))
+  if (Object.keys(from.paint).length) {
+    pi.paint = { ...from.paint }
+    if (pi.paint.color) pi.paint.color = pi.paint.color.map((v) => (v ? to(v) : 0))
+  }
+  if (Object.keys(from.codes).length) {
+    pi.paintedOn = pi.triangles
+    pi.codes = { ...from.codes }
+    if (pi.codes.color) pi.codes.color = Object.fromEntries(Object.entries(pi.codes.color).map(([t, c]) => [t, writePaint(mapPaint(readPaint(c)!, to))]))
+  }
+  colorPieces(part)
+}
+
+const importedOf = (o: THREE.Object3D) => {
+  const from = o.userData.imported as ImportedPart | undefined
+  delete o.userData.imported
+  return from
+}
+
 export async function openModelFile(file: ModelFile) {
   ws.error = null
   ws.notice = null
@@ -454,13 +572,18 @@ export async function openModelFile(file: ModelFile) {
   // Let the loading state paint before parsing blocks the thread.
   await new Promise((r) => setTimeout(r, 30))
   try {
-    const { root: obj, warnings } = await parseModel(file)
+    const { root: obj, warnings, filaments, plates } = await parseModel(file)
+    // A 3MF with several plates opens each as its own tab.
+    const several = !!plates && file.plate === undefined
+    if (several) file = { ...file, plate: 0 }
+    const title = plates ? `${file.name.replace(/\.3mf$/i, '')} · ${plates[file.plate ?? 0] ?? 'Plate'}.3mf` : file.name
+    const numbers = takeFilaments(filaments)
     const plate = new THREE.Group()
     // A 3MF with several objects (a saved plate) opens as that many parts, where they were.
     const objects = file.format === '3mf' ? obj.children.filter((c) => countTriangles(c) > 0) : []
     let part: THREE.Group
     let initialZ: number
-    if (objects.length > 1 && objects.length <= 200) {
+    if ((objects.length > 1 && objects.length <= 200) || objects.some((o) => o.userData.imported)) {
       obj.updateMatrixWorld(true)
       const all = new THREE.Box3().setFromObject(obj, true)
       const mid = all.getCenter(new THREE.Vector3())
@@ -472,6 +595,8 @@ export async function openModelFile(file: ModelFile) {
         const w = wrap(child, child.name || `${file.name} ${i + 1}`)
         w.wrapper.position.set(c.x - mid.x, c.y - mid.y, c.z - all.min.z)
         plate.add(w.wrapper)
+        const from = importedOf(child)
+        if (from) takeImported(w.wrapper, from, numbers)
         return w
       })
       part = parts[0]!.wrapper
@@ -496,7 +621,7 @@ export async function openModelFile(file: ModelFile) {
     })
     ws.models.push({
       id,
-      name: file.name,
+      name: title,
       format: file.format,
       size: file.size,
       sourceUrl: file.sourceUrl,
@@ -504,6 +629,15 @@ export async function openModelFile(file: ModelFile) {
       modified: false,
     })
     activate(id, true)
+    if (several) {
+      for (let i = 1; i < Math.min(plates!.length, MAX_PLATES); i++) await openModelFile({ ...file, plate: i })
+      activate(id, true)
+    }
+    const said = [
+      filaments ? `Opened with ${filaments.length} filaments. Check their materials under Filaments in the Slice panel.` : '',
+      several ? (plates!.length > MAX_PLATES ? `This file has ${plates!.length} plates; the first ${MAX_PLATES} are open, one per tab.` : `Its ${plates!.length} plates are open, one per tab.`) : '',
+    ].filter(Boolean)
+    if (said.length) ws.notice = { text: said.join(' ') }
   } catch (err) {
     ws.error = `Couldn't open ${file.name}: ${(err as Error).message}`
   } finally {
@@ -956,6 +1090,49 @@ export async function repairActive() {
       part.updateMatrixWorld(true)
       const { positions } = worldTriangles(part)
       if (!positions.length) continue
+      const pi = info(part)
+      const had = pi.triangles
+      if (piecesFit(pi) && pi.pieces!.length > 1) {
+        // Each colour on its own: together they would be fused into one.
+        const pieces = pi.pieces!.map((x) => ({ ...x }))
+        const inv = part.matrixWorld.clone().invert()
+        const group = new THREE.Group()
+        const meshes: THREE.Object3D[] = []
+        part.traverse((o) => void ((o as THREE.Mesh).isMesh && meshes.push(o)))
+        let at = 0
+        let total = 0
+        let mended = 0
+        for (const [i, piece] of pieces.entries()) {
+          const own = positions.slice(at * 9, (at + piece.count) * 9)
+          // A sound piece stays as it is.
+          const sound = !!meshes[i] && !(await runPrintCheck(meshes[i]!, { x: 1e6, y: 1e6, z: 1e6 }, [])).issues.some((x) => MENDS.has(x.code))
+          const { positions: fixed, summary } = sound ? { positions: own, summary: { trianglesBefore: piece.count, trianglesAfter: piece.count } } : await runRepair(own.slice())
+          if (!sound) mended++
+          if (!docs.has(id) || part.parent !== doc.wrapper) return
+          at += piece.count
+          total += summary.trianglesBefore
+          piece.count = summary.trianglesAfter
+          const geo = new THREE.BufferGeometry()
+          geo.setAttribute('position', new THREE.BufferAttribute(fixed, 3))
+          geo.applyMatrix4(inv)
+          geo.computeVertexNormals()
+          group.add(new THREE.Mesh(geo, defaultMaterial()))
+        }
+        repaired += total
+        const old = [...part.children]
+        if (before.parts.has(part)) for (const c of old) disposeTree(c)
+        else before.parts.set(part, { ...pi, children: old })
+        for (const c of old) part.remove(c)
+        part.add(group)
+        const kept = pieces.filter((x) => x.count > 0)
+        for (const [i, c] of [...group.children].entries()) if (!pieces[i]!.count) group.remove(c)
+        pi.pieces = kept
+        pi.triangles = kept.reduce((n, x) => n + x.count, 0)
+        pi.meshes = kept.length
+        colorPieces(part)
+        notes.push(mended ? `Repaired ${mended} of its ${pieces.length} colour pieces, each by itself, so they keep their filaments.${lostPaint(pi, had)}` : `Its ${pieces.length} colour pieces are sound; nothing needed repair.`)
+        continue
+      }
       const { positions: fixed, summary } = await runRepair(positions)
       repaired += summary.trianglesBefore
       if (!docs.has(id) || part.parent !== doc.wrapper) return
@@ -973,7 +1150,9 @@ export async function repairActive() {
       part.add(mesh)
       info(part).triangles = summary.trianglesAfter
       info(part).meshes = 1
-      notes.push(describeRepair(summary))
+      if (pi.pieces?.length === 1) pi.pieces = [{ ...pi.pieces[0]!, count: summary.trianglesAfter }]
+      colorPieces(part)
+      notes.push(describeRepair(summary) + lostPaint(pi, had))
     }
     noteTime({ what: 'repair', engine, model: ws.models.find((m) => m.id === id)?.name ?? '', triangles: repaired, total: (performance.now() - started) / 1000 })
     const names = partsOf(doc).map((p) => info(p).name)
@@ -1000,6 +1179,10 @@ export async function repairActive() {
   }
 }
 
+/** Paint is kept per triangle, so it can't follow a repair that changed them: say so while Undo is at hand. */
+const lostPaint = (pi: PartInfo, had: number) =>
+  pi.triangles !== had && (Object.values(pi.paint ?? {}).some((a) => a?.some((v) => v > 0)) || Object.keys(pi.codes ?? {}).length > 0) ? ' Its painted areas no longer fit and won’t print. Undo the repair to keep them.' : ''
+
 /** Puts back each model's mesh as it was loaded. */
 export function undoRepair() {
   const doc = activeDoc()
@@ -1013,6 +1196,8 @@ export function undoRepair() {
     for (const c of b.children) part.add(c)
     info(part).triangles = b.triangles
     info(part).meshes = b.meshes
+    if (b.pieces) info(part).pieces = b.pieces
+    colorPieces(part)
   }
   doc.warnings = before.warnings
   doc.beforeRepair = undefined
@@ -1180,13 +1365,24 @@ export async function addToPlate(file: ModelFile) {
   ws.loading = `Adding ${file.name}`
   await new Promise((r) => setTimeout(r, 30))
   try {
-    const { root: obj, warnings } = await parseModel(file)
-    const { wrapper: part } = wrap(obj, file.name)
+    const { root: obj, warnings, filaments } = await parseModel(file)
+    // A slicer's 3MF adds each of its models as its own part, colours kept.
+    const own = obj.children.filter((c) => c.userData.imported)
+    const numbers = takeFilaments(filaments)
+    const added = own.length ? own.map((c) => {
+      const from = importedOf(c)!
+      c.removeFromParent()
+      const { wrapper } = wrap(c, c.name || file.name)
+      takeImported(wrapper, from, numbers)
+      return wrapper
+    }) : [wrap(obj, file.name).wrapper]
     doc.warnings.push(...warnings.map((w) => `${file.name}: ${w}`))
     pushUndo(doc, 'Add to plate')
-    placeBeside(doc, part)
-    doc.wrapper.add(part)
-    doc.sel = part
+    for (const part of added) {
+      placeBeside(doc, part)
+      doc.wrapper.add(part)
+      doc.sel = part
+    }
     afterPlateChange(doc)
   } catch (err) {
     ws.error = `Couldn't add ${file.name}: ${(err as Error).message}`
@@ -1217,7 +1413,13 @@ export function duplicatePart(count = 1) {
       mesh.geometry = mesh.geometry.clone()
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => m.clone()) : mesh.material.clone()
     })
-    copy.userData = { ...info(doc.sel), name: copyName(doc, info(doc.sel).name) }
+    const src = info(doc.sel)
+    // Its own paint, so painting one doesn't change the other.
+    const own = {
+      ...(src.paint ? { paint: Object.fromEntries(Object.entries(src.paint).map(([k, a]) => [k, a!.slice()])) } : {}),
+      ...(src.codes ? { codes: Object.fromEntries(Object.entries(src.codes).map(([k, c]) => [k, { ...c }])) } : {}),
+    }
+    copy.userData = { ...src, name: copyName(doc, src.name), ...own }
     placeBeside(doc, copy)
     doc.wrapper.add(copy)
     doc.sel = copy
@@ -2019,6 +2221,7 @@ export function setPartRanges(ranges: SliceRange[]) {
 export function setPartFilament(n: number | null) {
   const part = activeDoc()?.sel
   if (!part) return
+  delete info(part).pieces
   if (n && n > 1) info(part).filament = Math.min(16, Math.round(n))
   else delete info(part).filament
   plateEdited()
@@ -2028,13 +2231,15 @@ export function setPartFilament(n: number | null) {
  * The plate as the slicer gets it: each printed model with its triangles (where they sit, bed at
  * z = 0), paint and settings; each modifier part goes with the model it overlaps most.
  */
-export function plateForSlicing(): { objects: SliceObject[]; orphans: string[] } | null {
+/** The active plate as separate objects. `lost` names parts whose colours no longer fit after an edit. */
+export function plateForSlicing(): { objects: SliceObject[]; orphans: string[]; lost: string[] } | null {
   const doc = activeDoc()
   if (!doc) return null
   doc.wrapper.updateMatrixWorld(true)
   const parts = partsOf(doc).filter((p) => p.visible)
   const models = parts.filter((p) => !info(p).role)
   const boxes = models.map((p) => new THREE.Box3().setFromObject(p, true))
+  const lost: string[] = []
   const objects: SliceObject[] = models.map((p) => {
     const tris = worldPositions(p)
     const n = tris.length / 9
@@ -2043,7 +2248,12 @@ export function plateForSlicing(): { objects: SliceObject[]; orphans: string[] }
     for (const [layer, arr] of Object.entries(pi.paint ?? {}) as [PaintLayer, Uint8Array | undefined][]) {
       if (arr instanceof Uint8Array && arr.length === n && arr.some((v) => v > 0)) paint[layer] = arr
     }
-    return { name: nameOf(p) || 'Part', tris, paint, filament: pi.filament, settings: pi.settings, ranges: pi.ranges, modifiers: [] }
+    const pieces = pi.pieces && pi.pieces.reduce((k, x) => k + x.count, 0) === n ? pi.pieces : undefined
+    const coded = !!pi.codes && Object.keys(pi.codes).length > 0
+    // Mirrored since: split triangles would come out turned, so they keep only their main colour.
+    const codes = coded && pi.paintedOn === n && p.matrixWorld.determinant() > 0 ? pi.codes : undefined
+    if ((pi.pieces && !pieces) || (coded && pi.paintedOn !== n)) lost.push(nameOf(p) || 'Part')
+    return { name: nameOf(p) || 'Part', tris, paint, filament: pi.filament, pieces, codes, settings: pi.settings, ranges: pi.ranges, modifiers: [] }
   })
   const orphans: string[] = []
   for (const h of parts.filter((p) => info(p).role)) {
@@ -2066,7 +2276,7 @@ export function plateForSlicing(): { objects: SliceObject[]; orphans: string[] }
     }
     objects[best]!.modifiers!.push({ name: info(h).name, kind: info(h).role!, tris: worldPositions(h), settings: info(h).settings ?? {} })
   }
-  return { objects, orphans }
+  return { objects, orphans, lost }
 }
 
 
@@ -2080,6 +2290,8 @@ export interface PartMeta {
   settings?: Record<string, string>
   ranges?: SliceRange[]
   filament?: number
+  pieces?: SlicePiece[]
+  codes?: PaintCodes
   /** Paint layers as base64 bytes, one per triangle. */
   paint?: Partial<Record<PaintLayer, string>>
 }
@@ -2103,7 +2315,7 @@ export function plateProject(id: string): { name: string; model: Uint8Array; par
     const pi = info(p)
     const paint: PartMeta['paint'] = {}
     for (const [k, a] of Object.entries(pi.paint ?? {})) if (a instanceof Uint8Array && a.some((v) => v > 0)) paint[k as PaintLayer] = toB64(a)
-    return { name: pi.name, color: pi.color, role: pi.role, settings: pi.settings, ranges: pi.ranges, filament: pi.filament, paint }
+    return { name: pi.name, color: pi.color, role: pi.role, settings: pi.settings, ranges: pi.ranges, filament: pi.filament, pieces: piecesFit(pi) ? pi.pieces : undefined, codes: pi.paintedOn === pi.triangles ? pi.codes : undefined, paint }
   })
   return { name: meta.name, model, parts: metas }
 }
@@ -2127,6 +2339,26 @@ export async function openProjectPlate(name: string, model: Uint8Array, metas: P
     if (Array.isArray(m.ranges)) pi.ranges = m.ranges.filter((r) => r && Number.isFinite(r.from) && Number.isFinite(r.to) && r.to > r.from && r.settings && typeof r.settings === 'object')
     if (Number.isInteger(m.filament) && m.filament! >= 1 && m.filament! <= 16) pi.filament = m.filament
     const tris = worldPositions(p).length / 9
+    const pieces = Array.isArray(m.pieces) ? m.pieces.filter((x) => x && Number.isInteger(x.count) && x.count > 0 && Number.isInteger(x.filament) && x.filament >= 1 && x.filament <= 16).map((x) => ({ name: String(x.name ?? '').slice(0, 120), count: x.count, filament: x.filament })) : []
+    if (pieces.length && pieces.reduce((n, x) => n + x.count, 0) === tris) {
+      pi.pieces = pieces
+      // Back to a mesh for each piece, so each shows its colour.
+      const inv = p.matrixWorld.clone().invert()
+      const v = new THREE.Vector3()
+      const local = worldPositions(p)
+      for (let k = 0; k < local.length; k += 3) v.fromArray(local, k).applyMatrix4(inv).toArray(local, k)
+      for (const c of [...p.children]) {
+        p.remove(c)
+        disposeTree(c)
+      }
+      p.add(pieceMeshes(local, pieces))
+      pi.meshes = pieces.length
+    }
+    const codes = cleanCodes(m.codes, tris)
+    if (codes) {
+      pi.codes = codes
+      pi.paintedOn = tris
+    }
     for (const [k, b64] of Object.entries(m.paint ?? {})) {
       if (!['supports', 'seam', 'color'].includes(k) || typeof b64 !== 'string') continue
       try {

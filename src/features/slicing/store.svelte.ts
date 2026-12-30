@@ -24,11 +24,11 @@ import { fitsMachine, madeFor, saneOverrides } from '../../../electron/slicing/p
 import { withQuality, type QualityContext, type QualityId } from '../../../electron/slicing/quality'
 import { withAdhesion, type AdhesionContext, type AdhesionId } from '../../../electron/slicing/adhesion'
 import { parseGcodeInWorker } from '../../engine/gcode/runParse'
-import { baseMaterial, cleanMulticolor, colorSetup, matchSlots, MAX_SLOTS, SLOT_COLORS, slotsOf } from '../../../electron/slicing/multicolor'
+import { baseMaterial, cleanMulticolor, colorDistance, colorSetup, matchSlots, MAX_SLOTS, SLOT_COLORS, slotsOf } from '../../../electron/slicing/multicolor'
 import { printCost } from '../../app/costs.svelte'
 import { recordPrint } from '../history/history.svelte'
 import { useFilament } from '../workshop/workshop.svelte'
-import { activeModel, exportActive, getViewer, onModelChange, plateForSlicing, setBed, ws } from '../workspace/store.svelte'
+import { activeModel, exportActive, getViewer, onModelChange, plateForSlicing, setBed, onFilaments, setFilamentColors, ws } from '../workspace/store.svelte'
 import { startUsbPrint } from './usb.svelte'
 import { resin } from './resin.svelte'
 
@@ -430,8 +430,34 @@ export const colorsOf = (): FilamentSlot[] => slotsOf(sl.settings)
 /** How the chosen printer changes filament. */
 export const setupOf = (resolved: Record<string, string>) => colorSetup(resolved, sl.settings.machine, sl.settings.multicolor)
 
+/** A filament preset of this material for the chosen printer, or the main one. */
+const presetFor = (material: string) => {
+  const main = sl.settings.filament
+  // No printer yet: they follow whatever is chosen for the first filament, or a generic one of another material.
+  if (!main) return /PLA/i.test(material) || !material ? '' : (sl.catalog?.filaments.find((f) => f.name === `Generic ${baseMaterial(material)} @System`)?.name ?? '')
+  if (!material || baseMaterial(main) === baseMaterial(material)) return main
+  const fits = (sl.catalog?.filaments ?? []).filter((f) => madeForThis(f) && baseMaterial(f.name) === baseMaterial(material))
+  return (fits.find((f) => /generic/i.test(f.name)) ?? fits[0])?.name ?? main
+}
+
+onFilaments((wanted, fresh) => {
+  const list = fresh ? [] : colorsOf()
+  const numbers = wanted.map((w) => {
+    let i = list.findIndex((s) => colorDistance(s.color, w.color) < 25 && (!w.material || baseMaterial(s.filament) === baseMaterial(presetFor(w.material))))
+    if (fresh) i = -1
+    if (i < 0 && list.length < MAX_SLOTS) i = list.push({ filament: list.length ? presetFor(w.material) : sl.settings.filament, color: w.color }) - 1
+    // No room left: the nearest colour there is.
+    if (i < 0) i = list.reduce((b, s, k) => (colorDistance(s.color, w.color) < colorDistance(list[b]!.color, w.color) ? k : b), 0)
+    return i + 1
+  })
+  sl.settings.slots = list
+  persist()
+  return { numbers, colors: list.map((s) => s.color) }
+})
+
 function changedSlots() {
   persist()
+  setFilamentColors(colorsOf().map((s) => s.color))
   if (sl.result) sl.stale = true
 }
 
@@ -617,13 +643,17 @@ export async function slice() {
   sl.slicing = true
   sl.sliceStarted = Date.now()
   try {
-    sl.sliceNotes = plate.orphans.map((n) => `${n} doesn’t overlap any model, so it was left out.`)
+    sl.sliceNotes = [
+      ...plate.orphans.map((n) => `${n} doesn’t overlap any model, so it was left out.`),
+      ...plate.lost.map((n) => `${n} was repaired or changed after opening, so some of its colours no longer fit and were left out. Undo the change, or paint it again.`),
+    ]
     const actions = $state.snapshot(layerActionsOf(meta.id)) as LayerAction[]
     const res = await window.api.engine.slice({ name: meta.name, objects: plate.objects, layerActions: actions, settings: $state.snapshot(sl.settings) })
     if (!res.ok) {
       sl.error = res.error ?? 'Slicing failed.'
       return
     }
+    if (res.renumbered) sl.sliceNotes.push(`This plate’s filaments ${res.renumbered.join(', ')} print as 1 to ${res.renumbered.length}, to fit the printer’s slots.`)
     sl.result = res
     sl.resultFor = meta.id
     sl.resultSettings = $state.snapshot(sl.settings) as SliceSettings

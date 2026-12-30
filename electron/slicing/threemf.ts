@@ -4,6 +4,7 @@
 // per-object settings in projects from other programs). Pure (no Electron), so it runs in tests.
 import type { PaintLayer, SliceObject } from '../../src/types/slicing'
 import { writeZip } from '../zip.ts'
+import { cleanCodes, mapPaint, paintStates, readPaint, writePaint } from '../../src/engine/paintCode.ts'
 
 /** Triangle attribute the engine reads for each paint layer. */
 const PAINT_ATTR: Record<PaintLayer, string> = {
@@ -50,6 +51,9 @@ interface Volume {
   type: keyof typeof SUBTYPE
   tris: Float32Array
   paint?: SliceObject['paint']
+  codes?: SliceObject['codes']
+  /** The first triangle's number in the object, which `paint` and `codes` count from. */
+  from?: number
   settings: [string, string][]
 }
 
@@ -84,15 +88,36 @@ function meshXml(v: Volume, cx: number, cy: number): string {
       ids.push(id)
     }
     let attrs = ''
-    if (v.paint) {
+    if (v.paint || v.codes) {
+      const at = t + (v.from ?? 0)
       for (const layer of Object.keys(PAINT_ATTR) as PaintLayer[]) {
-        const code = paintCode(v.paint[layer]?.[t] ?? 0)
+        const code = v.codes?.[layer]?.[at] ?? paintCode(v.paint?.[layer]?.[at] ?? 0)
         if (code) attrs += ` ${PAINT_ATTR[layer]}="${code}"`
       }
     }
     tris.push(`<triangle v1="${ids[0]}" v2="${ids[1]}" v3="${ids[2]}"${attrs}/>`)
   }
   return `<mesh><vertices>${verts.join('')}</vertices><triangles>${tris.join('')}</triangles></mesh>`
+}
+
+/** The object's own volumes: one, or one for each piece with its own filament. */
+function solidVolumes(o: SliceObject): Volume[] {
+  if (!o.pieces?.length) return [{ name: o.name, type: 'part', tris: o.tris, paint: o.paint, codes: o.codes, settings: [] }]
+  let from = 0
+  return o.pieces.map((p) => {
+    const v: Volume = { name: p.name || o.name, type: 'part', tris: o.tris.subarray(from * 9, (from + p.count) * 9), paint: o.paint, codes: o.codes, from, settings: [['extruder', String(p.filament)]] }
+    from += p.count
+    return v
+  })
+}
+
+/** Every filament number an object prints with. */
+function filamentsOf(o: SliceObject): Set<number> {
+  const seen = new Set<number>(o.pieces?.length ? o.pieces.map((p) => p.filament) : [o.filament ?? 1])
+  if (o.paint?.color) for (const v of new Set(o.paint.color)) if (v) seen.add(v)
+  for (const code of new Set(Object.values(o.codes?.color ?? {}))) for (const v of paintStates(readPaint(code) ?? 0).used) seen.add(v)
+  for (const x of [...(o.modifiers ?? []), ...(o.ranges ?? [])]) if (Number(x.settings.extruder) > 0) seen.add(Number(x.settings.extruder))
+  return seen
 }
 
 /**
@@ -109,7 +134,7 @@ export function buildProject3mf(objects: SliceObject[], offset: [number, number]
   let nextId = 1
   objects.forEach((o, oi) => {
     const volumes: Volume[] = [
-      { name: o.name, type: 'part', tris: o.tris, paint: o.paint, settings: [] },
+      ...solidVolumes(o),
       ...(o.modifiers ?? [])
         .filter((m) => m.tris.length >= 9)
         .map((m) => ({ name: m.name, type: m.kind, tris: m.tris, settings: cleanSettings(m.settings) })),
@@ -141,7 +166,7 @@ export function buildProject3mf(objects: SliceObject[], offset: [number, number]
     config.push(
       ` <object id="${objId}">`,
       `  <metadata key="name" value="${esc(o.name)}"/>`,
-      `  <metadata key="extruder" value="${Math.max(1, Math.round(o.filament ?? 1))}"/>`,
+      `  <metadata key="extruder" value="${Math.max(1, Math.round(o.pieces?.[0]?.filament ?? o.filament ?? 1))}"/>`,
       ...cleanSettings(o.settings).map(([k, v]) => `  <metadata key="${k}" value="${esc(v)}"/>`),
       ...volumes.flatMap((v, i) => [
         `  <part id="${partIds[i]}" subtype="${SUBTYPE[v.type]}">`,
@@ -215,10 +240,13 @@ export function validObjects(raw: unknown): SliceObject[] | null {
     )
     for (const m of modifiers) total += m.tris.length / 9
     if (total > MAX_TRIANGLES) return null
+    const pieces = (Array.isArray(o.pieces) ? o.pieces : []).filter((p) => p && Number.isInteger(p.count) && p.count > 0 && Number.isInteger(p.filament) && p.filament >= 1 && p.filament <= 16)
     out.push({
       name: String(o.name ?? 'Part').slice(0, 120),
       tris: o.tris,
       paint,
+      ...(pieces.length && pieces.length <= 2000 && pieces.reduce((k, p) => k + p.count, 0) === n ? { pieces: pieces.map((p) => ({ name: String(p.name ?? '').slice(0, 120), count: p.count, filament: p.filament })) } : {}),
+      codes: cleanCodes(o.codes, n),
       filament: Number.isInteger(o.filament) && o.filament! >= 1 && o.filament! <= 16 ? o.filament : undefined,
       settings: Object.fromEntries(cleanSettings(o.settings)),
       modifiers: modifiers.map((m) => ({ name: String(m.name ?? 'Modifier').slice(0, 120), kind: m.kind, tris: m.tris, settings: Object.fromEntries(cleanSettings(m.settings)) })),
@@ -245,24 +273,31 @@ export function bedPolygon(s: Record<string, string>): [number, number] | null {
 
 /** Highest filament number the plate uses (painted colours included). */
 export function maxFilament(o: SliceObject): number {
-  let m = o.filament ?? 1
-  const c = o.paint?.color
-  if (c) for (const v of c) if (v > m) m = v
-  for (const r of o.ranges ?? []) {
-    const e = Number(r.settings.extruder)
-    if (e > m) m = e
-  }
-  return Math.min(16, m)
+  return Math.min(16, Math.max(1, ...filamentsOf(o)))
 }
+
+/** The same plate with its filaments numbered 1, 2, 3… in the order of `used`. */
+export function renumber(objects: SliceObject[], used: number[]): SliceObject[] {
+  const to = (n: number) => Math.max(1, used.indexOf(n) + 1)
+  const settings = (s: Record<string, string>) => (Number(s.extruder) > 0 ? { ...s, extruder: String(to(Number(s.extruder))) } : s)
+  return objects.map((o) => ({
+    ...o,
+    filament: to(o.filament ?? 1),
+    ...(o.pieces ? { pieces: o.pieces.map((p) => ({ ...p, filament: to(p.filament) })) } : {}),
+    ...(o.paint?.color ? { paint: { ...o.paint, color: o.paint.color.map((v) => (v ? to(v) : 0)) } } : {}),
+    ...(o.codes?.color ? { codes: { ...o.codes, color: Object.fromEntries(Object.entries(o.codes.color).map(([t, c]) => [t, writePaint(mapPaint(readPaint(c)!, to))])) } } : {}),
+    modifiers: o.modifiers?.map((m) => ({ ...m, settings: settings(m.settings) })),
+    ranges: o.ranges?.map((r) => ({ ...r, settings: settings(r.settings) })),
+  }))
+}
+
+/** The filament numbers a plate prints with, lowest first. */
+export const filamentList = (objects: SliceObject[]) => [...new Set(objects.flatMap((o) => [...filamentsOf(o)]))].sort((a, b) => a - b)
 
 /** How many different filaments the plate prints with. */
 export function filamentsUsed(objects: SliceObject[]): number {
   const seen = new Set<number>()
-  for (const o of objects) {
-    seen.add(o.filament ?? 1)
-    if (o.paint?.color) for (const v of new Set(o.paint.color)) if (v) seen.add(v)
-    for (const x of [...(o.modifiers ?? []), ...(o.ranges ?? [])]) if (Number(x.settings.extruder) > 0) seen.add(Number(x.settings.extruder))
-  }
+  for (const o of objects) for (const v of filamentsOf(o)) seen.add(v)
   return seen.size
 }
 
@@ -270,5 +305,5 @@ export function filamentsUsed(objects: SliceObject[]): number {
 export function wantsPaintedSupportOnly(objects: SliceObject[], overrides: { supports?: string; extra?: Record<string, string> }, presetSupports: boolean): boolean {
   const off = overrides.supports === 'off' || (overrides.supports === undefined && (overrides.extra?.enable_support ?? (presetSupports ? '1' : '0')) !== '1')
   if (!off) return false
-  return objects.some((o) => o.paint?.supports?.some((v) => v === 1) || o.modifiers?.some((m) => m.kind === 'support-enforcer'))
+  return objects.some((o) => o.paint?.supports?.some((v) => v === 1) || Object.values(o.codes?.supports ?? {}).some((c) => paintStates(readPaint(c) ?? 0).used.has(1)) || o.modifiers?.some((m) => m.kind === 'support-enforcer'))
 }
