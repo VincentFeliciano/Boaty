@@ -4,10 +4,12 @@ import { digestHeader } from './digest'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { ffSend, ffStatus, ffTest, type FlashforgeTarget } from './flashforge'
+import { ffMappings, ffSend, ffSlots, ffStatus, ffTest, type FlashforgeTarget } from './flashforge'
 import { printFileFor } from './slicing/engine'
 import { sdcpStart, sdcpStatus, sdcpTest, sdcpUpload } from './sdcp'
-import type { PrinterInfo, PrinterInput, PrinterKind, PrinterState, PrinterStatus, PrinterTestResult, PrintObjects, SendResult } from '../src/types/slicing'
+import type { PrinterFilament, SlotMatch, PrinterInfo, PrinterInput, PrinterKind, PrinterState, PrinterStatus, PrinterTestResult, PrintObjects, SendResult } from '../src/types/slicing'
+import { summarizeGcode } from './slicing/presets'
+import { matchSlots } from './slicing/multicolor'
 
 /**
  * Printers on the local network. Boaty talks to them only at the address the user typed.
@@ -130,8 +132,14 @@ export async function testPrinter(id: string): Promise<PrinterTestResult> {
   }
 }
 
+/** What is loaded in a printer's filament unit, or null when it has none Boaty can read. */
+export async function printerSlots(id: string): Promise<PrinterFilament[] | null> {
+  const p = find(id)
+  return p.kind === 'flashforge' ? ffSlots(ff(p)) : null
+}
+
 /** Uploads a G-code file and, if asked, starts printing it. */
-export async function sendToPrinter(id: string, gcodePath: string, start: boolean): Promise<SendResult> {
+export async function sendToPrinter(id: string, gcodePath: string, start: boolean, slots?: SlotMatch[]): Promise<SendResult> {
   try {
     const p = find(id)
     if (p.kind === 'elegoo') throw new Error(`${p.name} is a resin printer. Switch Slice to Resin and send the .goo file from there.`)
@@ -141,7 +149,14 @@ export async function sendToPrinter(id: string, gcodePath: string, start: boolea
       // The slice must be made for a Flashforge (it refuses otherwise, saying why). Older models get
       // a .gx file (G-code with a header and preview); the Klipper ones take the .gcode as it is.
       const file = await printFileFor(gcodePath, 'flashforge')
-      const stored = await ffSend(ff(p), file.name.replace(/[^\w.\- ]+/g, '_'), file.data ?? data, start, UPLOAD_TIMEOUT_MS)
+      let colors: ReturnType<typeof ffMappings> = []
+      const tools = summarizeGcode(data.toString('latin1')).filaments
+      if (tools) {
+        const loaded = await ffSlots(ff(p))
+        const match = slots ?? (loaded ? matchSlots(tools.map((f, id) => ({ id, material: f.material, color: f.color, grams: f.grams })).filter((f) => f.grams === null || f.grams > 0), loaded) : null)
+        if (loaded && match) colors = ffMappings(match, tools, loaded)
+      }
+      const stored = await ffSend(ff(p), file.name.replace(/[^\w.\- ]+/g, '_'), file.data ?? data, start, UPLOAD_TIMEOUT_MS, colors)
       return { ok: true, detail: start ? `Sent ${stored} to ${p.name} and started the print.` : `Uploaded ${stored} to ${p.name}. Start it from the printer’s screen.` }
     }
     if (p.kind === 'octoprint') {

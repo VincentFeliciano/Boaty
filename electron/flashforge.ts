@@ -6,7 +6,7 @@
 // - Text commands on TCP port 8899 (Adventurer 3 / 4, Finder, Guider and older): "~M115\r\n" and so
 //   on, each answered with lines ending in "ok". A file is sent as raw bytes after ~M28.
 import { connect, type Socket } from 'node:net'
-import type { PrinterState, PrinterStatus } from '../src/types/slicing'
+import type { FilamentUse, PrinterFilament, SlotMatch, PrinterState, PrinterStatus } from '../src/types/slicing'
 
 export const FF_HTTP_PORT = 8898
 export const FF_TCP_PORT = 8899
@@ -42,6 +42,8 @@ interface FfDetail {
   firmwareVersion?: string
   pid?: string | number
   errorCode?: string
+  hasMatlStation?: boolean
+  matlStationInfo?: { slotCnt?: number; slotInfos?: { slotId?: number; hasFilament?: boolean; materialName?: string; materialColor?: string }[] }
 }
 
 function httpError(t: FlashforgeTarget, code: number, message?: string): Error {
@@ -298,14 +300,48 @@ export async function ffStatus(t: FlashforgeTarget, timeoutMs: number): Promise<
   })
 }
 
+const AD5X = 0x38
+const hexColor = (c: unknown) => (typeof c === 'string' && /^#?[0-9a-f]{6}/i.test(c) ? `#${c.replace('#', '').slice(0, 6).toUpperCase()}` : '#FFFFFF')
+
+/** What is loaded in the printer's filament unit (AD5X), or null for printers without one. */
+export async function ffSlots(t: FlashforgeTarget): Promise<PrinterFilament[] | null> {
+  if (!usesHttp(t)) return null
+  const d = await httpDetail(t, 8000)
+  const list = d.matlStationInfo?.slotInfos
+  if (pidOf(d) !== AD5X || d.hasMatlStation === false || !Array.isArray(list)) return null
+  return list
+    .filter((s) => Number.isInteger(s?.slotId) && s.slotId! >= 1 && s.slotId! <= 4)
+    .map((s) => ({ id: s.slotId!, material: String(s.materialName ?? '').slice(0, 40), color: hexColor(s.materialColor), loaded: s.hasFilament !== false }))
+}
+
+/** One colour of a print and the slot that feeds it, as the printer wants it. */
+export interface FfMapping {
+  toolId: number
+  slotId: number
+  materialName: string
+  toolMaterialColor: string
+  slotMaterialColor: string
+}
+
+/** Checks a slot choice against the slice and what is loaded. Throws, saying what is wrong. */
+export function ffMappings(match: SlotMatch[], tools: FilamentUse[], slots: PrinterFilament[]): FfMapping[] {
+  return match.map((m) => {
+    const tool = tools[m.tool]
+    const slot = slots.find((s) => s.id === m.slot)
+    if (!tool || m.tool > 3) throw new Error('The AD5X prints up to four colours.')
+    if (!slot || slot.loaded === false) throw new Error(`Choose a loaded slot for filament ${m.tool + 1}.`)
+    return { toolId: m.tool, slotId: slot.id, materialName: slot.material || tool.material, toolMaterialColor: hexColor(tool.color), slotMaterialColor: slot.color }
+  })
+}
+
 /** Uploads G-code and, if asked, starts it. Returns the name the printer stored it under. */
-export async function ffSend(t: FlashforgeTarget, fileName: string, data: Buffer, start: boolean, timeoutMs: number): Promise<string> {
+export async function ffSend(t: FlashforgeTarget, fileName: string, data: Buffer, start: boolean, timeoutMs: number, colors: FfMapping[] = []): Promise<string> {
   const name = ffFileName(fileName)
   if (usesHttp(t)) {
     // Checks the login first, so a wrong code doesn't wait for the whole upload.
     const d = await httpDetail(t, 8000)
     if (start && ffHttpState(String(d.status ?? '')) === 'printing') throw new Error(`${t.name} is busy printing. Wait for it to finish, or send without starting.`)
-    const ad5x = pidOf(d) === 0x38
+    const ad5x = pidOf(d) === AD5X
     const headers: Record<string, string> = {
       serialNumber: t.serial!,
       checkCode: t.checkCode!,
@@ -313,7 +349,7 @@ export async function ffSend(t: FlashforgeTarget, fileName: string, data: Buffer
       printNow: start ? 'true' : 'false',
       levelingBeforePrint: 'true',
     }
-    if (ad5x) Object.assign(headers, { flowCalibration: 'false', firstLayerInspection: 'false', timeLapseVideo: 'false', useMatlStation: 'false', gcodeToolCnt: '0', materialMappings: 'W10=' })
+    if (ad5x) Object.assign(headers, { flowCalibration: 'false', firstLayerInspection: 'false', timeLapseVideo: 'false', useMatlStation: colors.length ? 'true' : 'false', gcodeToolCnt: String(colors.length), materialMappings: Buffer.from(JSON.stringify(colors)).toString('base64') })
     const form = new FormData()
     form.append('gcodeFile', new Blob([new Uint8Array(data)], { type: 'application/octet-stream' }), name)
     await httpCall(t, '/uploadGcode', { method: 'POST', headers, body: form }, timeoutMs)

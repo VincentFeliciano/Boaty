@@ -5,7 +5,9 @@
   import { fmtBytes } from '../../app/format'
   import { isFdmKind } from '../../types/slicing'
   import type { PresetRef, SliceOverrides, SupportMode } from '../../types/slicing'
-  import { fitsMachine, OVERRIDE_LIMITS, overrideProblem } from '../../../electron/slicing/presets'
+  import { OVERRIDE_LIMITS, overrideProblem } from '../../../electron/slicing/presets'
+  import Filaments from './Filaments.svelte'
+  import SlotMap from './SlotMap.svelte'
   import PrinterManager from './PrinterManager.svelte'
   import PartSettings from './PartSettings.svelte'
   import QualityPanel from './QualityPanel.svelte'
@@ -30,6 +32,8 @@
     installEngine,
     loadCatalog,
     machineRef,
+    madeForThis,
+    setupOf,
     addToQueue,
     openGcodeFile,
     openPrinterEditor,
@@ -78,12 +82,11 @@
 
   function options(list: PresetRef[] | undefined, selected: string) {
     if (!list) return { fit: [] as PresetRef[], other: [] as PresetRef[] }
-    const fit = list.filter((p) => fitsMachine(p, machine))
-    const other = sl.showAll ? list.filter((p) => !fitsMachine(p, machine)) : list.filter((p) => p.name === selected && !fitsMachine(p, machine))
+    const fit = list.filter(madeForThis)
+    const other = sl.showAll ? list.filter((p) => !madeForThis(p)) : list.filter((p) => p.name === selected && !madeForThis(p))
     return { fit, other }
   }
   const procs = $derived(options(catalog?.processes, sl.settings.process))
-  const fils = $derived(options(catalog?.filaments, sl.settings.filament))
 
   const foundSources = $derived(sl.candidates.filter((c) => c.found))
   const fdmPrinters = $derived(sl.printers.filter((p) => isFdmKind(p.kind)))
@@ -348,17 +351,10 @@
               {/if}
             </select>
           </label>
-          <label class="field">
-            <span>Filament</span>
-            <select value={sl.settings.filament} disabled={!machine} onchange={(e) => setPreset('filament', e.currentTarget.value)}>
-              {#each fils.fit as p}<option value={p.name}>{p.name}</option>{/each}
-              {#if fils.other.length}
-                <optgroup label="Made for other printers">
-                  {#each fils.other as p}<option value={p.name}>{p.name}</option>{/each}
-                </optgroup>
-              {/if}
-            </select>
-          </label>
+          {#if machine && sl.defaults.machine === machine.name && sl.defaults.process && procs.other.some((p) => p.name === sl.settings.process)}
+            <p class="hint small">This process was made for another printer, so its speeds and line widths may not suit the {machine.name}. <button class="link" onclick={() => setPreset('process', sl.defaults.process!)}>Use {sl.defaults.process}</button></p>
+          {/if}
+          <Filaments {presetVals} />
           <label class="check">
             <input type="checkbox" checked={sl.showAll} onchange={(e) => (sl.showAll = e.currentTarget.checked)} />
             Show presets made for other printers
@@ -600,6 +596,15 @@
               <span class="k">Cost</span><span class="v mono">{fmtMoney(printCost('fdm', summary.filamentG, summary.printSeconds)?.total)}</span>
             </div>
           </div>
+          {#if summary.filaments}
+            <div class="colors">
+              {#each summary.filaments as f, i}
+                {#if f.grams === null || f.grams > 0}<span title="Filament {i + 1}{f.nozzle ? `, nozzle ${f.nozzle}` : ''}"><i style:background={f.color}></i>{i + 1} · {f.material}{f.grams !== null ? ` · ${f.grams.toFixed(1)} g` : ''}</span>{/if}
+              {/each}
+            </div>
+            <p class="hint small">{summary.changes ?? 0} colour change{summary.changes === 1 ? '' : 's'}{summary.towerG ? `. ${summary.towerG.toFixed(1)} g goes into the purge tower` : ''}.</p>
+            {#if !sl.external && setupOf(presetVals).kind === 'hand' && (summary.changes ?? 0) > 10}<p class="hint small warn-text">You would swap the filament by hand {summary.changes} times. Paint fewer layers, or only the top, to bring that down.</p>{/if}
+          {/if}
           <SliceCompare />
           {#if spool}
             {@const left = spoolLeft(spool)}
@@ -664,6 +669,7 @@
                 Start printing after upload
               </label>
             {/if}
+            {#if summary.filaments && printer?.kind === 'flashforge'}<SlotMap printerId={printer.id} />{/if}
             <button class="primary wide" disabled={sl.sending || usbActive() || sl.stale} onclick={() => { if (printer) choosePrinter(printer.id); sendToPrinter() }}>
               {#if sl.sending}<span class="spinner"></span>{:else}<Icon name={printer?.kind === 'serial' ? 'usb' : 'send'} size={15} />{/if}
               {printer?.kind === 'serial' ? 'Print over USB' : sl.startPrint ? 'Send & print' : 'Upload'}
@@ -751,6 +757,24 @@
 {/if}
 
 <style>
+  .colors {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .colors span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .colors i {
+    width: 11px;
+    height: 11px;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+  }
   .why {
     margin: 12px 0 0;
     padding: 8px 10px;

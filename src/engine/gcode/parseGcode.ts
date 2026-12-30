@@ -25,6 +25,8 @@ export interface GcodePreview {
   fanOf: Uint8Array
   /** Per segment: nozzle target temperature (°C). */
   tempOf: Float32Array
+  /** Per segment: which filament prints it, from 0. */
+  toolOf: Uint8Array
   /** Per layer: estimated time (s) from move lengths and feedrates (no acceleration). */
   layerTime: Float32Array
   min: [number, number, number]
@@ -132,6 +134,8 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
   const eRates = new Singles()
   const fans = new Bytes()
   const temps = new Singles()
+  const tools = new Bytes()
+  let tool = 0
   const travelBefore: number[] = []
   const layerTime: number[] = []
   let timeAcc = 0
@@ -215,6 +219,7 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
     eRates.push(t > 1e-9 ? de / t : 0)
     fans.push(fan)
     temps.push(temp)
+    tools.push(tool)
     // Bounds cover the print itself; start/end sequences (purge lines) only count if nothing else does.
     const name = features[feature]
     if (name === 'Custom' || name === 'Other') {
@@ -252,6 +257,10 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
       else if (c.startsWith('filament_diameter =')) {
         const d = parseFloat(c.slice(19))
         if (d > 0.5 && d < 5) filamentDia = d
+      }
+      else if (c.startsWith('Boaty: filament ') || c.startsWith('Boaty: first filament ')) {
+        const n = parseInt(c.replace(/^\D+/, ''), 10)
+        if (n >= 1 && n <= 16) tool = n - 1
       }
       else if (c.startsWith('TYPE:')) setFeature(c.slice(5))
       continue
@@ -317,6 +326,10 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
       x = nx
       y = ny
       z = nz
+    } else if (/^T\d+$/.test(cmd)) {
+      // Higher numbers are the printer's own (Bambu's T1000 and T255), not filaments.
+      const n = Number(cmd.slice(1))
+      if (n < 16) tool = n
     } else if (cmd === 'G90') absXYZ = true
     else if (cmd === 'G91') absXYZ = false
     else if (cmd === 'M82') absE = true
@@ -369,6 +382,7 @@ export function parseGcode(text: string, opts: { arcStepDeg?: number } = {}): Gc
     flowOf,
     fanOf: fans.done(),
     tempOf: temps.done(),
+    toolOf: tools.done(),
     layerTime: Float32Array.from(layerTime),
     min: min[0] !== Infinity ? min : fallbackMin[0] !== Infinity ? fallbackMin : [0, 0, 0],
     max: max[0] !== -Infinity ? max : fallbackMax[0] !== -Infinity ? fallbackMax : [0, 0, 0],

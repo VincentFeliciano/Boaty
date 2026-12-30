@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte'
-  import {
+  import { colorsOf,
     COLOR_MODES,
     PLAY_SPEEDS,
     RAMP_CSS,
@@ -92,6 +92,10 @@
         <i class="bar" style:background={RAMP_CSS}></i>
         <span>{fmt(p.scale.max)} {p.scale.unit}</span>
       </span>
+    {:else if p.colorMode === 'filament'}
+      {#each sl.result?.summary?.filaments ?? colorsOf() as f, i}
+        <span class="item"><i style:background={f.color}></i>Filament {i + 1}</span>
+      {/each}
     {:else}
       {#each p.features as f}
         <span class="item"><i style:background={f.color} style:box-shadow={`0 0 6px ${f.color}`}></i>{f.name}</span>

@@ -5,11 +5,10 @@ import * as THREE from 'three'
 import type { SurfaceHit } from '../../engine/three/viewer'
 import { worldTriangles } from '../../engine/geometry/runPrintCheck'
 import type { PaintLayer } from '../../types/slicing'
+import { colorsOf } from '../slicing/store.svelte'
 import { activeParts, getViewer, onModelChange, partInfo, plateEdited, ws } from './store.svelte'
 
-const FILAMENT_COLORS = ['#e8e8e8', '#e04848', '#3b82f6', '#22c55e']
-
-export const PAINT_LAYERS: { id: PaintLayer; label: string; values: { v: number; label: string; color: string; title: string }[] }[] = [
+const PAINT_BASE: { id: PaintLayer; label: string; values: { v: number; label: string; color: string; title: string }[] }[] = [
   {
     id: 'supports',
     label: 'Supports',
@@ -29,9 +28,13 @@ export const PAINT_LAYERS: { id: PaintLayer; label: string; values: { v: number;
   {
     id: 'color',
     label: 'Colour',
-    values: [1, 2, 3, 4].map((n) => ({ v: n, label: `Filament ${n}`, color: FILAMENT_COLORS[n - 1]!, title: `Print this area with filament ${n} (printers with several filaments)` })),
+    values: [],
   },
 ]
+
+/** What can be painted. Colours are the filaments set up in the Slice panel. */
+export const paintLayers = () =>
+  PAINT_BASE.map((l) => (l.id === 'color' ? { ...l, values: colorsOf().map((s, i) => ({ v: i + 1, label: `${i + 1}`, color: s.color, title: `Print this area with filament ${i + 1} (${s.filament})` })) } : l))
 
 export const paint = $state({
   layer: 'supports' as PaintLayer,
@@ -46,7 +49,7 @@ export const paint = $state({
   showAll: false,
 })
 
-const colorOf = (layer: PaintLayer, v: number) => new THREE.Color(PAINT_LAYERS.find((l) => l.id === layer)?.values.find((x) => x.v === v)?.color ?? '#ffffff')
+const colorOf = (layer: PaintLayer, v: number) => new THREE.Color(paintLayers().find((l) => l.id === layer)?.values.find((x) => x.v === v)?.color ?? '#ffffff')
 
 /** World triangles and their centres for one part, cached for the length of a stroke. */
 const cache = new Map<THREE.Object3D, { tris: Float32Array; cent: Float32Array }>()
@@ -187,13 +190,20 @@ export function drawPaint() {
     const { tris } = geometryOf(part)
     const n = tris.length / 9
     const done = new Uint8Array(n)
+    const colors = new Map<string, THREE.Color>()
+    const shade = (l: PaintLayer, v: number) => {
+      const k = `${l}${v}`
+      let c = colors.get(k)
+      if (!c) colors.set(k, (c = colorOf(l, v)))
+      return c
+    }
     for (const l of layers) {
       const arr = pi.paint[l]
       if (!(arr instanceof Uint8Array) || arr.length !== n) continue
       for (let t = 0; t < n; t++) {
         if (!arr[t] || done[t]) continue
         done[t] = 1
-        const c = colorOf(l, arr[t]!)
+        const c = shade(l, arr[t]!)
         for (let k = 0; k < 9; k++) pos.push(tris[t * 9 + k]!)
         for (let k = 0; k < 3; k++) col.push(c.r, c.g, c.b)
       }

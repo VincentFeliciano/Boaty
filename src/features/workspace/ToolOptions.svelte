@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { colorsOf } from '../slicing/store.svelte'
   import Icon from '../../components/Icon.svelte'
   import { fmtNum } from '../../app/format'
   import {
@@ -23,7 +24,7 @@
     settleModel,
     ws,
   } from './store.svelte'
-  import { clearPaint, drawPaint, paint, PAINT_LAYERS, paintOverhangs } from './paint.svelte'
+  import { clearPaint, drawPaint, paint, paintLayers, paintOverhangs } from './paint.svelte'
   import { sculpt, SCULPT_MODES } from './sculpt.svelte'
   import type { SculptMode } from '../../engine/geometry/sculpt'
   import { clearMeasure, measure, measured } from './measure.svelte'
@@ -40,10 +41,10 @@
 
 
   const val = (e: Event) => Number((e.currentTarget as HTMLInputElement).value)
-  const layer = $derived(PAINT_LAYERS.find((l) => l.id === paint.layer)!)
+  const layer = $derived(paintLayers().find((l) => l.id === paint.layer)!)
   const m = $derived(measured())
   let overhangNote = $state<string | null>(null)
-  const pickLayer = (id: (typeof PAINT_LAYERS)[number]['id']) => {
+  const pickLayer = (id: (ReturnType<typeof paintLayers>)[number]['id']) => {
     paint.layer = id
     paint.value = 1
     paint.erase = false
@@ -130,7 +131,7 @@
     {:else if ws.tool === 'paint'}
       <div class="head"><span class="t">Paint</span></div>
       <div class="units" role="radiogroup" aria-label="What to paint">
-        {#each PAINT_LAYERS as l}
+        {#each paintLayers() as l}
           <button class="unit" class:on={paint.layer === l.id} role="radio" aria-checked={paint.layer === l.id} onclick={() => pickLayer(l.id)}>{l.label}</button>
         {/each}
       </div>
@@ -157,7 +158,7 @@
         {#if overhangNote}<span class="note">{overhangNote}</span>{/if}
       {/if}
       {#if paint.layer === 'color'}
-        <span class="note">On printers with several filaments each area prints in its own. On a one-nozzle printer the printer stops for a filament swap (M600) every time the colour changes, so keep colour areas to a few layers, like lettering on top. For colour by height, use At a layer in the slice panel.</span>
+        <span class="note">{colorsOf().length < 2 ? 'Add a second colour under Filaments in the Slice panel first. ' : ''}Without a filament unit or several nozzles, the print pauses for a swap at every colour change, so keep colours to a few layers, like lettering on top. For colour by height, use At a layer in the slice panel.</span>
       {:else}
         <span class="note">Drag on the model to paint. Painted supports work even with supports turned off: then only painted areas get them.</span>
       {/if}

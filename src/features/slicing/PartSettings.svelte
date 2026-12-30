@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { colorsOf } from './store.svelte'
   // Settings for one part of the plate, modifier parts, height ranges, variable layer height, and
   // things to do at a chosen layer (colour changes, pauses, temperature changes, custom G-code).
   import Icon from '../../components/Icon.svelte'
@@ -11,7 +12,7 @@
     partInfo,
     ROLE_LABEL,
     selectedPart,
-    setPartFilament,
+    setPartColor, setPartFilament,
     setPartRanges,
     setPartRole,
     setPartSetting,
@@ -121,6 +122,12 @@
     addLayerAction({ z, kind: newKind, value: newValue.trim() || undefined })
     newValue = ''
   }
+
+  /** Prints the part with a filament, and shows it in that filament's colour. */
+  function pickFilament(n: number) {
+    setPartFilament(n)
+    if (colorsOf().length > 1) setPartColor(colorsOf()[n - 1]?.color.toLowerCase() ?? null)
+  }
 </script>
 
 {#if part}
@@ -177,10 +184,10 @@
           </label>
         {/each}
         {#if !part.role}
-          <label class="field" title="On printers with several filaments: which one prints this model">
+          <label class="field" title="Which filament prints this part. Add more under Filaments.">
             <span>Filament</span>
-            <select value={String(part.filament ?? 1)} onchange={(e) => setPartFilament(Number(e.currentTarget.value))}>
-              {#each [1, 2, 3, 4] as n}<option value={String(n)}>{n}</option>{/each}
+            <select value={String(part.filament ?? 1)} onchange={(e) => pickFilament(Number(e.currentTarget.value))}>
+              {#each Array(Math.max(colorsOf().length, part.filament ?? 1)) as _, i}<option value={String(i + 1)}>{i + 1}{colorsOf()[i] ? ` · ${colorsOf()[i]!.color}` : ' (not set up)'}</option>{/each}
             </select>
           </label>
         {/if}

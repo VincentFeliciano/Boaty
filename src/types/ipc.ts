@@ -212,6 +212,7 @@ import type {
   PrinterInput,
   PrinterTestResult,
   SendRequest,
+  PrinterFilament,
   SendResult,
   SerialPortChoice,
   SliceRequest,
@@ -456,6 +457,8 @@ export interface Api {
     /** Every engine setting for these presets (a quick test slice). */
     resolve(req: ResolveRequest): Promise<Record<string, string>>
     /** A printer's build volume in mm. */
+    /** The process and filament a printer's own profile starts with. */
+    machineDefaults(name: string): Promise<{ process: string | null; filament: string | null }>
     machineBed(name: string): Promise<{ x: number; y: number; z: number } | null>
     saveCustom(items: CustomPresetInput[]): Promise<PresetCatalog>
     readCustom(kind: PresetKind, name: string): Promise<CustomPresetData | null>
@@ -467,6 +470,8 @@ export interface Api {
     remove(id: string): Promise<PrinterInfo[]>
     test(id: string): Promise<PrinterTestResult>
     send(req: SendRequest): Promise<SendResult>
+    /** What is loaded in the printer's filament unit; null when it has none Boaty can read. */
+    slots(id: string): Promise<PrinterFilament[] | null>
     status(id: string): Promise<PrinterStatus>
     /** A webcam still as a data URL, or null when there is none. */
     snapshot(id: string): Promise<string | null>

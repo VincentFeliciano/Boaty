@@ -23,7 +23,8 @@ import { MAX_MODEL_BYTES, sanitizeFileName, workspaceDirs } from '../file-system
 import { applyLayerActions, bedFromSettings, buildJobPreset, customPreset, parseCatalogLog, parseConfigBlock, pickFilament, pickProcess, stripConfChecksum, summarizeGcode, validLayerActions, withBoatyKeys, withConfChecksum } from './presets'
 import { brimWidthFix } from './adhesion'
 import { BUILTIN_PRESETS, BUILTIN_REV } from './builtins'
-import { bedPolygon, buildProject3mf, maxFilament, validObjects, wantsPaintedSupportOnly } from './threemf'
+import { countChanges, cleanMulticolor, colorProblem, colorSetup, handSwapKeys, multicolorArgs, placeTower, slotsFor, slotsOf, towerArgs } from './multicolor'
+import { bedPolygon, buildProject3mf, filamentsUsed, maxFilament, validObjects, wantsPaintedSupportOnly } from './threemf'
 import { flashforgeMismatch, gcodeFlavorOf, gcodePreview, gxInfoFromGcode, printerModelOf, toGx, wantsGx } from '../gx'
 
 const GX_FILTER = { name: 'Flashforge print file (.gx)', extensions: ['gx'] }
@@ -70,6 +71,7 @@ export const ENGINE = {
   exe: 'orca-slicer.exe',
 } as const
 
+const NO_ROOM = 'There’s no free room on the bed for the purge tower. Move the models closer together, print fewer at once, or turn the purge tower off under Filaments.'
 const SLICE_TIMEOUT_MS = 10 * 60 * 1000
 const KINDS: PresetKind[] = ['machine', 'process', 'filament']
 
@@ -297,10 +299,18 @@ export class SlicingEngine {
         files.push(file)
       }
       const logFile = join(dir, 'engine.log')
-      const go = () => run(exe, [stl, '--datadir', data, '--load-settings', `${files[0]};${files[1]}`, '--load-filaments', files[2]!, '--arrange', '1', '--slice', '0', '--debug', '1', '--logfile', logFile, '--outputdir', dir], 120_000, true)
+      let probe = stl
+      const go = () => run(exe, [probe, '--datadir', data, '--load-settings', `${files[0]};${files[1]}`, '--load-filaments', files[2]!, '--arrange', '1', '--slice', '0', '--debug', '1', '--logfile', logFile, '--outputdir', dir], 120_000, true)
       let out = await go()
       const found = () => readdirSync(dir).find((n) => n.toLowerCase().endsWith('.gcode'))
       if (!found() && (await fixLayerReset(files[0]!, logFile))) out = await go()
+      // Some beds have a blocked corner just where the test piece lands: put it somewhere else.
+      for (const at of [125, 60]) {
+        if (found() || !/exclusion area/i.test(out)) break
+        probe = join(dir, `probe${at}.3mf`)
+        await writeFile(probe, buildProject3mf([{ name: 'probe', tris: probeTris() }], [at, at]))
+        out = await go()
+      }
       const gcode = found()
       if (!gcode) throw new Error(explainEngineError(`${out}\n${await readFile(logFile, 'utf8').catch(() => '')}`))
       const settings = parseConfigBlock(await readFile(join(dir, gcode), 'utf8'))
@@ -309,6 +319,15 @@ export class SlicingEngine {
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => {})
     }
+  }
+
+  /** The process and filament the printer's own profile starts with, or null where it names none. */
+  async machineDefaults(name: string): Promise<{ process: string | null; filament: string | null }> {
+    const catalog = await this.getCatalog()
+    const r = await this.resolve({ machine: name })
+    const first = (v: string | undefined) => (v ?? '').split(';')[0]!.replace(/^"|"$/g, '').trim()
+    const known = (list: PresetRef[], n: string) => (list.some((p) => p.name === n) ? n : null)
+    return { process: known(catalog.processes, first(r.default_print_profile)), filament: known(catalog.filaments, first(r.default_filament_profile)) }
   }
 
   /** A printer's build volume (mm), or null when the engine can't tell. */
@@ -427,6 +446,34 @@ export class SlicingEngine {
     }
     presetSupports = resolved.enable_support === '1'
     klipper = resolved.gcode_flavor === 'klipper'
+    // Several filaments: what the printer can do, and which filaments this plate needs.
+    const mc = cleanMulticolor(s.multicolor)
+    const highest = objects ? Math.max(1, ...objects.map(maxFilament)) : 1
+    const slots = slotsFor(slotsOf(s), highest)
+    const setup = colorSetup(resolved, s.machine, mc)
+    const problem = highest > 1 ? colorProblem(highest, setup) : null
+    if (problem) return { ok: false, error: problem }
+    const used = objects ? filamentsUsed(objects) : 1
+    const layer = s.overrides?.layerHeight ?? (Number(s.overrides?.extra?.layer_height ?? resolved.layer_height) || 0.2)
+    const tower = (spare: number) => {
+      const c = bedPolygon(resolved) ?? [0, 0]
+      let height = 0
+      const boxes = objects!.map((o) => {
+        const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }
+        for (let i = 0; i < o.tris.length; i += 3) {
+          b.x0 = Math.min(b.x0, o.tris[i]! + c[0])
+          b.x1 = Math.max(b.x1, o.tris[i]! + c[0])
+          b.y0 = Math.min(b.y0, o.tris[i + 1]! + c[1])
+          b.y1 = Math.max(b.y1, o.tris[i + 1]! + c[1])
+          height = Math.max(height, o.tris[i + 2]!)
+        }
+        return b
+      })
+      return placeTower({ ...resolved, ...s.overrides?.extra }, boxes, { height, layer, filaments: used, purge: mc.purge ?? 100, spare })
+    }
+    const wantsTower = used > 1 && mc.tower !== false
+    let spot = wantsTower ? tower(0) : null
+    if (wantsTower && !spot) return { ok: false, error: NO_ROOM }
     if (objects) {
       // The plate goes over as a project (keeping positions, paint, modifiers and per-part
       // settings), centred on the printer's bed; the bed origin if the bed is unknown.
@@ -459,12 +506,34 @@ export class SlicingEngine {
       await writeFile(file, JSON.stringify(preset, null, 2))
       files[kind] = file
     }
+    if (highest > 1) {
+      const byHand = handSwapKeys(slots, setup, resolved)
+      if (Object.keys(byHand).length) await writeFile(files.machine, JSON.stringify({ ...JSON.parse(await readFile(files.machine, 'utf8')), ...byHand }, null, 2))
+    }
+    // Each filament gets its own preset file. Temperatures and other changes typed in the panel are
+    // for the first filament's preset, so filaments of another kind keep their own.
+    const filamentFiles = [files.filament]
+    for (const [i, slot] of slots.entries()) {
+      if (i === 0) continue
+      if (slot.filament === s.filament) {
+        filamentFiles.push(files.filament)
+        continue
+      }
+      const userJson = await readImported('filament', slot.filament)
+      const own = overrides.bedTemp === 0 ? { bedTemp: 0 } : {}
+      const preset = buildJobPreset('filament', { name: slot.filament, userJson: userJson ?? undefined }, own, ENGINE.presetVersion)
+      preset.name = `Boaty job filament ${i + 1}`
+      const file = join(data, 'user', 'default', 'filament', `Boaty job filament ${i + 1}.json`)
+      await writeFile(file, JSON.stringify(preset, null, 2))
+      filamentFiles.push(file)
+    }
 
     const args = [
       modelFile,
       '--datadir', data,
       '--load-settings', `${files.machine};${files.process}`,
-      '--load-filaments', objects ? Array(Math.max(1, ...objects.map(maxFilament))).fill(files.filament).join(';') : files.filament,
+      '--load-filaments', filamentFiles.join(';'),
+      ...multicolorArgs(slots, setup, mc),
       ...(objects ? [] : ['--arrange', '1']),
       '--slice', '0',
       '--outputdir', outDir,
@@ -472,16 +541,27 @@ export class SlicingEngine {
     let output = ''
     let failure: string | null = null
     const logFile = join(dir, 'engine.log')
-    for (let attempt = 0; attempt < 2; attempt++) {
+    let spare = 0
+    for (let attempt = 0; attempt < 5; attempt++) {
       failure = null
       try {
-        output = await run(exe, [...args, '--debug', '2', '--logfile', logFile], SLICE_TIMEOUT_MS, false, (c) => (this.running = c))
+        output = await run(exe, [...args, ...(spot ? towerArgs(spot) : []), '--debug', '2', '--logfile', logFile], SLICE_TIMEOUT_MS, false, (c) => (this.running = c))
       } catch (err) {
         failure = (err as Error).message
       } finally {
         this.running = null
       }
-      if (!failure || attempt > 0 || !(await fixLayerReset(files.machine, logFile))) break
+      if (!failure) break
+      // The purge tower came out bigger than expected: look for a roomier spot.
+      if (spot && /prime tower|wipe tower/i.test(`${failure}\n${await readFile(logFile, 'utf8').catch(() => '')}`) && /outside|too close|collision|conflict/i.test(failure + output)) {
+        spare += 15
+        const next = tower(spare)
+        if (!next) return { ok: false, error: NO_ROOM }
+        spot = next
+        await rm(logFile, { force: true })
+        continue
+      }
+      if (attempt > 0 || !(await fixLayerReset(files.machine, logFile))) break
     }
     try {
       const produced = await finishedGcode(outDir, failure)
@@ -499,7 +579,13 @@ export class SlicingEngine {
         if (done.applied) await writeFile(finalPath, done.gcode)
       }
       const size = statSync(finalPath).size
-      return { ok: true, jobId, gcodeName: finalName, gcodeSize: size, summary: summarizeGcode(await readHeadTail(finalPath)) }
+      const summary = summarizeGcode(await readHeadTail(finalPath))
+      if (summary.filaments) {
+        const c = countChanges(await readFile(finalPath, 'latin1'))
+        summary.changes = c.changes
+        summary.towerG = summary.filamentG !== null ? +(summary.filamentG * c.towerShare).toFixed(2) : null
+      }
+      return { ok: true, jobId, gcodeName: finalName, gcodeSize: size, summary }
     } finally {
       await rm(outDir, { recursive: true, force: true }).catch(() => {})
     }
@@ -853,6 +939,14 @@ async function pruneJobs(keep: string) {
 }
 
 /** A 1 mm binary STL cube, used only to start the engine for the catalog run. */
+/** The same cube as a plate object. */
+function probeTris(): Float32Array {
+  const b = tinyStl()
+  const out = new Float32Array(12 * 9)
+  for (let t = 0; t < 12; t++) for (let i = 0; i < 9; i++) out[t * 9 + i] = b.readFloatLE(84 + t * 50 + 12 + i * 4)
+  return out
+}
+
 function tinyStl(): Buffer {
   const v = [
     [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1],

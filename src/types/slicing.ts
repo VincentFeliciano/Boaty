@@ -175,6 +175,53 @@ export interface SliceSettings {
   process: string
   filament: string
   overrides: SliceOverrides
+  /** Every filament set up for this printer, first to last. The first one's preset is `filament`. */
+  slots?: FilamentSlot[]
+  multicolor?: MulticolorSettings
+}
+
+/** One filament: what it is, its colour, and (printers with shared nozzles) which nozzle prints it. */
+export interface FilamentSlot {
+  filament: string
+  /** #RRGGBB */
+  color: string
+  nozzle?: number
+}
+
+/** How to print with several filaments. Unset means what suits the printer. */
+export interface MulticolorSettings {
+  /** One-nozzle printers: a filament unit swaps by itself, or the print pauses for you. */
+  swap?: 'unit' | 'hand'
+  /** Print a tower that clears the old colour out at each change. On unless turned off. */
+  tower?: boolean
+  /** Plastic purged at each change, % of the usual amount. */
+  purge?: number
+  /** Which nozzle prints each filament: chosen by the engine, or by hand. */
+  nozzles?: 'manual'
+}
+
+/** A filament in the print (id from 0) or in a slot of the printer (id from 1). */
+export interface PrinterFilament {
+  id: number
+  material: string
+  color: string
+  /** False for an empty slot. */
+  loaded?: boolean
+}
+
+/** Which printer slot feeds each filament of the print. */
+export interface SlotMatch {
+  tool: number
+  slot: number | null
+}
+
+/** What one filament does in a slice. */
+export interface FilamentUse {
+  material: string
+  color: string
+  grams: number | null
+  /** The nozzle that prints it, on printers with several. */
+  nozzle?: number
 }
 
 /** Paint on one triangle: 0 none, 1 enforce (must), 2 block (never). For colour, the filament number. */
@@ -238,6 +285,12 @@ export interface SliceSummary {
   printSeconds: number | null
   filamentMm: number | null
   filamentG: number | null
+  /** Each filament of a print that uses several. */
+  filaments?: FilamentUse[]
+  /** Filament changes in the whole print. */
+  changes?: number
+  /** Grams that end up in the purge tower, when the engine says. */
+  towerG?: number | null
   layers: number | null
   printerModel: string | null
   /** Printable area polygon in bed coordinates, from the G-code's config block. */
@@ -320,6 +373,8 @@ export interface SendRequest {
   printerId: string
   jobId: string
   startPrint: boolean
+  /** Which printer slot feeds each filament (printers with a filament unit Boaty can read). */
+  slots?: SlotMatch[]
 }
 
 export type PrinterState = 'idle' | 'printing' | 'paused' | 'done' | 'error' | 'offline'

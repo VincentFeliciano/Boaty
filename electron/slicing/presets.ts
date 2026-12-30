@@ -70,6 +70,18 @@ export function fitsMachine(preset: PresetRef, machine: PresetRef | undefined): 
   return t.length > 0 && (mm.includes(t) || t.includes(mm))
 }
 
+/**
+ * Whether a preset is for a machine, going by the printer profile's own default as well as the name:
+ * makers shorten names ("FF AD5X" for the Flashforge AD5X), and the default shows which short name is meant.
+ */
+export function madeFor(preset: PresetRef, machine: PresetRef | undefined, ownDefault: string | null | undefined): boolean {
+  if (fitsMachine(preset, machine)) return true
+  if (!ownDefault) return false
+  if (preset.name === ownDefault) return true
+  const at = ownDefault.lastIndexOf('@')
+  return at > 0 && preset.name.includes('@') && preset.vendor === machine?.vendor && preset.name.slice(preset.name.lastIndexOf('@')) === ownDefault.slice(at)
+}
+
 const SUPPORT_STYLES: Record<Exclude<SupportMode, 'off'>, { type: string; style?: string }> = {
   normal: { type: 'normal(auto)', style: 'default' },
   snug: { type: 'normal(auto)', style: 'snug' },
@@ -362,6 +374,18 @@ export function summarizeGcode(text: string): SliceSummary {
     line(/^; model printing time: [^;\r\n]*; total estimated time: ([^;\r\n]+)/m) ??
     line(/^; estimated printing time \(normal mode\) = ([^\r\n]+)/m)
   const numOrNull = (v: string | null) => (v !== null && Number.isFinite(Number(v)) ? Number(v) : null)
+  // With several filaments these are lists, one number each ("1.22, 1.16"), and the total is their sum.
+  const nums = (v: string | null) => (v ?? '').split(/[,;]/).map((x) => Number.parseFloat(x)).filter(Number.isFinite)
+  const sum = (v: string | null) => {
+    const n = nums(v)
+    return n.length ? +n.reduce((a, b) => a + b, 0).toFixed(3) : null
+  }
+  const grams = nums(line(/^; filament used \[g\] = ([^\r\n]+)/m))
+  const list = (key: string) => (line(new RegExp(`^; ${key} = ([^\\r\\n]+)`, 'm')) ?? '').split(/[;,]/).map((x) => x.replace(/"/g, '').trim())
+  const colors = list('filament_colour'), materials = list('filament_type'), map = list('filament_map').map(Number)
+  const several = colors.length > 1 && materials.length === colors.length
+  const nozzles = list('nozzle_diameter').length
+  const changes = numOrNull(line(/^; total filament change = (\d+)/m))
   const area = line(/^; printable_area = ([^\r\n]+)/m)
   const bed = area
     ? area
@@ -372,8 +396,14 @@ export function summarizeGcode(text: string): SliceSummary {
   return {
     printTime: time,
     printSeconds: time ? parseDuration(time) : null,
-    filamentMm: numOrNull(line(/^; filament used \[mm\] = ([\d.]+)/m)),
-    filamentG: numOrNull(line(/^; (?:total )?filament used \[g\] = ([\d.]+)/m)),
+    filamentMm: sum(line(/^; filament used \[mm\] = ([^\r\n]+)/m)),
+    filamentG: sum(line(/^; filament used \[g\] = ([^\r\n]+)/m) ?? line(/^; total filament used \[g\] = ([\d.]+)/m)),
+    ...(several
+      ? {
+          filaments: colors.map((color, i) => ({ color: color.slice(0, 7), material: materials[i]!, grams: grams[i] ?? null, ...(nozzles > 1 && map[i]! > 0 ? { nozzle: map[i] } : {}) })),
+          ...(changes !== null ? { changes } : {}),
+        }
+      : {}),
     layers: numOrNull(line(/^; total layer number: (\d+)/m)),
     printerModel: line(/^; printer_model = ([^\r\n]+)/m),
     bed: bed && bed.length >= 3 ? bed : null,
@@ -448,7 +478,9 @@ export function matchMachine(machines: PresetRef[], printerName: string, nozzle 
 
 /** Picks the process preset for a machine whose layer height is closest to the one wanted. */
 export function pickProcess(processes: PresetRef[], machine: PresetRef | undefined, layerHeight?: number): PresetRef | null {
-  const fits = processes.filter((p) => !p.user && fitsMachine(p, machine))
+  // Named for exactly this printer beats a likeness in the name.
+  const exact = machine ? processes.filter((p) => !p.user && p.name.endsWith(`@${machine.name}`)) : []
+  const fits = exact.length ? exact : processes.filter((p) => !p.user && fitsMachine(p, machine))
   if (!fits.length) return null
   const lh = (p: PresetRef) => Number(/^(\d+(?:\.\d+)?)mm/.exec(p.name)?.[1] ?? NaN)
   const target = layerHeight ?? 0.2

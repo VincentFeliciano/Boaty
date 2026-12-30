@@ -1,7 +1,11 @@
 import { isFdmKind } from '../../types/slicing'
 import { tick } from 'svelte'
 import type {
+  FilamentSlot,
   LayerAction,
+  MulticolorSettings,
+  PrinterFilament,
+  SlotMatch,
   EngineState,
   ImportCandidate,
   ImportSource,
@@ -16,10 +20,11 @@ import type {
   SliceSummary,
 } from '../../types/slicing'
 import type { GcodePreview } from '../../engine/gcode/parseGcode'
-import { fitsMachine, saneOverrides } from '../../../electron/slicing/presets'
+import { fitsMachine, madeFor, saneOverrides } from '../../../electron/slicing/presets'
 import { withQuality, type QualityContext, type QualityId } from '../../../electron/slicing/quality'
 import { withAdhesion, type AdhesionContext, type AdhesionId } from '../../../electron/slicing/adhesion'
 import { parseGcodeInWorker } from '../../engine/gcode/runParse'
+import { baseMaterial, cleanMulticolor, colorSetup, matchSlots, MAX_SLOTS, SLOT_COLORS, slotsOf } from '../../../electron/slicing/multicolor'
 import { printCost } from '../../app/costs.svelte'
 import { recordPrint } from '../history/history.svelte'
 import { useFilament } from '../workshop/workshop.svelte'
@@ -29,10 +34,19 @@ import { resin } from './resin.svelte'
 
 const SETTINGS_KEY = 'boaty.slice'
 
+/** Saved or opened settings, with anything unusable dropped. */
+export function saneSettings(s: SliceSettings): SliceSettings {
+  const out: SliceSettings = { machine: s.machine, process: s.process ?? '', filament: s.filament ?? '', overrides: saneOverrides({ ...(s.overrides ?? {}) }) }
+  if (Array.isArray(s.slots) && s.slots.length) out.slots = slotsOf(out.filament ? { filament: out.filament, slots: s.slots } : { filament: '', slots: s.slots })
+  const mc = cleanMulticolor(s.multicolor)
+  if (Object.keys(mc).length) out.multicolor = mc
+  return out
+}
+
 function loadSettings(): SliceSettings {
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '') as SliceSettings
-    if (s && typeof s.machine === 'string') return { machine: s.machine, process: s.process ?? '', filament: s.filament ?? '', overrides: saneOverrides(s.overrides ?? {}) }
+    if (s && typeof s.machine === 'string') return saneSettings(s)
   } catch {
     /* defaults */
   }
@@ -69,6 +83,10 @@ export const sl = $state({
   sending: false,
   sendResult: null as SendResult | null,
   managePrinters: false,
+  /** What the chosen printer's own profile starts with. */
+  defaults: { machine: '', process: null as string | null, filament: null as string | null },
+  /** The chosen printer's filament slots, and which one feeds each colour of the slice. */
+  slotMap: { printer: '', slots: [] as PrinterFilament[], match: [] as SlotMatch[], note: '' },
   /** The custom printer editor: open for a new printer, or for editing one by name. */
   editor: null as null | { edit: string | null },
   /** The window listing every engine setting for the chosen presets. */
@@ -95,7 +113,7 @@ export const sl = $state({
     features: [] as FeatureStat[],
     travel: false,
     /** What the toolpaths are coloured by. */
-    colorMode: (['feature', 'speed', 'flow', 'layerTime', 'fan', 'temp'].includes(localStorage.getItem('boaty.colorMode') ?? '') ? localStorage.getItem('boaty.colorMode') : 'feature') as ColorMode,
+    colorMode: (['feature', 'filament', 'speed', 'flow', 'layerTime', 'fan', 'temp'].includes(localStorage.getItem('boaty.colorMode') ?? '') ? localStorage.getItem('boaty.colorMode') : 'feature') as ColorMode,
     /** The value range the gradient spans, for the legend (null in feature mode). */
     scale: null as null | { min: number; max: number; unit: string },
     /** Playback of the path, move by move. */
@@ -127,9 +145,10 @@ const FEATURE_COLORS: Record<string, string> = {
 }
 export const featureColor = (name: string) => FEATURE_COLORS[name] ?? '#6b7280'
 
-export type ColorMode = 'feature' | 'speed' | 'flow' | 'layerTime' | 'fan' | 'temp'
+export type ColorMode = 'feature' | 'filament' | 'speed' | 'flow' | 'layerTime' | 'fan' | 'temp'
 export const COLOR_MODES: { id: ColorMode; label: string; unit: string; hint: string }[] = [
   { id: 'feature', label: 'Line type', unit: '', hint: 'Walls, infill, supports and the rest' },
+  { id: 'filament', label: 'Filament', unit: '', hint: 'Which filament prints each line, in its own colour' },
   { id: 'speed', label: 'Speed', unit: 'mm/s', hint: 'How fast the nozzle moves while printing' },
   { id: 'flow', label: 'Flow', unit: 'mm³/s', hint: 'Plastic pushed per second. Near your hotend’s limit, prints under-extrude' },
   { id: 'layerTime', label: 'Layer time', unit: 's', hint: 'Time per layer. Very short layers can’t cool and may sag' },
@@ -162,7 +181,7 @@ function ramp(t: number, out: Float32Array, o: number) {
 }
 
 /** Per-segment values for a colour mode. */
-export function modeValues(p: GcodePreview, mode: Exclude<ColorMode, 'feature'>): ArrayLike<number> {
+export function modeValues(p: GcodePreview, mode: Exclude<ColorMode, 'feature' | 'filament'>): ArrayLike<number> {
   if (mode === 'speed') return p.speedOf
   if (mode === 'flow') return p.flowOf
   if (mode === 'fan') return p.fanOf
@@ -210,6 +229,19 @@ function applyColorMode() {
   if (mode === 'feature') {
     sl.preview.scale = null
     v.setPreviewColors(null)
+    return
+  }
+  if (mode === 'filament') {
+    sl.preview.scale = null
+    const used = sl.result?.summary?.filaments ?? colorsOf()
+    const rgb = Array.from({ length: MAX_SLOTS }, (_, i) => {
+      const c = used[i]?.color ?? SLOT_COLORS[i]!
+      // Black would vanish on the dark plate.
+      return [1, 3, 5].map((k) => Math.max(0.03, (parseInt(c.slice(k, k + 2), 16) / 255) ** 2.2))
+    })
+    const col = new Float32Array(p.featureOf.length * 3)
+    for (let i = 0; i < p.toolOf.length; i++) col.set(rgb[p.toolOf[i]!] ?? rgb[0]!, i * 3)
+    v.setPreviewColors(col)
     return
   }
   const vals = modeValues(p, mode)
@@ -268,6 +300,7 @@ export async function loadCatalog(refresh = false) {
   try {
     sl.catalog = await window.api.engine.catalog(refresh)
     ensureValidSelection()
+    void followDefaults()
     void followBed()
   } catch (err) {
     sl.catalogError = cleanError(err)
@@ -279,6 +312,30 @@ export async function loadCatalog(refresh = false) {
 const cleanError = (err: unknown) => String((err as Error).message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 export const machineRef = (): PresetRef | undefined => sl.catalog?.machines.find((m) => m.name === sl.settings.machine)
+
+/** Whether a preset is meant for the chosen printer. */
+export const madeForThis = (p: PresetRef) => madeFor(p, machineRef(), sl.defaults.machine === sl.settings.machine ? sl.defaults[p.kind === 'process' ? 'process' : 'filament'] : null)
+
+/** Set while the process or filament was picked by Boaty rather than by the person, so the printer's own default may replace it. */
+let guessed = { process: false, filament: false }
+
+/** Asks the engine what the printer starts with, and uses it where Boaty only guessed. */
+async function followDefaults() {
+  const machine = sl.settings.machine
+  if (!machine || sl.defaults.machine === machine) return
+  try {
+    const d = await window.api.engine.machineDefaults(machine)
+    if (sl.settings.machine !== machine) return
+    sl.defaults = { machine, ...d }
+    const mine = (n: string) => n.endsWith(`@${machine}`) && !!sl.catalog?.processes.concat(sl.catalog.filaments).some((p) => p.name === n && p.user)
+    if (guessed.process && d.process && !mine(sl.settings.process)) sl.settings.process = d.process
+    if (guessed.filament && d.filament && !mine(sl.settings.filament)) setPreset('filament', d.filament)
+    guessed = { process: false, filament: false }
+    persist()
+  } catch (err) {
+    console.warn(`defaults for ${machine}: ${cleanError(err)}`)
+  }
+}
 
 /** Keeps the chosen process and filament valid for the chosen printer. */
 function ensureValidSelection() {
@@ -294,10 +351,12 @@ function ensureValidSelection() {
   const mine = (p: PresetRef) => p.user === true && p.name.endsWith(`@${m.name}`)
   const procs = fitting(c.processes).sort((a, b) => Number(mine(b)) - Number(mine(a)))
   if (!c.processes.some((p) => p.name === sl.settings.process)) {
+    guessed.process = true
     sl.settings.process = (procs.find((p) => mine(p) && /0\.20mm/.test(p.name)) ?? procs.find(mine) ?? procs.find((p) => /0\.20mm Standard/.test(p.name)) ?? procs[0] ?? c.processes[0])?.name ?? ''
   }
   const fils = fitting(c.filaments)
   if (!c.filaments.some((f) => f.name === sl.settings.filament)) {
+    guessed.filament = true
     // Prefer the printer maker's own PLA for this printer, then generic PLA.
     const own = fils.find((f) => mine(f) && /\bPLA\b/.test(f.name)) ?? fils.find((f) => f.vendor === m.vendor && /\bPLA\b/.test(f.name) && f.name.includes('@'))
     const generic = fils.find((f) => f.name === 'Generic PLA @System')
@@ -316,13 +375,24 @@ export function chooseMachine(name: string) {
     const hasOwn = (list: PresetRef[]) => list.some((p) => p.user && p.name.endsWith(`@${m.name}`))
     const ownFor = (name: string) => name.endsWith(`@${m.name}`)
     const proc = sl.catalog.processes.find((p) => p.name === sl.settings.process)
-    if (!proc || (before && !fitsMachine(proc, m)) || (hasOwn(sl.catalog.processes) && !ownFor(proc.name))) sl.settings.process = ''
+    if (!proc || !fitsMachine(proc, m) || (hasOwn(sl.catalog.processes) && !ownFor(proc.name))) sl.settings.process = ''
     const fil = sl.catalog.filaments.find((f) => f.name === sl.settings.filament)
     if (!fil || !fitsMachine(fil, m) || (hasOwn(sl.catalog.filaments) && !ownFor(fil.name))) sl.settings.filament = ''
   }
   ensureValidSelection()
+  // The other filaments move to this printer too: its own preset of the same material, else the first filament's.
+  const all = sl.catalog?.filaments ?? []
+  if (sl.settings.slots)
+    sl.settings.slots = sl.settings.slots.map((s, i) => {
+      const f = all.find((x) => x.name === s.filament)
+      if (i === 0) return { ...s, filament: sl.settings.filament }
+      if (!m || (f && fitsMachine(f, m))) return s
+      const same = all.find((x) => fitsMachine(x, m) && baseMaterial(x.name) === baseMaterial(s.filament))
+      return { filament: same?.name ?? sl.settings.filament, color: s.color }
+    })
   persist()
   void followBed()
+  void followDefaults()
 }
 
 let bedFor = ''
@@ -355,8 +425,73 @@ export function useSaved(catalog: PresetCatalog, machine: string, process?: stri
   void followBed(true)
 }
 
+/** Every filament set up, first to last. */
+export const colorsOf = (): FilamentSlot[] => slotsOf(sl.settings)
+/** How the chosen printer changes filament. */
+export const setupOf = (resolved: Record<string, string>) => colorSetup(resolved, sl.settings.machine, sl.settings.multicolor)
+
+function changedSlots() {
+  persist()
+  if (sl.result) sl.stale = true
+}
+
+export function setSlot(i: number, patch: Partial<FilamentSlot>) {
+  const list = colorsOf()
+  if (!list[i]) return
+  if (i === 0 && patch.filament) setPreset('filament', patch.filament)
+  list[i] = { ...list[i]!, ...patch }
+  if (patch.color) list[i]!.color = patch.color.toUpperCase()
+  sl.settings.slots = list
+  changedSlots()
+}
+
+export function addSlot() {
+  const list = colorsOf()
+  if (list.length >= MAX_SLOTS) return
+  const taken = new Set(list.map((s) => s.color))
+  list.push({ filament: sl.settings.filament, color: SLOT_COLORS.find((c) => !taken.has(c.toUpperCase())) ?? '#FFFFFF' })
+  sl.settings.slots = list
+  changedSlots()
+}
+
+export function removeSlot(i: number) {
+  if (i < 1) return
+  sl.settings.slots = colorsOf().filter((_, j) => j !== i)
+  changedSlots()
+}
+
+export function setMulticolor(patch: MulticolorSettings) {
+  sl.settings.multicolor = cleanMulticolor({ ...sl.settings.multicolor, ...patch })
+  changedSlots()
+}
+
+/** Reads what is loaded in the printer's filament unit, and pairs it with the slice's colours. */
+export async function loadSlots(printerId: string) {
+  const job = sl.result?.jobId ?? ''
+  const key = `${printerId}|${job}`
+  if (sl.slotMap.printer === key) return
+  sl.slotMap = { printer: key, slots: [], match: [], note: '' }
+  try {
+    const slots = await window.api.printers.slots(printerId)
+    if (sl.slotMap.printer !== key || !slots) return
+    const tools = (sl.result?.summary?.filaments ?? []).map((f, id) => ({ id, material: f.material, color: f.color, grams: f.grams })).filter((f) => f.grams === null || f.grams > 0)
+    sl.slotMap.slots = slots
+    sl.slotMap.match = matchSlots(tools, slots)
+  } catch (err) {
+    if (sl.slotMap.printer === key) sl.slotMap.note = `Couldn’t read the printer’s filament slots: ${cleanError(err)}`
+  }
+}
+
+export function setMatch(tool: number, slot: number | null) {
+  sl.slotMap.match = sl.slotMap.match.map((m) => (m.tool === tool ? { tool, slot } : m))
+}
+
 export function setPreset(kind: 'process' | 'filament', name: string) {
+  const before = sl.settings.filament
   sl.settings[kind] = name
+  guessed[kind] = false
+  // Filaments that were the same as the first one follow it.
+  if (kind === 'filament' && sl.settings.slots) sl.settings.slots = sl.settings.slots.map((s, i) => (i === 0 || s.filament === before ? { ...s, filament: name } : s))
   persist()
 }
 
@@ -546,6 +681,9 @@ async function showPreview() {
       playing: false,
       done: 1,
     })
+    // A print in several colours opens in those colours.
+    if ((r.summary?.filaments?.length ?? 0) > 1 && sl.preview.colorMode === 'feature') sl.preview.colorMode = 'filament'
+    else if ((r.summary?.filaments?.length ?? 0) < 2 && sl.preview.colorMode === 'filament') sl.preview.colorMode = 'feature'
     applyColorMode()
     await tick()
     requestAnimationFrame(() => viewer.view('iso'))
@@ -739,9 +877,14 @@ export async function sendToPrinter() {
     )
     return
   }
+  const mapped = sl.slotMap.printer === `${printer.id}|${id}` && sl.slotMap.slots.length ? ($state.snapshot(sl.slotMap.match) as SlotMatch[]) : undefined
+  if (mapped?.some((m) => m.slot === null)) {
+    sl.sendResult = { ok: false, detail: 'Choose a printer slot for every colour first.' }
+    return
+  }
   sl.sending = true
   try {
-    sl.sendResult = await window.api.printers.send({ printerId: printer.id, jobId: id, startPrint: sl.startPrint })
+    sl.sendResult = await window.api.printers.send({ printerId: printer.id, jobId: id, startPrint: sl.startPrint, slots: mapped })
     if (sl.sendResult.ok) fdmHistory('sent', printer.name)
   } catch (err) {
     sl.sendResult = { ok: false, detail: cleanError(err) }

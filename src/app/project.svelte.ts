@@ -2,8 +2,7 @@
 // settings, colour changes and the slice settings, saved as one .boaty file and opened again.
 import { unzipSync, zipSync, strToU8, strFromU8 } from 'three/examples/jsm/libs/fflate.module.js'
 import { activate, openModelIds, openProjectPlate, plateProject, ws, type PartMeta } from '../features/workspace/store.svelte'
-import { layerActionsOf, sl, slice, saveGcode } from '../features/slicing/store.svelte'
-import { saneOverrides } from '../../electron/slicing/presets'
+import { layerActionsOf, saneSettings, sl, slice, saveGcode } from '../features/slicing/store.svelte'
 import type { LayerAction, SliceSettings } from '../types/slicing'
 
 interface ProjectJson {
@@ -97,7 +96,7 @@ export async function openProjectBytes(fileName: string, data: Uint8Array) {
     }
     const s = json.settings
     if (s && typeof s.machine === 'string' && typeof s.process === 'string' && typeof s.filament === 'string') {
-      sl.settings = { machine: s.machine, process: s.process, filament: s.filament, overrides: saneOverrides({ ...(s.overrides ?? {}) }) }
+      sl.settings = saneSettings(s)
     }
     ws.notice = { text: `Opened ${fileName}: ${opened} plate${opened === 1 ? '' : 's'}.` }
     return opened

@@ -255,6 +255,17 @@ export function maxFilament(o: SliceObject): number {
   return Math.min(16, m)
 }
 
+/** How many different filaments the plate prints with. */
+export function filamentsUsed(objects: SliceObject[]): number {
+  const seen = new Set<number>()
+  for (const o of objects) {
+    seen.add(o.filament ?? 1)
+    if (o.paint?.color) for (const v of new Set(o.paint.color)) if (v) seen.add(v)
+    for (const x of [...(o.modifiers ?? []), ...(o.ranges ?? [])]) if (Number(x.settings.extruder) > 0) seen.add(Number(x.settings.extruder))
+  }
+  return seen.size
+}
+
 /** True when supports are off but the plate asks for them somewhere (painted or an enforcer part). */
 export function wantsPaintedSupportOnly(objects: SliceObject[], overrides: { supports?: string; extra?: Record<string, string> }, presetSupports: boolean): boolean {
   const off = overrides.supports === 'off' || (overrides.supports === undefined && (overrides.extra?.enable_support ?? (presetSupports ? '1' : '0')) !== '1')

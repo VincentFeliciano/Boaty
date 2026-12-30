@@ -22,7 +22,7 @@ import { revealTimelapse, startTimelapse, timelapseCount, timelapseDiscard, time
 import { assertTrusted, isId, isRect, isShortString, setTrustedUi } from './security'
 import { SlicingEngine } from './slicing/engine'
 import { importCandidates, importSettings } from './slicing/import'
-import { listPrinters, removePrinter, savePrinter, sendToPrinter, testPrinter, printerStatus, printerSnapshot, sendResinToPrinter, printerObjects, excludeObject } from './printers'
+import { listPrinters, removePrinter, savePrinter, printerSlots, sendToPrinter, testPrinter, printerStatus, printerSnapshot, sendResinToPrinter, printerObjects, excludeObject } from './printers'
 import type { CustomPresetInput, ImportSource, PresetKind, PrinterInput, ResolveRequest, SendRequest, SerialPortChoice, SliceRequest } from '../src/types/slicing'
 
 app.setName(NEW_NAME)
@@ -178,6 +178,12 @@ function createWindow() {
     win = null
   })
 }
+
+/** The slot choice sent from the window: whole numbers only, one per colour. */
+const validSlots = (raw: unknown) =>
+  Array.isArray(raw) && raw.length <= 16 && raw.every((m) => Number.isInteger(m?.tool) && m.tool >= 0 && m.tool < 16 && Number.isInteger(m?.slot) && m.slot >= 1)
+    ? raw.map((m) => ({ tool: m.tool as number, slot: m.slot as number }))
+    : undefined
 
 function registerIpc(exportsDir: string) {
   const on = (channel: string, fn: (...args: unknown[]) => void) =>
@@ -354,6 +360,7 @@ function registerIpc(exportsDir: string) {
     const r = (req ?? {}) as ResolveRequest
     return eng().resolve({ machine: presetName(r.machine), process: typeof r.process === 'string' ? r.process : undefined, filament: typeof r.filament === 'string' ? r.filament : undefined })
   })
+  handle('engine:machine-defaults', async (name) => eng().machineDefaults(presetName(name)))
   handle('engine:machine-bed', async (name) => eng().machineBed(presetName(name)))
   handle('engine:save-custom', async (items) => {
     if (!Array.isArray(items) || items.length > 10) throw new Error('Nothing to save.')
@@ -383,10 +390,11 @@ function registerIpc(exportsDir: string) {
   handle('printers:snapshot', async (id) => printerSnapshot(String(id)))
   handle('printers:objects', async (id) => printerObjects(String(id)))
   handle('printers:exclude', async (id, name) => excludeObject(String(id), String(name).slice(0, 200)))
+  handle('printers:slots', async (id) => printerSlots(String(id)))
   handle('printers:send', async (req) => {
     const r = req as SendRequest
     if (!r || typeof r.printerId !== 'string' || typeof r.jobId !== 'string') throw new Error('Incomplete request.')
-    return sendToPrinter(r.printerId, eng().jobGcode(r.jobId), r.startPrint === true)
+    return sendToPrinter(r.printerId, eng().jobGcode(r.jobId), r.startPrint === true, validSlots(r.slots))
   })
   on('serial:chosen', (portId) => {
     serialCallback?.(typeof portId === 'string' ? portId : '')
