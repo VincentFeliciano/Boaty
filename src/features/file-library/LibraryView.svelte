@@ -396,11 +396,13 @@
   header {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
     padding: 10px 12px;
   }
   .seg {
     display: flex;
+    flex: none;
     gap: 2px;
     padding: 3px;
     border-radius: var(--r-md);
@@ -410,6 +412,7 @@
   .seg button {
     height: 28px;
     padding: 0 12px;
+    white-space: nowrap;
     border-radius: 6px;
     color: var(--muted);
     font-weight: 600;

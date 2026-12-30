@@ -121,12 +121,12 @@
       <p class="sub">Click the model where the hole goes. Each click drills one; Undo takes it back.</p>
       <div class="opt">
         <span class="lbl">Width</span>
-        <input type="number" min="0.5" max="100" step="0.5" bind:value={drill.diameter} aria-label="Hole width in mm" /> mm
+        <span class="amount"><input class="mono num" type="number" min="0.5" max="100" step="0.5" bind:value={drill.diameter} aria-label="Hole width in mm" />mm</span>
       </div>
       <div class="opt">
         <span class="lbl">Depth</span>
-        <label class="check"><input type="checkbox" checked={through} onchange={(e) => (drill.depth = e.currentTarget.checked ? 0 : 5)} />Right through</label>
-        {#if !through}<input type="number" min="0.2" max="500" step="0.5" bind:value={drill.depth} aria-label="Hole depth in mm" /> mm{/if}
+        <label class="chk"><input type="checkbox" checked={through} onchange={(e) => (drill.depth = e.currentTarget.checked ? 0 : 5)} />Right through</label>
+        {#if !through}<span class="amount deep"><input class="mono num" type="number" min="0.2" max="500" step="0.5" bind:value={drill.depth} aria-label="Hole depth in mm" />mm</span>{/if}
       </div>
     </div>
   {/if}
@@ -230,8 +230,8 @@
         </select>
         <label class="chk"><input type="checkbox" bind:checked={bold} />Bold</label>
       </div>
-      <div class="opt">
-        <label class="lbl">Letter height <input class="mono num" type="number" min="2" max="200" step="0.5" bind:value={textSize} />mm</label>
+      <div class="opt sizes">
+        <label class="lbl">Height <input class="mono num" type="number" min="2" max="200" step="0.5" bind:value={textSize} />mm</label>
         <label class="lbl">Depth <input class="mono num" type="number" min="0.2" max="50" step="0.2" bind:value={textDepth} />mm</label>
       </div>
       <div class="seg" role="radiogroup" aria-label="Text mode">
@@ -465,6 +465,19 @@
   .lbl .num {
     width: 48px;
     margin: 0 3px;
+  }
+  .sizes .lbl {
+    white-space: nowrap;
+  }
+  .amount {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--faint);
+  }
+  .deep {
+    grid-column: 2;
   }
   .hist-head {
     display: flex;

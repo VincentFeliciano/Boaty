@@ -737,8 +737,7 @@
     gap: 1px;
     padding: 3px;
     border-radius: var(--r-md);
-    background: rgba(18, 20, 25, 0.85);
-    backdrop-filter: blur(8px);
+    background: rgba(18, 20, 25, 0.92);
     border: 1px solid var(--neon-soft);
     box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.08);
   }
@@ -771,8 +770,7 @@
     gap: 3px;
     padding: 4px;
     border-radius: var(--r-lg);
-    background: rgba(18, 20, 25, 0.85);
-    backdrop-filter: blur(8px);
+    background: rgba(18, 20, 25, 0.92);
     border: 1px solid var(--neon-soft);
     box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.08);
   }

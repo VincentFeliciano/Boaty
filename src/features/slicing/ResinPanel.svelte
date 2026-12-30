@@ -127,9 +127,8 @@
   {/each}
 </div>
 
-<ResinRace />
-
 <div class="scroll">
+  <ResinRace />
   {#if guide.on}<p class="why">{WHY[resin.step]}</p>{/if}
   {#if resin.step === 'setup'}
     <p class="lead">Your printer and resin. Set once, then move on.</p>

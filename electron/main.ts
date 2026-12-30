@@ -39,6 +39,8 @@ applyStorage()
 // Shared and service workers take their user agent from here, not from the session. Left alone they
 // would announce "Boaty/x Electron/x" while the page says plain Chrome, a mismatch bot checks catch.
 app.userAgentFallback = plainChromeUserAgent(app.userAgentFallback)
+// On laptops with two graphics chips Windows gives apps the slow one; the 3D view needs the fast one.
+app.commandLine.appendSwitch('force_high_performance_gpu')
 // Screenshot mode must keep painting even when other windows cover this one.
 if (process.argv.some((x) => x.startsWith('--screenshot='))) {
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')

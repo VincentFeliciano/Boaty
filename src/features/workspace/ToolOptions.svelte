@@ -302,8 +302,7 @@
     gap: 6px;
     padding: 8px;
     border-radius: var(--r-lg);
-    background: rgba(18, 20, 25, 0.88);
-    backdrop-filter: blur(8px);
+    background: rgba(18, 20, 25, 0.97);
     border: 1px solid var(--neon-soft);
     box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.08);
     font-size: 11px;

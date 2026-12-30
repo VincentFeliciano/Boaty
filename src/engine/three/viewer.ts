@@ -126,6 +126,10 @@ function getRingTexture() {
   return ringTexture
 }
 
+/** How sharp the view is drawn while it moves, full first. */
+const MOVE_SCALE = [1, 0.75, 0.55]
+const WAKERS = ['pointerdown', 'pointerup', 'click', 'wheel', 'keydown', 'keyup', 'input', 'change', 'drop'] as const
+
 /** Owns the WebGL canvas, cameras, controls, the build plate and the active model. */
 export class Viewer {
   readonly renderer: THREE.WebGLRenderer
@@ -152,6 +156,21 @@ export class Viewer {
   private tool: Tool = 'move'
   private orthoHalf = 150
   private raf = 0
+  /** Something may have changed: draw every frame until then (performance.now time). */
+  private awakeUntil = 0
+  private lastDraw = 0
+  /** The camera as last drawn, to tell when the view moves. */
+  private seenCamera = new Float64Array(9)
+  /** When the view last moved, and how long a frame has been taking while it does. */
+  private movedAt = -1e9
+  private movedFrames = 0
+  private frameMs = 0
+  /** Sharpness while the view moves, as a step down MOVE_SCALE; picked by how fast this PC draws. */
+  private moveStep = 0
+  /** What a frame took one step up, to see whether stepping down helped. */
+  private stepFrom = 0
+  private stepLocked = false
+  private scaleNow = 1
   private ro: ResizeObserver
   private showBBox = true
   private bedW = 256
@@ -229,7 +248,8 @@ export class Viewer {
   private measureView: THREE.Group | null = null
 
   constructor(private container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+    // No smoothing here: the composer's own target does it, and doing both cost time for nothing.
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.localClippingEnabled = true
@@ -358,7 +378,14 @@ export class Viewer {
     this.composer.addPass(new OutputPass())
     this.setAccent('#F5C400')
 
-    this.ro = new ResizeObserver(() => this.resize())
+    // Anything done with the mouse or keyboard may change what is shown.
+    for (const type of WAKERS) window.addEventListener(type, this.wake, { capture: true, passive: true })
+    canvas.addEventListener('pointermove', this.wake, { passive: true })
+    this.ro = new ResizeObserver(() => {
+      this.resize()
+      // Resizing clears the picture; draw it again before it is shown.
+      this.composer.render()
+    })
     this.ro.observe(container)
     this.resize()
     this.loop()
@@ -394,6 +421,7 @@ export class Viewer {
 
   /** Resizes the build plate to a printer's bed (mm). */
   setBedSize(w: number, d: number) {
+    this.wake()
     if (!(w > 10 && d > 10) || (w === this.bedW && d === this.bedD)) return
     this.bedW = w
     this.bedD = d
@@ -403,6 +431,7 @@ export class Viewer {
 
   /** Rebuilds the glowing plate outline and major grid in the current accent colour. */
   setAccent(hex: string) {
+    this.wake()
     this.accent.set(hex)
     for (const child of [...this.neon.children]) {
       this.neon.remove(child)
@@ -432,18 +461,44 @@ export class Viewer {
     ;(this.bboxHelper.material as THREE.LineBasicMaterial).color.copy(this.accent).multiplyScalar(1.5)
   }
 
+  private pixelRatio() {
+    return Math.min(window.devicePixelRatio, 2) * this.scaleNow
+  }
+
+  private setScale(scale: number) {
+    if (scale === this.scaleNow) return
+    this.scaleNow = scale
+    this.renderer.setPixelRatio(this.pixelRatio())
+    this.composer.setPixelRatio(this.pixelRatio())
+  }
+
+  /** Draws every frame for the next moment, because something changed or is about to. */
+  private wake = () => {
+    this.awakeUntil = performance.now() + 500
+  }
+
+  /** What is on show changed, so how fast it draws has to be learned again. */
+  private relearn() {
+    this.wake()
+    this.moveStep = 0
+    this.stepLocked = false
+    this.movedFrames = 0
+  }
+
   private resize() {
     const w = Math.max(1, this.container.clientWidth)
     const h = Math.max(1, this.container.clientHeight)
+    this.renderer.setPixelRatio(this.pixelRatio())
     this.renderer.setSize(w, h, false)
     this.renderer.domElement.style.width = '100%'
     this.renderer.domElement.style.height = '100%'
     this.composer?.setSize(w, h)
-    this.composer?.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.composer?.setPixelRatio(this.pixelRatio())
     this.persp.aspect = w / h
     this.persp.updateProjectionMatrix()
     this.applyOrthoFrustum()
     this.tumble?.handleResize()
+    this.wake()
   }
 
   private applyOrthoFrustum() {
@@ -457,12 +512,69 @@ export class Viewer {
 
   private loop = () => {
     this.raf = requestAnimationFrame(this.loop)
+    const now = performance.now()
     ;(this.tumbling ? this.tumble : this.controls).update()
+    const moved = this.cameraMoved()
+    this.pace(moved > 6e-4, now)
+    // Nothing moving: draw only often enough for the pulsing marks, else twice a second in case
+    // something changed without saying so. Leaves the graphics card free for everything else.
+    const live = moved > 0 || now < this.awakeUntil || this.pvPlaying || this.gizmo.dragging || this.surfDrag
+    const pulsing = this.markPulse.length > 0 || this.islandCenters.length > 0
+    if (!live && now - this.lastDraw < (pulsing ? 45 : 500)) return
+    this.lastDraw = now
     this.fitDepthRange()
     this.updateMarks()
     this.updateIslands()
     this.stepPlayback()
     this.composer.render()
+  }
+
+  /** How far the camera is from where it was last drawn, as a share of the view; 0 when it is as good as still. */
+  private cameraMoved() {
+    const e = this.camera.position
+    const q = this.camera.quaternion
+    const now = [e.x, e.y, e.z, q.x, q.y, q.z, q.w, this.camera.zoom, this.camera === this.ortho ? this.orthoHalf : 0]
+    const far = Math.max(1, e.distanceTo(this.controls.target))
+    let moved = 0
+    for (let i = 0; i < now.length; i++) {
+      moved = Math.max(moved, Math.abs(now[i]! - this.seenCamera[i]!) / (i < 3 ? far : i < 7 ? 1 : Math.max(1e-6, Math.abs(now[i]!))))
+    }
+    // The glide after a drag fades out slowly; its last crumbs are too small to see.
+    if (moved < 1e-4) return 0
+    this.seenCamera.set(now)
+    return moved
+  }
+
+  /**
+   * Keeps turning and zooming smooth on slower graphics: when frames take too long while the view
+   * moves, it is drawn a little less sharp until it stops, then in full again.
+   */
+  private pace(moved: boolean, now: number) {
+    if (!moved) {
+      if (now - this.movedAt > 160) {
+        this.movedFrames = 0
+        this.setScale(1)
+      }
+      return
+    }
+    const dt = now - this.movedAt
+    this.movedAt = now
+    this.setScale(MOVE_SCALE[this.moveStep]!)
+    // The first frames include getting going, so they don't count.
+    if (dt > 400 || ++this.movedFrames < 5) return
+    this.frameMs = this.movedFrames === 5 ? dt : this.frameMs * 0.85 + dt * 0.15
+    if (this.stepLocked || this.movedFrames < 14) return
+    if (this.stepFrom && this.frameMs > this.stepFrom * 0.9) {
+      // Less sharp was no faster, so the pixels aren't what is slow: go back.
+      this.moveStep--
+      this.stepLocked = true
+    } else if (this.frameMs > 21 && this.moveStep < MOVE_SCALE.length - 1) {
+      this.stepFrom = this.frameMs
+      this.moveStep++
+      this.movedFrames = 0
+      return
+    }
+    this.stepFrom = 0
   }
 
   /**
@@ -535,6 +647,7 @@ export class Viewer {
    * checked. With `focus`, only that problem is drawn (pulsing), and `zoom` frames the camera on it.
    */
   setMarks(marks: PrintMarks | null, at: THREE.Matrix4 | null, focus: MarkKey | null, zoom = false) {
+    this.wake()
     this.clearMarks()
     if (!marks || !at) return
     this.markAtInv.copy(at).invert()
@@ -648,6 +761,7 @@ export class Viewer {
    * transform when it was sliced. With `focus`, that island pulses and the camera frames it.
    */
   setIslands(points: { x: number; y: number; z: number; r: number }[] | null, at: THREE.Matrix4 | null, focus = -1) {
+    this.wake()
     for (const child of [...this.islands.children]) {
       this.islands.remove(child)
       ;((child as THREE.Sprite).material as THREE.Material).dispose()
@@ -677,6 +791,7 @@ export class Viewer {
 
   /** Rings at hand-placed points (world coordinates), each in its own colour. */
   setPins(points: { x: number; y: number; z: number; color: string; big?: boolean }[]) {
+    this.wake()
     for (const child of [...this.pins.children]) {
       this.pins.remove(child)
       if ((child as THREE.Points).isPoints) (child as THREE.Points).geometry.dispose()
@@ -748,6 +863,7 @@ export class Viewer {
    * model is hidden meanwhile and stand-ins (sharing its geometry) are drawn raised.
    */
   setSupports(triangles: Float32Array | null, lift = 0) {
+    this.relearn()
     if (this.supportView) {
       this.scene.remove(this.supportView)
       for (const o of this.supportView.children) if (o.userData.own) (o as THREE.Mesh).geometry.dispose()
@@ -803,6 +919,7 @@ export class Viewer {
    * or the faces flatter than `angle`° that would get supports. Null clears it.
    */
   setHighlight(h: { kind: 'tips'; points: Float32Array } | { kind: 'raft'; top: number } | { kind: 'supports'; above: number } | { kind: 'overhang'; angle: number } | null) {
+    this.wake()
     if (this.highlight) {
       this.scene.remove(this.highlight)
       disposeObject(this.highlight)
@@ -929,6 +1046,7 @@ export class Viewer {
    * face filled, the rest as a faint ghost. Null shows it whole again.
    */
   setPrintedTo(h: number | null) {
+    this.wake()
     this.printedTo = h
     this.showPrinted()
   }
@@ -986,6 +1104,7 @@ export class Viewer {
 
   /** Shows `model`; the gizmo and bounding box follow `target` (default: the whole model). */
   setModel(model: THREE.Object3D | null, target: THREE.Object3D | null = model) {
+    this.relearn()
     if (this.model && this.model !== model) {
       this.scene.remove(this.model)
       this.model.visible = true
@@ -1040,6 +1159,7 @@ export class Viewer {
   }
 
   setIsolated(part: THREE.Object3D | null) {
+    this.wake()
     if (!this.model) return
     for (const child of this.model.children) {
       const hide = !!part && child !== part
@@ -1049,6 +1169,7 @@ export class Viewer {
   }
 
   setTarget(target: THREE.Object3D | null) {
+    this.wake()
     this.target = target
     this.attachGizmo()
     this.updateBBox()
@@ -1068,6 +1189,7 @@ export class Viewer {
   }
 
   setTool(tool: Tool) {
+    this.wake()
     this.tool = tool
     if (!this.surfaceTool()) this.setBrush(null)
     this.attachGizmo()
@@ -1135,6 +1257,7 @@ export class Viewer {
 
   /** The brush outline on the surface (null hides it). */
   setBrush(at: { point: THREE.Vector3; normal: THREE.Vector3 } | null, radius = 1, color: THREE.Color = this.accent) {
+    this.wake()
     if (!at) {
       if (this.brush) this.brush.visible = false
       return
@@ -1154,6 +1277,7 @@ export class Viewer {
 
   /** Painted areas (or a heatmap), as world-space triangles with a colour per vertex; null clears. */
   setOverlay(positions: Float32Array | null, colors?: Float32Array, opacity = 0.85) {
+    this.wake()
     if (this.overlay) {
       this.scene.remove(this.overlay)
       this.overlay.geometry.dispose()
@@ -1173,6 +1297,7 @@ export class Viewer {
 
   /** A measurement: points joined by lines (world space); empty clears. */
   setMeasure(points: THREE.Vector3[]) {
+    this.wake()
     if (this.measureView) {
       this.scene.remove(this.measureView)
       this.measureView.traverse((o) => {
@@ -1218,6 +1343,7 @@ export class Viewer {
 
   /** Call after changing the model's transform from outside the gizmo. */
   changed() {
+    this.wake()
     this.updateBBox()
   }
 
@@ -1227,10 +1353,12 @@ export class Viewer {
   }
 
   setShowGrid(on: boolean) {
+    this.wake()
     this.bed.visible = on
   }
 
   setWireframe(on: boolean) {
+    this.wake()
     this.model?.traverse((o) => {
       const mesh = o as THREE.Mesh
       if (!mesh.isMesh) return
@@ -1242,6 +1370,7 @@ export class Viewer {
 
   /** Exact (every vertex) unless dragging, where the quick estimate keeps the gizmo smooth. */
   private updateBBox(precise = true) {
+    this.wake()
     if (!this.model || !this.target || !this.showBBox || !this.model.visible) {
       this.bboxHelper.visible = false
       return
@@ -1251,6 +1380,7 @@ export class Viewer {
   }
 
   setProjection(p: Projection) {
+    this.wake()
     const next = p === 'perspective' ? this.persp : this.ortho
     if (next === this.camera) return
     const dist = this.camera.position.distanceTo(this.controls.target)
@@ -1342,6 +1472,7 @@ export class Viewer {
    * coordinates, so the toolpaths sit on the plate the way the printer will place them.
    */
   setPreview(p: GcodePreview | null, colorOf: (feature: string) => string, center: [number, number] = [this.bedW / 2, this.bedD / 2]) {
+    this.relearn()
     if (this.preview) {
       this.scene.remove(this.preview)
       disposeObject(this.preview)
@@ -1403,6 +1534,7 @@ export class Viewer {
    * null goes back to the feature colours.
    */
   setPreviewColors(perSegment: Float32Array | null) {
+    this.wake()
     const col = this.pvColor
     if (!col || !this.pvFeatureColors) return
     const out = col.array as Float32Array
@@ -1444,6 +1576,7 @@ export class Viewer {
 
   /** Shows layers 1..n (n counts from 1). Stops playback; play then carries on from the end of layer n. */
   setPreviewLayer(n: number) {
+    this.wake()
     const p = this.pvData
     if (!p || !this.pvLayers || !this.pvTop || !this.pvTravel) return
     this.pvPlaying = false
@@ -1567,6 +1700,7 @@ export class Viewer {
 
   /** Draws everything printed so far and puts the ghost nozzle where the print has got to. */
   private showPlayback() {
+    this.wake()
     const p = this.pvData
     if (!p || !this.pvLayers || !this.pvTop || !this.pvTravel || !this.ghost) return
     const total = this.pvSegments
@@ -1606,11 +1740,13 @@ export class Viewer {
   }
 
   setPreviewTravel(on: boolean) {
+    this.wake()
     if (this.pvTravel) this.pvTravel.visible = on
   }
 
   /** Switches between the toolpaths and the model. */
   setPreviewVisible(on: boolean) {
+    this.wake()
     if (!on) this.pausePreview()
     if (this.preview) this.preview.visible = on
     if (this.model) this.model.visible = !(on && this.preview)
@@ -1710,6 +1846,7 @@ export class Viewer {
     this.clearMarks()
     this.setIslands(null, null)
     cancelAnimationFrame(this.raf)
+    for (const type of WAKERS) window.removeEventListener(type, this.wake, { capture: true })
     this.ro.disconnect()
     this.gizmo.dispose()
     this.controls.dispose()

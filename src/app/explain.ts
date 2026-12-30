@@ -43,6 +43,10 @@ function cardOf(label: HTMLElement): string {
 const shown = (v: number | boolean | string) => (typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v))
 
 function enhance(label: HTMLElement, scope: HelpScope) {
+  // Never inside a button: the text would spill over it. Put the button in <div class="help-btn" data-help="…">.
+  if (label instanceof HTMLButtonElement) return
+  // The small X / Y / Z boxes have no room for text, and their tooltip only repeats the name.
+  if (label.dataset.axis) return
   const { name, unit, at } = nameOf(label)
   if (!name) return
   const tip = label.getAttribute('title')?.trim() ?? ''

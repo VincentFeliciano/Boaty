@@ -45,10 +45,10 @@
     {#if slots.length > setup.max}<p class="warn">This printer takes {setup.max}. Filaments {setup.max + 1} and up can’t be used on it.</p>{/if}
     <div class="grid">
       {#if setup.canChoose}
-        <label class="field"><span>Colour changes</span>
+        <label class="field" title="How the printer swaps filaments: by itself with a filament unit or several nozzles, or by hand, where it pauses for you at each change."><span>Colour changes</span>
           <select value={setup.kind} onchange={(e) => setMulticolor({ swap: e.currentTarget.value as 'unit' | 'hand' })}>
             <option value="unit">Automatic unit</option>
-            <option value="hand">By hand (pauses)</option>
+            <option value="hand">By hand</option>
           </select>
         </label>
       {/if}

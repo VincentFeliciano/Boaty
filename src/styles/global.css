@@ -75,6 +75,10 @@ select {
   color: inherit;
 }
 
+select {
+  text-overflow: ellipsis;
+}
+
 :focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
@@ -300,6 +304,22 @@ body.guide .ex-line,
   color: var(--muted);
   cursor: default;
 }
+/* A button with an explainer: the ⓘ beside it, the text under both. */
+.help-btn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.help-btn > button:first-child {
+  flex: 1;
+  margin-bottom: 0;
+}
+.help-btn > .ex-line,
+.help-btn > .ex-card {
+  flex-basis: 100%;
+  margin-top: 5px;
+}
 label.check:has(.ex-line) {
   flex-wrap: wrap;
 }
@@ -324,4 +344,20 @@ label.check > .ex-card {
 /* An open explainer takes the panel's full width, even inside a two-column grid. */
 label.ex-open {
   grid-column: 1 / -1;
+}
+
+/* Settings side by side line up their boxes, even when one name takes two lines. */
+body:not(.guide) .sidebar :is(.grid2, .grid) {
+  align-items: end;
+}
+body.guide .sidebar :is(.grid2, .grid) > label.field:has(> span:first-child):has(> .ex-line):not(.ex-open) {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 3px;
+  align-content: start;
+}
+body.guide .sidebar :is(.grid2, .grid) > label.field:has(> .ex-line):not(.ex-open) > span:first-child {
+  align-self: end;
 }

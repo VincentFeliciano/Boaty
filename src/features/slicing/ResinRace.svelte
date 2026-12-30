@@ -54,7 +54,7 @@
 </div>
 
 <style>
-  .race { flex: none; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
+  .race { flex: none; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
   summary { cursor: pointer; margin: 4px 0 6px; color: var(--muted); }
   .pickrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 6px; }
   .pickrow button { min-height: 30px; padding: 5px; border: 1px solid #b3202e80; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; overflow-wrap: anywhere; }

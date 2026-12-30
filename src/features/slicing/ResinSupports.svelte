@@ -66,9 +66,11 @@
     {#if now.load > 0}<p class="state" class:weak={now.load > 1 / 1.5} title="Worked out from the hardest pull of any layer leaving the film, and the weight hanging from the plate. An estimate: resins and films differ.">{now.load > 1 / 1.5 ? 'May be too weak' : 'Strong enough'}: the hardest-pulled tip holds <b>{(1 / now.load).toFixed(1)}×</b> the pull expected{now.load > 1 / 1.5 ? '. Tilt the model, hollow it, or pick a heavier thickness or more density' : ''}.</p>{/if}
     <label class="check"><input type="checkbox" checked={resin.showSupports} onchange={(e) => toggleSupportView(e.currentTarget.checked)} />Show in 3D</label>
     {#if resin.showSupports}<p class="hint">Drag the view over the top to turn the print upside down and see it hanging from the platform.</p>{/if}
-    <button class="ghost wide" data-help="Save supported STL" disabled={busy || resin.exportingStl || resin.outdated} onclick={saveSupportedStl} title="Saves the model raised on these supports and raft as one STL, ready to open in any slicer. The model here is left as it is.">
+    <div class="help-btn" data-help="Save supported STL" title="Saves the model raised on these supports and raft as one STL, ready to open in any slicer. The model here is left as it is.">
+    <button class="ghost wide" disabled={busy || resin.exportingStl || resin.outdated} onclick={saveSupportedStl}>
       {#if resin.exportingStl}<span class="spinner"></span>Saving…{:else}<Icon name="download" size={12} />Save pre-supported STL{/if}
     </button>
+    </div>
     {#if resin.stlSaved}
       <p class="hint small">Saved {resin.stlSaved.path.split(/[\\/]/).pop()}{resin.stlSaved.verified ? '' : ', but the read-back check did not match'}. <button class="link" onclick={() => reopenSaved(resin.stlSaved!.path)}>Open it</button></p>
     {:else if resin.stlError}
