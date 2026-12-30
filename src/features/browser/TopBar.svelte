@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { theme } from '../../app/theme.svelte'
   import Icon from '../../components/Icon.svelte'
   import Logo from '../../components/Logo.svelte'
   import { browser } from '../../stores/browser.svelte'
@@ -9,7 +10,7 @@
 <header class="topbar">
   <div class="brand">
     <Logo />
-    <span class="word mono">BOATY</span>
+    <span class="word mono">{theme.app.toUpperCase()}</span>
   </div>
   <div class="tabs" role="tablist" aria-label="Website tabs">
     {#each browser.tabs as t (t.id)}

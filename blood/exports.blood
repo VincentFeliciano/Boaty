@@ -1,0 +1,95 @@
+/// The calls the app makes: thin exports over `geo.blood`, `layers.blood` `mesh.blood` and `turn.blood`. Made by gen.py.
+namespace geo
+
+@export("geo_weld")
+pub fn geo_weld(p: [f32], mut vid: [i32], mut v: [f64], mut table: [i32]) -> u32 { weld(p, mut vid, mut v, mut table).to_u32() }
+
+@export("geo_normals")
+pub fn geo_normals(p: [f32], mut out: [f64]) { normals(p, mut out) }
+
+@export("geo_links")
+pub fn geo_links(vid: [i32], tn: [f64], limit: f64, points: u32, mut table: [i32], mut out: [i32]) -> u32 { links(vid, tn, limit, points.to_u64(), mut table, mut out).to_u32() }
+
+@export("geo_ridges")
+pub fn geo_ridges(vid: [i32], v: [f64], tn: [f64], points: u32, mut table: [i32], mut out: [i32]) -> u32 { ridges(vid, v, tn, points.to_u64(), mut table, mut out).to_u32() }
+
+@export("geo_grid")
+pub fn geo_grid(p: [f32], g: [f64], mut start: [i32], mut items: [i32]) -> u32 { grid(p, g, mut start, mut items).to_u32() }
+
+@export("geo_hits")
+pub fn geo_hits(p: [f32], g: [f64], start: [i32], items: [i32], x: f64, y: f64, mut out: [f64]) -> u32 { hits(p, g, start, items, x, y, mut out).to_u32() }
+
+@export("geo_inside")
+pub fn geo_inside(p: [f32], g: [f64], start: [i32], items: [i32], x0: f64, y0: f64, z: f64) -> u32 { if inside(p, g, start, items, x0, y0, z) { 1 } else { 0 } }
+
+@export("geo_column_clear")
+pub fn geo_column_clear(p: [f32], g: [f64], start: [i32], items: [i32], x: f64, y: f64, z: f64, r: f64) -> u32 { if column_clear(p, g, start, items, x, y, z, r) { 1 } else { 0 } }
+
+@export("geo_bar_clear")
+pub fn geo_bar_clear(p: [f32], g: [f64], start: [i32], items: [i32], b: [f64], n: u32) -> u32 { if bar_clear(p, g, start, items, b, n.to_u64()) { 1 } else { 0 } }
+
+@export("geo_gap_clear")
+pub fn geo_gap_clear(p: [f32], g: [f64], start: [i32], items: [i32], round: [f64], b: [f64], n: u32) -> u32 { if gap_clear(p, g, start, items, round, b, n.to_u64()) { 1 } else { 0 } }
+
+@export("geo_strand_fits")
+pub fn geo_strand_fits(p: [f32], g: [f64], start: [i32], items: [i32], round: [f64], b: [f64], n: u32) -> u32 { if strand_fits(p, g, start, items, round, b, n.to_u64()) { 1 } else { 0 } }
+
+@export("geo_sort_order")
+pub fn geo_sort_order(key: [f64], mut order: [u32], mut spare: [u32]) { sort_order(key, mut order, mut spare) }
+
+@export("geo_activate")
+pub fn geo_activate(order: [u32], lo: [f64], hi: [f64], z: f64, mut active: [u32], mut st: [u32]) -> u32 { activate(order, lo, hi, z, mut active, mut st).to_u32() }
+
+@export("geo_cut")
+pub fn geo_cut(p: [f32], active: [u32], f: [f64], z: f64, mut seg: [f64]) -> u32 { cut(p, active, f, z, mut seg).to_u32() }
+
+@export("geo_count_rows")
+pub fn geo_count_rows(seg: [f64], n: u32, mut first: [i32]) -> u32 { count_rows(seg, n.to_u64(), mut first).to_u32() }
+
+@export("geo_sweep")
+pub fn geo_sweep(seg: [f64], n: u32, first: [i32], mut fill: [i32], mut xs: [f64], mut ws: [i32], mut out: [f64], mut at: [i32]) -> u32 { sweep(seg, n.to_u64(), first, mut fill, mut xs, mut ws, mut out, mut at).to_u32() }
+
+@export("geo_encode")
+pub fn geo_encode(spans: [f64], at: [i32], n: u32, f: [f64], mut out: [u8], mut lit: [f64]) -> u32 { encode(spans, at, n.to_u64(), f, mut out, mut lit).to_u32() }
+
+@export("geo_pixels")
+pub fn geo_pixels(spans: [f64], at: [i32], n: u32, width: u32, mut a: [i32], mut b: [i32], mut rows: [i32]) -> u32 { pixels(spans, at, n.to_u64(), width, mut a, mut b, mut rows).to_u32() }
+
+@export("geo_islands")
+pub fn geo_islands(a: [i32], b: [i32], rows: [i32], pa: [i32], pb: [i32], prows: [i32], least: f64, mut up: [i32], mut out: [f64]) -> u32 { islands(a, b, rows, pa, pb, prows, least, mut up, mut out).to_u32() }
+
+@export("geo_gaps")
+pub fn geo_gaps(a: [i32], b: [i32], rows: [i32], width: u32, mut ga: [i32], mut gb: [i32], mut gid: [i32], mut grows: [i32], mut up: [i32], mut info: [f64]) -> u32 { gaps(a, b, rows, width, mut ga, mut gb, mut gid, mut grows, mut up, mut info).to_u32() }
+
+@export("geo_meets")
+pub fn geo_meets(ga: [i32], gb: [i32], gid: [i32], grows: [i32], pa: [i32], pb: [i32], pid: [i32], prows: [i32], mut table: [i32], mut out: [i32]) -> u32 { meets(ga, gb, gid, grows, pa, pb, pid, prows, mut table, mut out).to_u32() }
+
+@export("geo_weld_at")
+pub fn geo_weld_at(p: [f32], scale: f64, mut vid: [i32], mut v: [f64], mut table: [i32]) -> u32 { weld_at(p, scale, mut vid, mut v, mut table).to_u32() }
+
+@export("geo_weld_near")
+pub fn geo_weld_near(p: [f32], size: f64, mut tri: [i32], mut v: [f64], mut table: [i32], mut st: [u32]) -> u32 { weld_near(p, size, mut tri, mut v, mut table, mut st).to_u32() }
+
+@export("geo_distinct")
+pub fn geo_distinct(tri: [i32], v: [f64], mut keep: [u8], mut table: [i32], mut st: [u32]) { distinct(tri, v, mut keep, mut table, mut st) }
+
+@export("geo_edges")
+pub fn geo_edges(tri: [i32], mut slot: [i32], mut ends: [i32], mut count: [i32], mut heads: [i32], mut next: [i32], mut st: [u32]) -> u32 { edges(tri, mut slot, mut ends, mut count, mut heads, mut next, mut st).to_u32() }
+
+@export("geo_sides")
+pub fn geo_sides(slot: [i32], count: [i32], mut first: [i32], mut list: [i32]) { sides(slot, count, mut first, mut list) }
+
+@export("geo_tree")
+pub fn geo_tree(p: [f32], leaf: u32, mut box: [f32], mut node: [i32], mut order: [u32], mut mid: [f32], mut todo: [i32]) -> u32 { tree(p, leaf, mut box, mut node, mut order, mut mid, mut todo).to_u32() }
+
+@export("geo_crossings")
+pub fn geo_crossings(p: [f32], tri: [i32], comp: [i32], good: [u8], box: [f32], node: [i32], order: [u32], mut hit: [u8], mut pairs: [i32], mut stack: [i32]) -> u32 { crossings(p, tri, comp, good, box, node, order, mut hit, mut pairs, mut stack).to_u32() }
+
+@export("geo_cast")
+pub fn geo_cast(p: [f32], box: [f32], node: [i32], order: [u32], mut r: [f64], skip: i32, mut stack: [i32]) -> i32 { cast(p, box, node, order, mut r, skip, mut stack) }
+
+@export("geo_starts")
+pub fn geo_starts(v: [f32], first: [i32], next: [i32], dx: f64, dy: f64, dz: f64, mut h: [f32]) -> u32 { starts(v, first, next, dx, dy, dz, mut h).to_u32() }
+
+@export("geo_spread")
+pub fn geo_spread(v: [f32], d: [f64], mut out: [f64]) { spread(v, d, mut out) }

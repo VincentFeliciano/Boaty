@@ -6,6 +6,7 @@ import { estimateSeconds, layerExposure, type ResinPrinter, type ResinSettings }
 import { liftSpeedFor, plainPull, sections } from './loads.ts'
 import { CupFinder, type ResinCup } from './cups.ts'
 import { ventBalls, type Vent } from './vents.ts'
+import { LayerCutter } from './geo.ts'
 import { blurRow, copyRows, intersectRows, LayerRows, offsetRows } from './rows.ts'
 
 export interface ResinJob {
@@ -22,6 +23,8 @@ export interface ResinJob {
   cups?: boolean
   /** Drain holes to drill, in the coordinates of `positions`. */
   vents?: Vent[]
+  /** Cut the layers with Blood (geo.ts) instead of the code here. Same result. */
+  fast?: boolean
 }
 
 /** A hollow that pulls on the film or keeps resin inside, in the model's coordinates. */
@@ -162,9 +165,9 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
     tMin[t] = Math.min(p[o + 2]!, p[o + 5]!, p[o + 8]!) - minZ
     tMax[t] = Math.max(p[o + 2]!, p[o + 5]!, p[o + 8]!) - minZ
   }
-  const order = new Uint32Array(triCount)
-  for (let t = 0; t < triCount; t++) order[t] = t
-  order.sort((a, b) => tMin[a]! - tMin[b]!)
+  const order = new Uint32Array(job.fast ? 0 : triCount)
+  for (let t = 0; t < order.length; t++) order[t] = t
+  if (!job.fast) order.sort((a, b) => tMin[a]! - tMin[b]!)
 
   const h = s.layerHeight
   const layerCount = Math.max(1, Math.ceil(size.z / h - 1e-6))
@@ -189,7 +192,9 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
    * Rasteriser over the layers, in order: `layer(l, span, endRow)` reports, row by row, the inside
    * spans (pixel units, by winding number) of layer l. A fresh one is made for each pass.
    */
+  const cutter = job.fast ? new LayerCutter(p, tMin, tMax, { minZ, cx, cy, sizeX: pr.sizeX, sizeY: pr.sizeY, pxW, pxH, resX: pr.resX, resY: pr.resY, mirror: !!s.mirror }) : null
   const makeRaster = () => {
+    if (cutter) return cutter.run(h)
     let active: number[] = []
     let next = 0
     // Crossings of the current layer: per segment (c1, r1, c2, r2) and winding sign.
@@ -512,7 +517,45 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
   const zPast = Array.from({ length: zLayers }, () => new LayerRows(pr.resY))
   const zRows = new LayerRows(pr.resY)
 
+  // Nothing done to the layers after cutting them: Blood does the whole layer in one go.
+  const whole = cutter && !hollow && !balls.length && !blur && !zLayers && Math.abs(compNormal) < 1e-4 && Math.abs(compBottom) < 1e-4 ? cutter.whole(h, minIslandPx, !!cupFinder, s.antialias, s.aaLevel ?? 0) : null
+  const keepIslands = (l: number, found: SpanGroup[]) => {
+    for (const g of found) {
+      if (g.pixels < minIslandPx) continue
+      islandCount++
+      if (islands.length >= MAX_ISLANDS) continue
+      const area = g.pixels * pxW * pxH
+      islands.push({
+        layer: l,
+        x: toX(g.col),
+        y: toY(g.row),
+        z: minZ + (l + 0.5) * h,
+        areaMm2: area,
+        col: g.col,
+        row: g.row,
+        radiusPx: Math.max(g.halfW, g.halfH),
+      })
+    }
+  }
+  const keepLayer = (l: number, lit: number, image: Uint8Array) => {
+    litPixels += lit
+    areas.push(lit * pxW * pxH)
+    const speed = liftSpeedAt(l, areas[l]!)
+    speeds.push(speed)
+    const record = layerRecord(s, { z: (l + 1) * h, exposure: layerExposure(s, l), bottom: l < s.bottomLayers, slow: speed }, image)
+    parts.push(record)
+    bytes += record.length
+    if (progress && progress(hollow ? 0.3 + ((l + 1) / layerCount) * 0.7 : (l + 1) / layerCount) === false) throw new Error('canceled')
+  }
+
   for (let l = 0; l < layerCount; l++) {
+    if (whole) {
+      const w = whole(l)
+      if (w.gaps) cupFinder!.joined(l, w.gaps)
+      keepIslands(l, w.islands)
+      keepLayer(l, w.lit, w.image)
+      continue
+    }
     const enc = new LayerEncoder()
     const comp = l < s.bottomLayers ? compBottom : compNormal
     const inner = hollow?.inner ?? null
@@ -628,34 +671,10 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
     }
     cur.endLayer()
     cupFinder?.layer(l, cur)
-    if (l > 0) {
-      for (const g of findIslands(cur, prev)) {
-        if (g.pixels < minIslandPx) continue
-        islandCount++
-        if (islands.length >= MAX_ISLANDS) continue
-        const area = g.pixels * pxW * pxH
-        islands.push({
-          layer: l,
-          x: toX(g.col),
-          y: toY(g.row),
-          z: minZ + (l + 0.5) * h,
-          areaMm2: area,
-          col: g.col,
-          row: g.row,
-          radiusPx: Math.max(g.halfW, g.halfH),
-        })
-      }
-    }
+    if (l > 0) keepIslands(l, findIslands(cur, prev))
     ;[cur, prev] = [prev, cur]
     const image = enc.finish()
-    litPixels += enc.lit
-    areas.push(enc.lit * pxW * pxH)
-    const speed = liftSpeedAt(l, areas[l]!)
-    speeds.push(speed)
-    const record = layerRecord(s, { z: (l + 1) * h, exposure: layerExposure(s, l), bottom: l < s.bottomLayers, slow: speed }, image)
-    parts.push(record)
-    bytes += record.length
-    if (progress && progress(hollow ? 0.3 + ((l + 1) / layerCount) * 0.7 : (l + 1) / layerCount) === false) throw new Error('canceled')
+    keepLayer(l, enc.lit, image)
   }
 
   const volumeMm3 = litPixels * pxW * pxH * h

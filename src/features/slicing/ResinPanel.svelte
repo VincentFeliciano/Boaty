@@ -6,6 +6,7 @@
   import { guide, setMore } from '../../app/guide.svelte'
   import ResinOrient from './ResinOrient.svelte'
   import ResinBoosts from './ResinBoosts.svelte'
+  import ResinRace from './ResinRace.svelte'
   import ResinSupports from './ResinSupports.svelte'
   import ResinLayers from './ResinLayers.svelte'
   import ResinBatch from './ResinBatch.svelte'
@@ -72,7 +73,7 @@
 
   // A result belongs to the model it was sliced from.
   $effect(() => {
-    if ((r && r.modelId !== ws.activeId) || (resin.built && resin.built.modelId !== ws.activeId)) clearResult()
+    if (r && r.modelId !== ws.activeId) clearResult()
   })
 
   /** Guide me: why each step matters, in a sentence or two. */
@@ -125,6 +126,8 @@
     <button role="tab" aria-selected={resin.step === id} class:on={resin.step === id} onclick={() => goStep(id)}><i>{i + 1}</i>{label}</button>
   {/each}
 </div>
+
+<ResinRace />
 
 <div class="scroll">
   {#if guide.on}<p class="why">{WHY[resin.step]}</p>{/if}

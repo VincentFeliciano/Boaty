@@ -1,0 +1,636 @@
+/// Scanning and repairing meshes: which corners are one point, which faces share an edge, which
+/// faces are the same, and which pass through each other. Same answers as `printCheck.ts`,
+/// `repair.ts`, `meshAnalysis.ts` and `bvh.ts`.
+namespace geo
+
+@inline
+pub fn number(x: f32) -> bool { x - x == 0.0 }
+
+/// `Math.round(v)`.
+@inline
+pub fn nearest(v: f64) -> i64 { (v + 0.5).floor().to_i64() }
+
+/// Numbers corners that round to the same place at `scale` steps per mm, as first seen; -1 for
+/// corners that aren't numbers. `v` gets x, y, z of each point.
+pub fn weld_at(p: [f32], scale: f64, mut vid: [i32], mut v: [f64], mut table: [i32]) -> u64 {
+    for i in 0..table.len() { table[i] = NONE }
+    let mask = table.len() - 1
+    let n: u64 = 0
+    for c in 0..vid.len() {
+        let o = c * 3
+        if number(p[o]) && number(p[o + 1]) && number(p[o + 2]) {
+            let x = p[o].to_f64()
+            let y = p[o + 1].to_f64()
+            let z = p[o + 2].to_f64()
+            let qx = nearest(x * scale)
+            let qy = nearest(y * scale)
+            let qz = nearest(z * scale)
+            let h = mix(qx.to_u64(), qy.to_u64(), qz.to_u64()) & mask
+            let id = loop (at: u64 = h) {
+                let was = table[at]
+                if was == NONE {
+                    table[at] = n.to_i32()
+                    v[n * 3] = x
+                    v[n * 3 + 1] = y
+                    v[n * 3 + 2] = z
+                    n += 1
+                    break n.to_i32() - 1
+                }
+                let w = was.to_u64() * 3
+                if nearest(v[w] * scale) == qx && nearest(v[w + 1] * scale) == qy && nearest(v[w + 2] * scale) == qz { break was }
+                continue((at + 1) & mask)
+            }
+            vid[c] = id
+        } else {
+            vid[c] = -1
+        }
+    }
+    n
+}
+
+/// Finds the point that claimed cell (x, y, z), or -1 with the free place for it in `free`.
+pub fn claimed(v: [f64], size: f64, table: [i32], x: i64, y: i64, z: i64, mut free: u64) -> i32 {
+    let mask = table.len() - 1
+    let h = mix(x.to_u64(), y.to_u64(), z.to_u64()) & mask
+    loop (at: u64 = h) {
+        let was = table[at]
+        if was == NONE {
+            free = at
+            break NONE
+        }
+        let w = was.to_u64() * 3
+        if nearest(v[w] / size) == x && nearest(v[w + 1] / size) == y && nearest(v[w + 2] / size) == z { break was }
+        continue((at + 1) & mask)
+    }
+}
+
+/// Welds corners closer than `size` mm for repair, also across the border of a cell. Triangles with
+/// corners that aren't numbers are left out. `st` gets how many points and how many were left out.
+/// Returns how many triangles went into `tri`.
+pub fn weld_near(p: [f32], size: f64, mut tri: [i32], mut v: [f64], mut table: [i32], mut st: [u32]) -> u64 {
+    for i in 0..table.len() { table[i] = NONE }
+    let n: u64 = 0
+    let faces: u64 = 0
+    let bad: u32 = 0
+    for t in 0..(p.len() / 9) {
+        let ok = true
+        for k in 0..9u64 { if !number(p[t * 9 + k]) { ok = false } }
+        if ok {
+            for c in 0..3u64 {
+                let o = t * 9 + c * 3
+                let x = p[o].to_f64()
+                let y = p[o + 1].to_f64()
+                let z = p[o + 2].to_f64()
+                let rx = nearest(x / size)
+                let ry = nearest(y / size)
+                let rz = nearest(z / size)
+                let free: u64 = 0
+                let id = claimed(v, size, table, rx, ry, rz, mut free)
+                if id == NONE {
+                    let sx = side(x / size, rx)
+                    let sy = side(y / size, ry)
+                    let sz = side(z / size, rz)
+                    id = beside(v, size, table, x, y, z, (rx, ry, rz), (sx, sy, sz))
+                }
+                if id == NONE {
+                    id = n.to_i32()
+                    table[free] = id
+                    v[n * 3] = x
+                    v[n * 3 + 1] = y
+                    v[n * 3 + 2] = z
+                    n += 1
+                }
+                tri[faces * 3 + c] = id
+            }
+            faces += 1
+        } else {
+            bad += 1
+        }
+    }
+    st[0] = n.to_u32()
+    st[1] = bad
+    faces
+}
+
+/// Which way the neighbouring cell lies when `q` is close to the border of cell `r`, else 0.
+@inline
+pub fn side(q: f64, r: i64) -> i64 {
+    let d = q - r.to_f64()
+    if d > 0.4 { 1 } else if d < -0.4 { -1 } else { 0 }
+}
+
+/// A point within `size` of (x, y, z) that landed in a neighbouring cell, or -1.
+pub fn beside(v: [f64], size: f64, table: [i32], x: f64, y: f64, z: f64, r: (i64, i64, i64), s: (i64, i64, i64)) -> i32 {
+    if s.0 == 0 && s.1 == 0 && s.2 == 0 { return NONE }
+    for i in 1..8u64 {
+        let dx = if i & 4 != 0 { s.0 } else { 0 }
+        let dy = if i & 2 != 0 { s.1 } else { 0 }
+        let dz = if i & 1 != 0 { s.2 } else { 0 }
+        // A step of nothing repeats a cell already looked at.
+        if !(i & 4 != 0 && s.0 == 0) && !(i & 2 != 0 && s.1 == 0) && !(i & 1 != 0 && s.2 == 0) {
+            let free: u64 = 0
+            let id = claimed(v, size, table, r.0 + dx, r.1 + dy, r.2 + dz, mut free)
+            if id != NONE {
+                let w = id.to_u64() * 3
+                if hypot3(v[w] - x, v[w + 1] - y, v[w + 2] - z) <= size { return id }
+            }
+        }
+    }
+    NONE
+}
+
+/// Which faces to keep: not flat, and not the same as another. A face and its exact reverse are a
+/// wall inside, so both go. `st` gets how many were flat and how many double.
+pub fn distinct(tri: [i32], v: [f64], mut keep: [u8], mut table: [i32], mut st: [u32]) {
+    for i in 0..table.len() { table[i] = NONE }
+    let mask = table.len() / 2 - 1
+    let flat: u32 = 0
+    let double: u32 = 0
+    for f in 0..keep.len() {
+        let a = tri[f * 3]
+        let b = tri[f * 3 + 1]
+        let c = tri[f * 3 + 2]
+        keep[f] = 0
+        if a == b || b == c || a == c || twice_area(v, a, b, c) < 0.000000000001 {
+            flat += 1
+        } else {
+            let (x, y, z) = sorted(a, b, c)
+            let h = mix(x.to_u64(), y.to_u64(), z.to_u64()) & mask
+            let at = loop (at: u64 = h) {
+                let was = table[at * 2]
+                if was == NONE { break at }
+                let w = was.to_u64() * 3
+                let (i, j, k) = sorted(tri[w], tri[w + 1], tri[w + 2])
+                if i == x && j == y && k == z { break at }
+                continue((at + 1) & mask)
+            }
+            if table[at * 2] == NONE {
+                table[at * 2] = f.to_i32()
+                table[at * 2 + 1] = 0
+                keep[f] = 1
+            } else {
+                double += 1
+                let w = table[at * 2].to_u64()
+                if table[at * 2 + 1] == 0 && !runs(tri, w, a, b) {
+                    keep[w] = 0
+                    double += 1
+                    table[at * 2 + 1] = 1
+                }
+            }
+        }
+    }
+    st[0] = flat
+    st[1] = double
+}
+
+@inline
+pub fn sorted(a: i32, b: i32, c: i32) -> (i32, i32, i32) {
+    let x = std.num.min(a, std.num.min(b, c))
+    let z = std.num.max(a, std.num.max(b, c))
+    let y = if a != x && a != z { a } else if b != x && b != z { b } else { c }
+    (x, y, z)
+}
+
+/// Whether face `f` runs from `u` straight to `w`.
+@inline
+pub fn runs(tri: [i32], f: u64, u: i32, w: i32) -> bool {
+    let o = f * 3
+    (tri[o] == u && tri[o + 1] == w) || (tri[o + 1] == u && tri[o + 2] == w) || (tri[o + 2] == u && tri[o] == w)
+}
+
+pub fn twice_area(v: [f64], a: i32, b: i32, c: i32) -> f64 {
+    let i = a.to_u64() * 3
+    let j = b.to_u64() * 3
+    let k = c.to_u64() * 3
+    let ux = v[j] - v[i]
+    let uy = v[j + 1] - v[i + 1]
+    let uz = v[j + 2] - v[i + 2]
+    let wx = v[k] - v[i]
+    let wy = v[k + 1] - v[i + 1]
+    let wz = v[k + 2] - v[i + 2]
+    let nx = uy * wz - uz * wy
+    let ny = uz * wx - ux * wz
+    let nz = ux * wy - uy * wx
+    (nx * nx + ny * ny + nz * nz).sqrt()
+}
+
+/// Every edge between faces, numbered as first seen. `slot` gets the edge of each face side (-1 for
+/// faces with a missing or repeated corner), `ends` its two points (lower first), `count` how many
+/// sides use it. The edges of each point hang in a chain from `heads` through `next`: points close
+/// together in the file stay close in memory, which a hash would scatter. `st` gets how many edges
+/// two faces run along the same way. Returns the edges.
+pub fn edges(tri: [i32], mut slot: [i32], mut ends: [i32], mut count: [i32], mut heads: [i32], mut next: [i32], mut st: [u32]) -> u64 {
+    for i in 0..heads.len() { heads[i] = NONE }
+    let n: u64 = 0
+    for f in 0..(tri.len() / 3) {
+        let o = f * 3
+        let whole = tri[o] >= 0 && tri[o + 1] >= 0 && tri[o + 2] >= 0 && tri[o] != tri[o + 1] && tri[o + 1] != tri[o + 2] && tri[o] != tri[o + 2]
+        for e in 0..3u64 {
+            if whole {
+                let a = tri[o + e]
+                let b = tri[o + (e + 1) % 3]
+                let lo = if a < b { a } else { b }
+                let hi = if a < b { b } else { a }
+                let id = loop (at: i32 = heads[lo.to_u64()]) {
+                    if at == NONE {
+                        ends[n * 2] = lo
+                        ends[n * 2 + 1] = hi
+                        count[n * 2] = 0
+                        count[n * 2 + 1] = 0
+                        next[n] = heads[lo.to_u64()]
+                        heads[lo.to_u64()] = n.to_i32()
+                        n += 1
+                        break n.to_i32() - 1
+                    }
+                    if ends[at.to_u64() * 2 + 1] == hi { break at }
+                    continue(next[at.to_u64()])
+                }
+                slot[o + e] = id
+                // Sides going up from the lower point, and coming down to it.
+                count[id.to_u64() * 2 + (if a < b { 0 } else { 1 })] += 1
+            } else {
+                slot[o + e] = -1
+            }
+        }
+    }
+    let same: u32 = 0
+    for i in 0..n {
+        if count[i * 2] > 1 { same += 1 }
+        if count[i * 2 + 1] > 1 { same += 1 }
+        count[i] = count[i * 2] + count[i * 2 + 1]
+    }
+    st[0] = same
+    n
+}
+
+/// The face sides on each edge, in face order: `first[e]..first[e + 1]` of `list`.
+pub fn sides(slot: [i32], count: [i32], mut first: [i32], mut list: [i32]) {
+    let n = first.len() - 1
+    let sum: i32 = 0
+    for i in 0..n {
+        first[i] = sum
+        sum += count[i]
+    }
+    first[n] = sum
+    for s in 0..slot.len() {
+        if slot[s] >= 0 {
+            let e = slot[s].to_u64()
+            list[first[e].to_u64()] = s.to_i32()
+            first[e] += 1
+        }
+    }
+    let k = n
+    while k > 0 {
+        first[k] = first[k - 1]
+        k -= 1
+    }
+    if n > 0 { first[0] = 0 }
+}
+
+// ---- A tree of boxes over the triangles ----
+
+@derive(Copy)
+pub struct Box3 { x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64 }
+
+/// Builds the tree: `box` 6 numbers and `node` 3 per node (left child or -1, right child or first
+/// triangle, how many), `order` the triangles the leaves point into. `todo` is scratch for the way
+/// back up. Returns how many nodes.
+pub fn tree(p: [f32], leaf: u32, mut box: [f32], mut node: [i32], mut order: [u32], mut mid: [f32], mut todo: [i32]) -> u64 {
+    let n = order.len()
+    if n == 0 { return 0 }
+    for t in 0..n {
+        order[t] = t.to_u32()
+        let o = t * 9
+        for k in 0..3u64 { mid[t * 3 + k] = ((p[o + k].to_f64() + p[o + 3 + k].to_f64() + p[o + 6 + k].to_f64()) / 3.0).to_f32() }
+    }
+    let nodes: u64 = 0
+    // Each entry: start, end, the parent waiting for this node's number, and which side it is.
+    todo[0] = 0
+    todo[1] = n.to_i32()
+    todo[2] = -1
+    todo[3] = 0
+    let top: u64 = 1
+    while top > 0 {
+        top -= 1
+        let start = todo[top * 4].to_u64()
+        let end = todo[top * 4 + 1].to_u64()
+        let parent = todo[top * 4 + 2]
+        let right = todo[top * 4 + 3]
+        let id = nodes
+        nodes += 1
+        if parent >= 0 { node[parent.to_u64() * 3 + right.to_u64()] = id.to_i32() }
+        let far = std.f64.INFINITY
+        let c = Box3 { x0: far, y0: far, z0: far, x1: -far, y1: -far, z1: -far }
+        for i in start..end {
+            let t = order[i].to_u64()
+            reach(mut c, mid[t * 3].to_f64(), mid[t * 3 + 1].to_f64(), mid[t * 3 + 2].to_f64())
+        }
+        if end - start <= leaf.to_u64() {
+            node[id * 3] = -1
+            node[id * 3 + 1] = start.to_i32()
+            node[id * 3 + 2] = (end - start).to_i32()
+        } else {
+            let ex = c.x1 - c.x0
+            let ey = c.y1 - c.y0
+            let ez = c.z1 - c.z0
+            let axis: u64 = if ex >= ey && ex >= ez { 0 } else if ey >= ez { 1 } else { 2 }
+            let half = if axis == 0 { (c.x0 + c.x1) / 2.0 } else if axis == 1 { (c.y0 + c.y1) / 2.0 } else { (c.z0 + c.z1) / 2.0 }
+            let i = start
+            let j = end
+            while i < j {
+                if mid[order[i].to_u64() * 3 + axis].to_f64() < half {
+                    i += 1
+                } else {
+                    j -= 1
+                    let t = order[i]
+                    order[i] = order[j]
+                    order[j] = t
+                }
+            }
+            let cut = if i == start || i == end { (start + end) / 2 } else { i }
+            node[id * 3 + 2] = 0
+            // The left side next, so nodes are numbered down the left first.
+            todo[top * 4] = cut.to_i32()
+            todo[top * 4 + 1] = end.to_i32()
+            todo[top * 4 + 2] = id.to_i32()
+            todo[top * 4 + 3] = 1
+            todo[top * 4 + 4] = start.to_i32()
+            todo[top * 4 + 5] = cut.to_i32()
+            todo[top * 4 + 6] = id.to_i32()
+            todo[top * 4 + 7] = 0
+            top += 2
+        }
+    }
+    // Boxes from the last node back: children always come after their parent.
+    let id = nodes
+    while id > 0 {
+        id -= 1
+        let far = std.f64.INFINITY
+        let b = Box3 { x0: far, y0: far, z0: far, x1: -far, y1: -far, z1: -far }
+        if node[id * 3] < 0 {
+            let s = node[id * 3 + 1].to_u64()
+            for i in s..(s + node[id * 3 + 2].to_u64()) {
+                let o = order[i].to_u64() * 9
+                for k in 0..3u64 { reach(mut b, p[o + k * 3].to_f64(), p[o + k * 3 + 1].to_f64(), p[o + k * 3 + 2].to_f64()) }
+            }
+        } else {
+            for k in 0..2u64 {
+                let q = node[id * 3 + k].to_u64() * 6
+                reach(mut b, box[q].to_f64(), box[q + 1].to_f64(), box[q + 2].to_f64())
+                reach(mut b, box[q + 3].to_f64(), box[q + 4].to_f64(), box[q + 5].to_f64())
+            }
+        }
+        box[id * 6] = b.x0.to_f32()
+        box[id * 6 + 1] = b.y0.to_f32()
+        box[id * 6 + 2] = b.z0.to_f32()
+        box[id * 6 + 3] = b.x1.to_f32()
+        box[id * 6 + 4] = b.y1.to_f32()
+        box[id * 6 + 5] = b.z1.to_f32()
+    }
+    nodes
+}
+
+@inline
+pub fn reach(mut b: Box3, x: f64, y: f64, z: f64) {
+    if x < b.x0 { b.x0 = x }
+    if y < b.y0 { b.y0 = y }
+    if z < b.z0 { b.z0 = z }
+    if x > b.x1 { b.x1 = x }
+    if y > b.y1 { b.y1 = y }
+    if z > b.z1 { b.z1 = z }
+}
+
+/// How far along the ray it meets triangle `t`, or -1 (Möller-Trumbore).
+pub fn ray_tri(p: [f32], t: u64, ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64) -> f64 {
+    let o = t * 9
+    let ax = p[o].to_f64()
+    let ay = p[o + 1].to_f64()
+    let az = p[o + 2].to_f64()
+    let ux = p[o + 3].to_f64() - ax
+    let uy = p[o + 4].to_f64() - ay
+    let uz = p[o + 5].to_f64() - az
+    let wx = p[o + 6].to_f64() - ax
+    let wy = p[o + 7].to_f64() - ay
+    let wz = p[o + 8].to_f64() - az
+    let px = dy * wz - dz * wy
+    let py = dz * wx - dx * wz
+    let pz = dx * wy - dy * wx
+    let det = ux * px + uy * py + uz * pz
+    if det.abs() < 0.000000000001 { return -1.0 }
+    let inv = 1.0 / det
+    let tx = ox - ax
+    let ty = oy - ay
+    let tz = oz - az
+    let u = (tx * px + ty * py + tz * pz) * inv
+    if u < 0.0 || u > 1.0 { return -1.0 }
+    let qx = ty * uz - tz * uy
+    let qy = tz * ux - tx * uz
+    let qz = tx * uy - ty * ux
+    let v = (dx * qx + dy * qy + dz * qz) * inv
+    if v < 0.0 || u + v > 1.0 { return -1.0 }
+    (wx * qx + wy * qy + wz * qz) * inv
+}
+
+/// Whether corners i and j of triangle `t` lie either side of triangle `u`, through its inside.
+@inline
+pub fn pierces(p: [f32], t: u64, i: u64, j: u64, u: u64) -> bool {
+    let a = t * 9 + i * 3
+    let b = t * 9 + j * 3
+    let ax = p[a].to_f64()
+    let ay = p[a + 1].to_f64()
+    let az = p[a + 2].to_f64()
+    let r = ray_tri(p, u, ax, ay, az, p[b].to_f64() - ax, p[b + 1].to_f64() - ay, p[b + 2].to_f64() - az)
+    r > 0.000001 && r < 0.999999
+}
+
+/// The least that triangle `i` reaches past either side of the plane of triangle `j` (mm).
+pub fn through(p: [f32], i: u64, j: u64) -> f64 {
+    let a = i * 9
+    let b = j * 9
+    let bx = p[b].to_f64()
+    let by = p[b + 1].to_f64()
+    let bz = p[b + 2].to_f64()
+    let ux = p[b + 3].to_f64() - bx
+    let uy = p[b + 4].to_f64() - by
+    let uz = p[b + 5].to_f64() - bz
+    let vx = p[b + 6].to_f64() - bx
+    let vy = p[b + 7].to_f64() - by
+    let vz = p[b + 8].to_f64() - bz
+    let nx = uy * vz - uz * vy
+    let ny = uz * vx - ux * vz
+    let nz = ux * vy - uy * vx
+    // Nearly every pair lies to one side: seen without working out the length.
+    let up = false
+    let down = false
+    for k in 0..3u64 {
+        let d = (p[a + k * 3].to_f64() - bx) * nx + (p[a + k * 3 + 1].to_f64() - by) * ny + (p[a + k * 3 + 2].to_f64() - bz) * nz
+        if d > 0.0 { up = true } else if d < 0.0 { down = true }
+    }
+    if !(up && down) { return 0.0 }
+    let len = hypot3(nx, ny, nz)
+    if len < 0.000000000000000001 { return 0.0 }
+    nx = nx / len
+    ny = ny / len
+    nz = nz / len
+    let lo = 0.0
+    let hi = 0.0
+    for k in 0..3u64 {
+        let d = (p[a + k * 3].to_f64() - bx) * nx + (p[a + k * 3 + 1].to_f64() - by) * ny + (p[a + k * 3 + 2].to_f64() - bz) * nz
+        lo = std.num.min(lo, d)
+        hi = std.num.max(hi, d)
+    }
+    std.num.min(-lo, hi)
+}
+
+/// Whether two triangles pass clearly through each other.
+pub fn tris_cross(p: [f32], i: u64, j: u64) -> bool {
+    if through(p, i, j) <= 0.01 && through(p, j, i) <= 0.01 { return false }
+    for k in 0..3u64 {
+        let n = (k + 1) % 3
+        if pierces(p, i, k, n, j) || pierces(p, j, k, n, i) { return true }
+    }
+    false
+}
+
+/// Finds triangles that pass through others. `hit` marks the ones that cross their own part (`comp`);
+/// `pairs` collects which parts run into each other, a power of two of (part, part). Returns how many
+/// pairs, or the size of a full `pairs` when more are needed.
+pub fn crossings(p: [f32], tri: [i32], comp: [i32], good: [u8], box: [f32], node: [i32], order: [u32], mut hit: [u8], mut pairs: [i32], mut stack: [i32]) -> u64 {
+    for i in 0..pairs.len() { pairs[i] = NONE }
+    let mask = pairs.len() / 2 - 1
+    let found: u64 = 0
+    // In the tree's own order, so neighbours in space follow each other and are still in the cache.
+    for w in 0..order.len() {
+        let t = order[w].to_u64()
+        if good[t] != 0 {
+            let o = t * 9
+            let far = std.f64.INFINITY
+            let b = Box3 { x0: far, y0: far, z0: far, x1: -far, y1: -far, z1: -far }
+            for k in 0..3u64 { reach(mut b, p[o + k * 3].to_f64(), p[o + k * 3 + 1].to_f64(), p[o + k * 3 + 2].to_f64()) }
+            stack[0] = 0
+            let top: u64 = 1
+            while top > 0 {
+                top -= 1
+                let id = stack[top].to_u64()
+                let q = id * 6
+                if !(box[q].to_f64() > b.x1 || box[q + 3].to_f64() < b.x0 || box[q + 1].to_f64() > b.y1 || box[q + 4].to_f64() < b.y0 || box[q + 2].to_f64() > b.z1 || box[q + 5].to_f64() < b.z0) {
+                    let l = node[id * 3]
+                    if l >= 0 {
+                        stack[top] = l
+                        stack[top + 1] = node[id * 3 + 1]
+                        top += 2
+                    } else {
+                        let s = node[id * 3 + 1].to_u64()
+                        // Every pair once: only those further on.
+                        for i in std.num.max(s, w + 1)..std.num.max(w + 1, s + node[id * 3 + 2].to_u64()) {
+                            let u = order[i].to_u64()
+                            // Two that already count as crossing their own part have nothing to add.
+                            if good[u] != 0 && !(hit[t] != 0 && hit[u] != 0 && comp[t] == comp[u]) && meets_box(p, u, b) && !share(tri, t, u) && tris_cross(p, t, u) {
+                                if comp[t] == comp[u] {
+                                    hit[t] = 1
+                                    hit[u] = 1
+                                } else {
+                                    let (x, z) = if comp[t] < comp[u] { (comp[t], comp[u]) } else { (comp[u], comp[t]) }
+                                    let h = mix(x.to_u64(), z.to_u64(), 5) & mask
+                                    let fresh = loop (at: u64 = h) {
+                                        if pairs[at * 2] == NONE {
+                                            pairs[at * 2] = x
+                                            pairs[at * 2 + 1] = z
+                                            break true
+                                        }
+                                        if pairs[at * 2] == x && pairs[at * 2 + 1] == z { break false }
+                                        continue((at + 1) & mask)
+                                    }
+                                    if fresh { found += 1 }
+                                    if found * 8 > pairs.len() * 3 { return pairs.len() }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Whether triangle `u` reaches into the box.
+@inline
+pub fn meets_box(p: [f32], u: u64, b: Box3) -> bool {
+    let o = u * 9
+    let x = p[o].to_f64()
+    let i = p[o + 3].to_f64()
+    let l = p[o + 6].to_f64()
+    if (x > b.x1 && i > b.x1 && l > b.x1) || (x < b.x0 && i < b.x0 && l < b.x0) { return false }
+    let y = p[o + 1].to_f64()
+    let j = p[o + 4].to_f64()
+    let m = p[o + 7].to_f64()
+    if (y > b.y1 && j > b.y1 && m > b.y1) || (y < b.y0 && j < b.y0 && m < b.y0) { return false }
+    let z = p[o + 2].to_f64()
+    let k = p[o + 5].to_f64()
+    let n = p[o + 8].to_f64()
+    !((z > b.z1 && k > b.z1 && n > b.z1) || (z < b.z0 && k < b.z0 && n < b.z0))
+}
+
+/// Whether two triangles have a corner in common.
+@inline
+pub fn share(tri: [i32], t: u64, u: u64) -> bool {
+    let i = t * 3
+    let j = u * 3
+    let a = tri[i]
+    let b = tri[i + 1]
+    let c = tri[i + 2]
+    let x = tri[j]
+    let y = tri[j + 1]
+    let z = tri[j + 2]
+    a == x || a == y || a == z || b == x || b == y || b == z || c == x || c == y || c == z
+}
+
+/// The nearest triangle along a ray within `r[6]`, leaving out `skip`; `r` is where it starts and its
+/// direction. The distance goes to `r[7]`. Returns the triangle, or -1.
+pub fn cast(p: [f32], box: [f32], node: [i32], order: [u32], mut r: [f64], skip: i32, mut stack: [i32]) -> i32 {
+    let ox = r[0]
+    let oy = r[1]
+    let oz = r[2]
+    let ix = 1.0 / r[3]
+    let iy = 1.0 / r[4]
+    let iz = 1.0 / r[5]
+    let best = r[6]
+    let hit: i32 = -1
+    stack[0] = 0
+    let top: u64 = 1
+    while top > 0 {
+        top -= 1
+        let id = stack[top].to_u64()
+        let q = id * 6
+        let (ax, cx) = ((box[q].to_f64() - ox) * ix, (box[q + 3].to_f64() - ox) * ix)
+        let (ay, cy) = ((box[q + 1].to_f64() - oy) * iy, (box[q + 4].to_f64() - oy) * iy)
+        let (az, cz) = ((box[q + 2].to_f64() - oz) * iz, (box[q + 5].to_f64() - oz) * iz)
+        // A ray lying in a side of the box gives no number there; as in the original, that box is left out.
+        let real = ax == ax && cx == cx && ay == ay && cy == cy && az == az && cz == cz
+        let t0 = std.num.max(std.num.max(std.num.max(0.0, std.num.min(ax, cx)), std.num.min(ay, cy)), std.num.min(az, cz))
+        let t1 = std.num.min(std.num.min(std.num.min(best, std.num.max(ax, cx)), std.num.max(ay, cy)), std.num.max(az, cz))
+        if real && t0 <= t1 {
+            let l = node[id * 3]
+            if l >= 0 {
+                stack[top] = l
+                stack[top + 1] = node[id * 3 + 1]
+                top += 2
+            } else {
+                let s = node[id * 3 + 1].to_u64()
+                for i in s..(s + node[id * 3 + 2].to_u64()) {
+                    let t = order[i]
+                    if t.to_i32() != skip {
+                        let d = ray_tri(p, t.to_u64(), ox, oy, oz, r[3], r[4], r[5])
+                        if d > 0.0 && d < best {
+                            best = d
+                            hit = t.to_i32()
+                        }
+                    }
+                }
+            }
+        }
+    }
+    r[7] = best
+    hit
+}

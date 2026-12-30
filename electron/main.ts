@@ -15,6 +15,7 @@ import { DownloadManager } from './download-manager'
 import { openModelDialog, readDroppedModel, reopenSaved, saveModel, workspaceDirs } from './file-system'
 import { revealResinFile, pickBatchFolder, saveResinFile } from './resin-save'
 import { openProject, saveProject } from './project-files'
+import { enginesDir, listEngines } from './engines'
 import { PrintHistory } from './history'
 import { notifyDesktop, notifyPhone, PrintQueue } from './workshop'
 import { revealTimelapse, startTimelapse, timelapseCount, timelapseDiscard, timelapseFrame, timelapseLeftovers, timelapseMake } from './timelapse'
@@ -225,6 +226,8 @@ function registerIpc(exportsDir: string) {
     if (res.canceled || !res.filePaths[0]) return { ok: false, canceled: true }
     return chooseStorageRoot(res.filePaths[0])
   })
+  handle('engines:list', async () => listEngines())
+  on('engines:open-folder', () => void shell.openPath(enginesDir()))
   on('app:open-folder', (which) => {
     const dir = (appFolders() as Record<string, string | null>)[String(which)]
     if (dir && existsSync(dir)) void shell.openPath(dir)
@@ -318,6 +321,7 @@ function registerIpc(exportsDir: string) {
   handle('update:check', async () => checkForUpdates())
   handle('update:download', async () => downloadUpdate())
   on('update:install', () => installUpdate())
+  on('theme:blood', (on) => win?.setIcon(join(app.getAppPath(), 'resources', on ? 'icon-blood.png' : 'icon.png')))
   on('theme:accent', (hex) => typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) && browser?.setStartPageAccent(hex))
   on('slicer:set-default', (id) => isShortString(id, 100) && setDefaultSlicer(id))
   handle('slicer:open', async (req) => openInSlicer(req as SlicerHandoff, exportsDir))

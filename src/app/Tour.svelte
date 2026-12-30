@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { theme } from './theme.svelte'
   import { tick } from 'svelte'
   import { ws } from '../features/workspace/store.svelte'
   import { finishTour, ui } from './commands.svelte'
@@ -13,7 +14,7 @@
   const steps: Step[] = [
     {
       target: null,
-      title: 'Welcome to Boaty',
+      title: `Welcome to ${theme.app}`,
       text: 'A web browser built for 3D printing: find a model, check it, fix it, slice it and send it to your printer without juggling folders. This takes under a minute; press Skip any time.',
     },
     {

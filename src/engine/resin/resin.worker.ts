@@ -1,6 +1,9 @@
 import { exposureTest } from './exposureTest'
 import type { ResinPrinter, ResinSettings } from './printers'
-import { sliceSupported, supportsWithoutIslands } from './pipeline'
+import { sliceSupported, supportsWithoutIslands, type ReadySupports, type Took } from './pipeline'
+import { measureResin as fastMeasure, rankResin as fastRank } from './orientFast'
+import { useCore } from './geo'
+import { checkEngine } from '../engineCheck'
 import { measureResin, rankResin, type OrientJob, type ResinOrient } from './orient'
 import type { HollowSettings, ResinOutput } from './slice'
 import { planVents, type Vec, type Vent } from './vents'
@@ -8,7 +11,7 @@ import type { SupportSettings } from './supports'
 
 export interface ResinWorkerJob {
   /** 'test' builds the exposure test print instead of slicing a model. */
-  kind?: 'slice' | 'test' | 'orient' | 'vents' | 'supports'
+  kind?: 'slice' | 'check' | 'test' | 'orient' | 'vents' | 'supports'
   /** For 'orient': what to aim for and with which triangles. */
   orient?: OrientJob
   /** Binary STL of the model as placed in the workspace (not used for the test print). */
@@ -24,9 +27,17 @@ export interface ResinWorkerJob {
   /** For 'vents': a spot inside each hollow to drain (model coordinates), and the hole radius. */
   drain?: { at: Vec[]; r: number; lift?: number }
   hollow?: HollowSettings
+  /** Use the Blood engine (geo.ts). */
+  fast?: boolean
+  /** An engine file to use for that instead of the built-in one. */
+  core?: Uint8Array
+  /** Supports worked out before, to slice with as they are. */
+  ready?: ReadySupports
 }
 
 export interface ResinWorkerOutput extends ResinOutput {
+  took: Took
+  ready?: ReadySupports
   /** Supports Boaty added: how many, how many stand on the model, the lift, and their triangles for the 3D view. */
   support?: { count: number; onModel: number; missed: number; lift: number; preview: Float32Array; spots: Float32Array; load: number; starter: boolean; kept: number; ledges: number; longRuns: number; narrow: boolean }
   islandFixes?: number
@@ -36,6 +47,8 @@ export interface ResinWorkerOutput extends ResinOutput {
 export interface SupportsResult {
   support: NonNullable<ResinWorkerOutput['support']>
   islandFixes: number
+  ready: ReadySupports
+  took: Took
 }
 
 export interface OrientResult {
@@ -59,6 +72,12 @@ function stlTriangles(stl: Uint8Array) {
 self.onmessage = (e: MessageEvent<ResinWorkerJob>) => {
   try {
     const job = e.data
+    useCore(job.core)
+    if (job.kind === 'check') {
+      checkEngine()
+      self.postMessage({ result: true })
+      return
+    }
     if (job.kind === 'test') {
       const result = exposureTest(job.printer, job.settings, job.softwareVersion)
       self.postMessage({ result }, { transfer: result.parts.map((p) => p.buffer as ArrayBuffer) })
@@ -66,7 +85,7 @@ self.onmessage = (e: MessageEvent<ResinWorkerJob>) => {
     }
     if (job.kind === 'orient' && job.orient) {
       const o = job.orient
-      const result: OrientResult = { ranked: rankResin(o), now: measureResin(o) }
+      const result: OrientResult = { ranked: (job.fast ? fastRank : rankResin)(o), now: (job.fast ? fastMeasure : measureResin)(o) }
       self.postMessage({ result })
       return
     }
@@ -84,10 +103,12 @@ self.onmessage = (e: MessageEvent<ResinWorkerJob>) => {
     }
     let last = 0
     if (job.kind === 'supports' && job.supports) {
-      const { gen, fixes } = supportsWithoutIslands(stlTriangles(job.stl), job.supports, job.settings.layerHeight, job.settings, (done) => {
+      const t0 = performance.now()
+      const { gen, fixes, extra } = supportsWithoutIslands(stlTriangles(job.stl), job.supports, job.settings.layerHeight, job.settings, (done) => {
         if (done - last >= 0.01) self.postMessage({ progress: (last = done) })
-      })
-      const result: SupportsResult = { support: { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports, spots: gen.spots, load: gen.load, starter: !!gen.starter, kept: gen.keptClear.length / 3, ledges: gen.ledges, longRuns: gen.longRuns, narrow: gen.narrow }, islandFixes: fixes }
+      }, job.fast)
+      const { positions: _, ...rest } = gen
+      const result: SupportsResult = { support: { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports, spots: gen.spots, load: gen.load, starter: !!gen.starter, kept: gen.keptClear.length / 3, ledges: gen.ledges, longRuns: gen.longRuns, narrow: gen.narrow }, islandFixes: fixes, ready: { gen: rest, extra, fixes }, took: { supports: (performance.now() - t0) / 1000, layers: 0, reused: false } }
       self.postMessage({ result }, { transfer: [gen.supports.buffer as ArrayBuffer] })
       return
     }
@@ -96,7 +117,7 @@ self.onmessage = (e: MessageEvent<ResinWorkerJob>) => {
         last = done
         self.postMessage({ progress: done })
       }
-    })
+    }, job.ready)
     const support = gen ? { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports, spots: gen.spots, load: gen.load, starter: !!gen.starter, kept: gen.keptClear.length / 3, ledges: gen.ledges, longRuns: gen.longRuns, narrow: gen.narrow } : undefined
     const result: ResinWorkerOutput = { ...sliced, support }
     const transfer = result.parts.map((p) => p.buffer as ArrayBuffer)

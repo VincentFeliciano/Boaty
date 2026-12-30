@@ -7,12 +7,13 @@ let current: Worker | null = null
 export function runResin(job: ResinWorkerJob & { kind: 'orient' }, onProgress: (done: number) => void): Promise<OrientResult>
 export function runResin(job: ResinWorkerJob & { kind: 'supports' }, onProgress: (done: number) => void): Promise<SupportsResult>
 export function runResin(job: ResinWorkerJob & { kind: 'vents' }, onProgress: (done: number) => void): Promise<(Vent | null)[]>
-export function runResin(job: ResinWorkerJob, onProgress: (done: number) => void): Promise<ResinWorkerOutput>
-export function runResin(job: ResinWorkerJob, onProgress: (done: number) => void): Promise<ResinWorkerOutput | OrientResult | SupportsResult | (Vent | null)[]> {
-  cancelResin()
+export function runResin(job: ResinWorkerJob, onProgress: (done: number) => void, aside?: boolean): Promise<ResinWorkerOutput>
+export function runResin(job: ResinWorkerJob, onProgress: (done: number) => void, aside = false): Promise<ResinWorkerOutput | OrientResult | SupportsResult | (Vent | null)[]> {
+  // `aside` runs beside whatever else is going on, and can't be cancelled by it.
+  if (!aside) cancelResin()
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./resin.worker.ts', import.meta.url), { type: 'module' })
-    current = worker
+    if (!aside) current = worker
     const done = () => {
       worker.terminate()
       if (current === worker) current = null

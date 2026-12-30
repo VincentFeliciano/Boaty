@@ -3,6 +3,7 @@ import { DEFAULT_RESIN, mirrorOldSettings, withResinDefaults, formatOf, RESIN_FO
 import { gooToCtb } from '../../engine/resin/ctb'
 import { gooToAnycubic, isAnycubic } from '../../engine/resin/anycubic'
 import { cancelResin, runResin } from '../../engine/resin/runResin'
+import type { ReadySupports, Took } from '../../engine/resin/pipeline'
 import type { HollowSettings, ResinCupAt, ResinIsland } from '../../engine/resin/slice'
 import { DEFAULT_SUPPORTS, SUPPORT_PRESETS, spacingFor, type SupportPreset, type SupportSettings } from '../../engine/resin/supports'
 import { dabLayer, islandsOn, layerImage, litPixels, removeIsland, type Dab, type LayerGeometry } from '../../engine/resin/edit'
@@ -12,11 +13,13 @@ import type { CleanSide, OrientGoal, ResinOrient } from '../../engine/resin/orie
 import { boostChange, type Boost, type BoostChange } from '../../engine/resin/boosts'
 import { supportedStl } from '../../engine/exporters/supportedStl'
 import * as THREE from 'three'
+import { engines, noteTime } from '../../app/engines.svelte'
+import { engineJob } from '../../engine/choice'
 import { updates } from '../../app/updates.svelte'
 import { printCost } from '../../app/costs.svelte'
 import { recordPrint } from '../history/history.svelte'
-import { clearPicks, manualPoints, pick } from './resinPick.svelte'
-import { activeModel, BED, exportActive, getViewer, onModelChange, selectedPartId, selectedTriangles, setBed, turnBy, ws } from '../workspace/store.svelte'
+import { clearPicks, manualPoints, movePicks, pick } from './resinPick.svelte'
+import { activeModel, BED, exportActive, getViewer, onModelChange, activeParts, selectedPartId, selectedTriangles, setBed, turnBy, ws } from '../workspace/store.svelte'
 
 // Resin (MSLA) slicing: Boaty's own slicer. It slices to Elegoo .goo, and converts to the printer's
 // own format (Chitubox .ctb) when the file is saved or sent.
@@ -287,18 +290,15 @@ export function initResin() {
   if (!watching) {
     watching = true
     // A sliced file with supports or hollowing belongs to the model as it was: drop it on any edit.
-    onModelChange(() => {
-      // Island supports were placed for the model where it stood.
-      islandSupports = null
-      resin.islandSupports = 0
+    onModelChange((change) => {
+      if (change === 'switch') return switchModel()
+      followModel()
       dropVents()
-      resin.outdated = false
       if (!turning) {
         resin.orient.choices = []
         resin.orient.picked = -1
       }
       if (resin.built || (resin.result && (resin.result.support || resin.result.hollow))) clearResult()
-      resin.outdated = false
     })
   }
 }
@@ -547,15 +547,19 @@ export async function orientForResin() {
   const positions = selectedTriangles()
   const id = selectedPartId()
   if (!positions?.length || !id) return
+  const triangles = positions.length / 9
   const o = resin.orient
   o.busy = true
   o.error = null
   o.choices = []
+  const started = performance.now()
+  const engine = engines.id
   try {
     const p = resinPrinter()
     const out = await runResin(
       {
         kind: 'orient',
+        ...engineJob(),
         stl: new Uint8Array(0),
         printer: $state.snapshot(p),
         settings: $state.snapshot(resin.settings),
@@ -566,6 +570,7 @@ export async function orientForResin() {
     )
     // The model was switched while this ran: these choices aren't for it.
     if (selectedPartId() !== id) return
+    noteTime({ what: 'orient', engine, model: activeModel()?.name ?? '', triangles: triangles, total: (performance.now() - started) / 1000 })
     o.partId = id
     o.now = out.now
     o.choices = out.ranked
@@ -627,7 +632,8 @@ export async function addSupports(keep = false) {
   if (!activeModel() || !stl) return
   if (!keep && !resin.supports.enabled) setSupport('enabled', true)
   const supports = supportJob()
-  if (!supports.enabled) return clearResult()
+  if (!supports.enabled) return dropSupports()
+  const started = performance.now()
   clearResult()
   resin.error = null
   resin.building = true
@@ -636,13 +642,19 @@ export async function addSupports(keep = false) {
   try {
     // The worker takes the STL's memory; keep a copy for saving the model with its supports.
     const model = stl.slice()
-    const out = await runResin({ kind: 'supports', stl, printer: $state.snapshot(resinPrinter()), settings: $state.snapshot(resin.settings), softwareVersion: '', supports }, (p) => (resin.progress = p))
+    const key = supportsKey(supports)
+    const place = placeNow()
+    const engine = engines.id
+    const out = await runResin({ kind: 'supports', stl, printer: $state.snapshot(resinPrinter()), settings: $state.snapshot(resin.settings), softwareVersion: '', supports, ...engineJob() }, (p) => (resin.progress = p))
     if (ws.activeId !== modelId) return
+    base = { modelId, key, model, place, moved: false, engine, ready: engine !== 'original' ? out.ready : null }
+    time('supports', engine, started, out.took, model)
     const g = out.support
     resin.built = { modelId, count: g.count, onModel: g.onModel, missed: g.missed, lift: g.lift, fixes: out.islandFixes, spots: g.spots, load: g.load, starter: g.starter, kept: g.kept, ledges: g.ledges, longRuns: g.longRuns, narrow: g.narrow }
     resin.outdated = false
     resin.showSupports = true
     supportPreview = { triangles: g.preview, lift: g.lift, model }
+    recheckSupports()
     showSupports()
   } catch (err) {
     if ((err as Error).message !== 'canceled') resin.error = (err as Error).message
@@ -658,7 +670,7 @@ export function removeSupports() {
   islandSupports = null
   resin.islandSupports = 0
   setSupport('enabled', false)
-  resin.outdated = false
+  dropSupports()
 }
 
 /** One click: turn it the best way up, support it and clear islands. */
@@ -683,7 +695,8 @@ export function setHollow<K extends keyof HollowChoice>(key: K, value: HollowCho
 }
 
 /** Supports drawn in the 3D view (kept out of reactive state). */
-let supportPreview: { triangles: Float32Array; lift: number; model: Uint8Array } | null = null
+interface SupportPreview { triangles: Float32Array; lift: number; model: Uint8Array }
+let supportPreview: SupportPreview | null = null
 function showSupports() {
   getViewer()?.setSupports(resin.showSupports && supportPreview ? supportPreview.triangles : null, supportPreview?.lift ?? 0)
 }
@@ -731,14 +744,126 @@ export function resetSettings() {
   clearResult()
 }
 
-export function clearResult() {
-  if (resin.built || resin.result?.support) resin.outdated = true
+/** What the supports on show were made from: the settings, the model where it stood, and the finished work to slice with. */
+interface Base { modelId: string | null; key: string; model: Uint8Array; place: THREE.Matrix4 | null; moved: boolean; engine: string; ready: ReadySupports | null }
+let base: Base | null = null
+/** Supports of the other open models, put back when their model is. */
+const shelf = new Map<string, { built: BuiltSupports; preview: SupportPreview; base: Base }>()
+
+/** Everything supports depend on besides the model itself. */
+const supportsKey = (job: SupportSettings) => JSON.stringify([job, resin.settings.layerHeight])
+/** Where the model stands, when it is a single part. */
+function placeNow(): THREE.Matrix4 | null {
+  const parts = activeParts()
+  if (parts.length !== 1) return null
+  parts[0]!.updateWorldMatrix(true, false)
+  return parts[0]!.matrixWorld.clone()
+}
+/** Marks the supports on show as out of date when the model or a setting they depend on differs. */
+function recheckSupports() {
+  resin.outdated = !!resin.built && !!base && (base.moved || base.key !== supportsKey(supportJob()))
+}
+
+/** Takes the supports away. Only for "Remove all supports", or when there are none to make. */
+function dropSupports() {
+  clearResult()
   resin.built = null
-  parts = null
+  resin.outdated = false
   supportPreview = null
+  base = null
+  if (ws.activeId) shelf.delete(ws.activeId)
+  getViewer()?.setSupports(null)
+}
+
+/** Another model comes to the front: this one's supports wait for it to come back. */
+function switchModel() {
+  clearResult()
+  if (resin.built && supportPreview && base && resin.built.modelId) shelf.set(resin.built.modelId, { built: $state.snapshot(resin.built) as BuiltSupports, preview: supportPreview, base })
+  resin.built = null
+  resin.outdated = false
+  supportPreview = null
+  base = null
+  islandSupports = null
+  resin.islandSupports = 0
+  dropVents()
+  resin.orient.choices = []
+  resin.orient.picked = -1
+  getViewer()?.setSupports(null)
+  queueMicrotask(() => {
+    for (const id of shelf.keys()) if (!ws.models.some((m) => m.id === id)) shelf.delete(id)
+    const back = ws.activeId ? shelf.get(ws.activeId) : undefined
+    if (!back || resin.built) return
+    resin.built = back.built
+    supportPreview = back.preview
+    base = back.base
+    recheckSupports()
+    showSupports()
+  })
+}
+
+/** The model was edited: hand-placed points go with it, and supports too when it only slid along. */
+function followModel() {
+  if (!base || !resin.built || !supportPreview) return
+  const now = placeNow()
+  const was = base.place
+  base.place = now
+  if (!now || !was) {
+    base.moved = true
+    return
+  }
+  const by = now.clone().multiply(was.clone().invert())
+  const e = by.elements
+  const turned = [0, 5, 10].some((i) => Math.abs(e[i]! - 1) > 1e-6) || [1, 2, 4, 6, 8, 9].some((i) => Math.abs(e[i]!) > 1e-6)
+  const [dx, dy, dz] = [e[12]!, e[13]!, e[14]!]
+  if (turned || dx || dy || dz) movePicks(by)
+  if (turned || islandSupports) {
+    islandSupports = null
+    resin.islandSupports = 0
+    base.moved = true
+    return
+  }
+  // Slid along, or not moved at all: a changed shape under the same place is caught by comparing below.
+  const model = exportActive('stl')
+  if (!model) return
+  if (!dx && !dy && !dz) {
+    if (!sameBytes(model, base.model)) base.moved = true
+    return
+  }
+  const slide = (a: Float32Array, step: number, z: number) => {
+    const out = a.slice()
+    for (let i = 0; i < out.length; i += step) {
+      out[i] = out[i]! + dx
+      out[i + 1] = out[i + 1]! + dy
+      if (step > 2) out[i + 2] = out[i + 2]! + z
+    }
+    return out
+  }
+  // In 3D they are drawn raised off the plate, so only sliding across it moves them there.
+  const triangles = slide(supportPreview.triangles, 3, 0)
+  const spots = slide($state.snapshot(resin.built.spots) as Float32Array, 4, dz)
+  supportPreview = { triangles, lift: supportPreview.lift, model }
+  resin.built = { ...resin.built, spots }
+  base = { ...base, model, key: supportsKey(supportJob()), ready: null }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array) {
+  if (a.length !== b.length) return false
+  // The first 80 bytes are a title; the rest is the triangles.
+  for (let i = 80; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/** Notes how long a run took. */
+function time(what: 'supports' | 'slice', engine: string, started: number, took: Took, model: Uint8Array) {
+  noteTime({ what, engine, model: activeModel()?.name ?? '', triangles: Math.max(0, Math.floor((model.length - 84) / 50)), total: (performance.now() - started) / 1000, took })
+}
+
+/** Drops the sliced file after a change. Supports stay on show until they are removed. */
+export function clearResult() {
+  recheckSupports()
+  parts = null
   resin.stlSaved = null
   resin.stlError = null
-  getViewer()?.setSupports(null)
   getViewer()?.setPrintedTo(null)
   slicedAt = null
   resin.island = -1
@@ -779,7 +904,8 @@ export async function sliceResinModel() {
   const model = activeModel()
   const stl = exportActive('stl')
   if (!model || !stl) return
-  const before = resin.built && supportPreview ? { built: $state.snapshot(resin.built) as BuiltSupports, preview: supportPreview, outdated: resin.outdated } : null
+  const started = performance.now()
+  const engine = engines.id
   clearResult()
   resin.error = null
   resin.slicing = true
@@ -789,6 +915,12 @@ export async function sliceResinModel() {
   const at = getViewer()?.modelMatrix() ?? null
   const manual = manualPoints()
   const placed = stl.slice()
+  const supports = supportJob()
+  const key = supportsKey(supports)
+  const place = placeNow()
+  const venting = !!vents && vents.modelId === ws.activeId && vents.list.length > 0
+  // The supports on show, when they are for exactly this model and these settings.
+  const ready = engine !== 'original' && base?.engine === engine && resin.built && !resin.outdated && !venting && base?.ready && base.key === key && base.modelId === ws.activeId && sameBytes(placed, base.model) ? base.ready : undefined
   try {
     const out = await runResin(
       {
@@ -796,7 +928,9 @@ export async function sliceResinModel() {
         printer,
         settings,
         softwareVersion: updates.state?.current ?? 'dev',
-        supports: supportJob(),
+        supports,
+        ...engineJob(),
+        ready,
         vents: vents && vents.modelId === ws.activeId ? vents.list : undefined,
         hollow: resin.hollow.enabled
           ? { wall: resin.hollow.wall, wallTop: resin.hollow.wallTop || undefined, drain: resin.hollow.drain, diameter: resin.hollow.diameter, holes: resin.hollow.holes, infill: resin.hollow.infill, infillCell: resin.hollow.infillCell, infillBar: resin.hollow.infillBar, at: resin.hollow.drain && manual.drains.length ? manual.drains.map((d) => [d.x, d.y] as [number, number]) : undefined }
@@ -829,23 +963,21 @@ export async function sliceResinModel() {
       areas: out.areas,
       hollow: out.hollow ? { ...out.hollow, drain: resin.hollow.drain } : undefined,
     }
-    resin.outdated = false
+    const g = out.support
+    resin.built = g ? { modelId: ws.activeId, count: g.count, onModel: g.onModel, missed: g.missed, lift: g.lift, fixes: out.islandFixes ?? 0, spots: g.spots, load: g.load, starter: g.starter, kept: g.kept, ledges: g.ledges, longRuns: g.longRuns, narrow: g.narrow } : null
+    // Drain holes push supports aside, so those are not the ones to start the next slice from.
+    base = g ? { modelId: ws.activeId, key, model: placed, place, moved: false, engine, ready: engine !== 'original' && !venting && !resin.hollow.enabled ? (out.ready ?? null) : (ready ?? null) } : null
+    recheckSupports()
     recheck()
-    supportPreview = out.support ? { triangles: out.support.preview, lift: out.support.lift, model: placed } : null
+    supportPreview = g ? { triangles: g.preview, lift: g.lift, model: placed } : null
     showSupports()
+    time('slice', engine, started, out.took, placed)
     slicedAt = at
     showIslands()
     showLayer(out.islands[0]?.layer ?? Math.floor(out.layers / 3))
   } catch (err) {
     const msg = (err as Error).message
     if (msg !== 'canceled') resin.error = msg
-    // Not sliced: the supports shown before are still good.
-    if (before && before.built.modelId === ws.activeId && !resin.built && !resin.result) {
-      resin.built = before.built
-      resin.outdated = before.outdated
-      supportPreview = before.preview
-      showSupports()
-    }
   } finally {
     resin.slicing = false
   }
@@ -1189,3 +1321,6 @@ export function showLayer(n: number) {
   })
   resin.layerUrl = canvas.toDataURL('image/png')
 }
+
+/** Something is running, so the engine can't be changed now. */
+export const engineBusy = () => resin.building || resin.slicing || resin.orient.busy || !!resin.auto || ws.repairing

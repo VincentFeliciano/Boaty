@@ -83,6 +83,7 @@ const api: Api = {
   },
   theme: {
     setAccent: (hex) => ipcRenderer.send('theme:accent', hex),
+    setBlood: (on) => ipcRenderer.send('theme:blood', on),
   },
   history: {
     list: () => ipcRenderer.invoke('history:list'),
@@ -171,6 +172,10 @@ const api: Api = {
     openFolder: (which) => ipcRenderer.send('app:open-folder', which),
     storage: () => ipcRenderer.invoke('app:storage'),
     chooseStorage: () => ipcRenderer.invoke('app:choose-storage'),
+  },
+  engines: {
+    list: () => ipcRenderer.invoke('engines:list'),
+    openFolder: () => ipcRenderer.send('engines:open-folder'),
   },
 }
 

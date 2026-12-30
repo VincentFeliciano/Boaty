@@ -13,7 +13,8 @@
   import HeatmapControl from './HeatmapControl.svelte'
   import { setOverride, sl } from '../slicing/store.svelte'
   import type { Issue } from '../../engine/geometry/printCheck'
-  import { MARK_STYLE } from '../../engine/three/viewer'
+  import { theme } from '../../app/theme.svelte'
+  import { markColor } from '../../engine/three/viewer'
   import { fmtBytes, fmtInt, fmtNum, mmToIn } from '../../app/format'
   import {
     activeModel,
@@ -162,7 +163,7 @@
                           <button
                             class="ghost sm show"
                             class:on={ws.markFocus === i.mark}
-                            style="--mark: {MARK_STYLE[i.mark].color}"
+                            style="--mark: {markColor(i.mark, theme.blood)}"
                             title={ws.markFocus === i.mark ? 'Show all problems again' : 'Highlight just this on the model and zoom to it'}
                             onclick={() => focusMark(i.mark!)}>
                             <span class="swatch"></span>{ws.markFocus === i.mark ? 'Showing' : 'Show'}

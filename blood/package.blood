@@ -1,0 +1,10 @@
+/// The heavy geometry of Boaty's resin supports and layers, compiled to wasm32.
+Package {
+    name: "boaty_geometry"
+    src: "."
+    entry: "geo.root"
+    deps: []
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["geo_*"] }
+}

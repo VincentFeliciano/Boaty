@@ -1,3 +1,4 @@
+import { engineJob } from '../choice'
 import type { RepairResult } from './repair'
 
 /** Runs one repair in a short-lived worker; the positions buffer is handed over, not copied. */
@@ -13,6 +14,6 @@ export function runRepair(positions: Float32Array): Promise<RepairResult> {
       worker.terminate()
       reject(new Error(e.message || 'Repair failed'))
     }
-    worker.postMessage({ positions }, [positions.buffer])
+    worker.postMessage({ positions, ...engineJob() }, [positions.buffer])
   })
 }

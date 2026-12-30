@@ -1,0 +1,662 @@
+/// Geometry for resin supports and slicing. Every function gives the same answer, in the same
+/// order, as the TypeScript in `supports.ts` and `slice.ts` that it stands in for: arithmetic is
+/// `f64` in the same sequence, and ties keep their first-seen order.
+namespace geo
+
+pub const NONE: i32 = -1
+
+/// `Math.hypot` as V8 works it out: scaled by the largest part, with a compensated sum.
+@inline
+pub fn hypot3(x: f64, y: f64, z: f64) -> f64 {
+    let ax = x.abs()
+    let ay = y.abs()
+    let az = z.abs()
+    let m = if ax > ay { ax } else { ay }
+    m = if az > m { az } else { m }
+    if m == 0.0 { return 0.0 }
+    let sum = 0.0
+    let lost = 0.0
+    let a = ax / m
+    let s1 = a * a - lost
+    let p1 = sum + s1
+    lost = (p1 - sum) - s1
+    sum = p1
+    let b = ay / m
+    let s2 = b * b - lost
+    let p2 = sum + s2
+    lost = (p2 - sum) - s2
+    sum = p2
+    let c = az / m
+    let s3 = c * c - lost
+    let p3 = sum + s3
+    p3.sqrt() * m
+}
+
+/// `Math.round(v * 1000)`.
+@inline
+pub fn micron(v: f64) -> i64 { (v * 1000.0 + 0.5).floor().to_i64() }
+
+@overflow(wrap)
+@inline
+pub fn mix(a: u64, b: u64, c: u64) -> u64 {
+    let h = a * 0x9e3779b97f4a7c15
+    h = (h ^ (h >> 29) ^ b) * 0xbf58476d1ce4e5b9
+    h = (h ^ (h >> 32) ^ c) * 0x94d049bb133111eb
+    h ^ (h >> 31)
+}
+
+// ---- Welding ----
+
+/// Gives every triangle corner in `p` the number of its point: corners in the same thousandth of a
+/// millimetre are one point, numbered as first seen. `v` gets x, y, z and the lowest neighbour of
+/// each point (4 per point). `table` is scratch, a power of two long. Returns how many points.
+pub fn weld(p: [f32], mut vid: [i32], mut v: [f64], mut table: [i32]) -> u64 {
+    for i in 0..table.len() { table[i] = NONE }
+    let mask = table.len() - 1
+    let n: u64 = 0
+    for c in 0..vid.len() {
+        let x = p[c * 3].to_f64()
+        let y = p[c * 3 + 1].to_f64()
+        let z = p[c * 3 + 2].to_f64()
+        let qx = micron(x)
+        let qy = micron(y)
+        let qz = micron(z)
+        let h = mix(qx.to_u64(), qy.to_u64(), qz.to_u64()) & mask
+        let id = loop (at: u64 = h) {
+            let was = table[at]
+            if was == NONE {
+                table[at] = n.to_i32()
+                v[n * 4] = x
+                v[n * 4 + 1] = y
+                v[n * 4 + 2] = z
+                v[n * 4 + 3] = std.f64.INFINITY
+                n += 1
+                break n - 1
+            }
+            let w = was.to_u64() * 4
+            if micron(v[w]) == qx && micron(v[w + 1]) == qy && micron(v[w + 2]) == qz { break was.to_u64() }
+            continue((at + 1) & mask)
+        }
+        vid[c] = id.to_i32()
+    }
+    let tris = vid.len() / 3
+    for t in 0..tris {
+        for a in 0..3u64 {
+            let i = vid[t * 3 + a].to_u64() * 4 + 3
+            for b in 0..3u64 {
+                if a != b {
+                    let z = v[vid[t * 3 + b].to_u64() * 4 + 2]
+                    if z < v[i] { v[i] = z }
+                }
+            }
+        }
+    }
+    n
+}
+
+/// The unit normal of every triangle, x, y, z.
+pub fn normals(p: [f32], mut out: [f64]) {
+    for t in 0..(p.len() / 9) {
+        let o = t * 9
+        let ax = p[o].to_f64()
+        let ay = p[o + 1].to_f64()
+        let az = p[o + 2].to_f64()
+        let ux = p[o + 3].to_f64() - ax
+        let uy = p[o + 4].to_f64() - ay
+        let uz = p[o + 5].to_f64() - az
+        let vx = p[o + 6].to_f64() - ax
+        let vy = p[o + 7].to_f64() - ay
+        let vz = p[o + 8].to_f64() - az
+        let x = uy * vz - uz * vy
+        let y = uz * vx - ux * vz
+        let z = ux * vy - uy * vx
+        let m = hypot3(x, y, z)
+        let l = if m == 0.0 { 1.0 } else { m }
+        out[t * 3] = x / l
+        out[t * 3 + 1] = y / l
+        out[t * 3 + 2] = z / l
+    }
+}
+
+// ---- Edges ----
+
+/// The first triangle seen on edge (a, b), keeping `t` when this is the first. `table` starts with a
+/// chain for each of the `points`, then holds (higher point, triangle, next) for each edge.
+@inline
+pub fn first_on(mut table: [i32], points: u64, mut used: u64, a: i32, b: i32, t: i32) -> i32 {
+    let lo = (if a < b { a } else { b }).to_u64()
+    let hi = if a < b { b } else { a }
+    loop (at: i32 = table[lo]) {
+        if at == NONE {
+            let o = points + used * 3
+            table[o] = hi
+            table[o + 1] = t
+            table[o + 2] = table[lo]
+            table[lo] = used.to_i32()
+            used += 1
+            break NONE
+        }
+        let o = points + at.to_u64() * 3
+        if table[o] == hi { break table[o + 1] }
+        continue(table[o + 2])
+    }
+}
+
+/// Pairs of neighbouring triangles that both face down past `limit`. Returns how many numbers went
+/// into `out`.
+pub fn links(vid: [i32], tn: [f64], limit: f64, points: u64, mut table: [i32], mut out: [i32]) -> u64 {
+    for i in 0..points { table[i] = NONE }
+    let used: u64 = 0
+    let n: u64 = 0
+    for t in 0..(vid.len() / 3) {
+        if tn[t * 3 + 2] <= limit {
+            for e in 0..3u64 {
+                let a = vid[t * 3 + e]
+                let b = vid[t * 3 + (e + 1) % 3]
+                if a != b {
+                    let o = first_on(mut table, points, mut used, a, b, t.to_i32())
+                    if o != NONE {
+                        out[n] = o
+                        out[n + 1] = t.to_i32()
+                        n += 2
+                    }
+                }
+            }
+        }
+    }
+    n
+}
+
+/// Whether triangle `t` rises away from the edge a-b.
+pub fn rises(vid: [i32], v: [f64], t: u64, a: i32, b: i32, ex: f64, ey: f64, ez: f64, len: f64) -> bool {
+    let o: i32 = NONE
+    for j in 0..3u64 {
+        let k = vid[t * 3 + j]
+        if k != a && k != b { o = k }
+    }
+    if o < 0 { return false }
+    let oi = o.to_u64() * 4
+    let ai = a.to_u64() * 4
+    let px = v[oi] - v[ai]
+    let py = v[oi + 1] - v[ai + 1]
+    let pz = v[oi + 2] - v[ai + 2]
+    pz - (ez * (px * ex + py * ey + pz * ez)) / (len * len) > 0.0001
+}
+
+/// Sharp edges with the model rising on both sides, as (a, b, first triangle, second triangle).
+pub fn ridges(vid: [i32], v: [f64], tn: [f64], points: u64, mut table: [i32], mut out: [i32]) -> u64 {
+    for i in 0..points { table[i] = NONE }
+    let used: u64 = 0
+    let n: u64 = 0
+    for t in 0..(vid.len() / 3) {
+        for e in 0..3u64 {
+            let a = vid[t * 3 + e]
+            let b = vid[t * 3 + (e + 1) % 3]
+            if a != b {
+                let o = first_on(mut table, points, mut used, a, b, t.to_i32())
+                if o != NONE {
+                    let q = o.to_u64()
+                    let i = q * 3
+                    let j = t * 3
+                    let dot = tn[i] * tn[j] + tn[i + 1] * tn[j + 1] + tn[i + 2] * tn[j + 2]
+                    if !(dot > 0.94) && !(tn[i + 2] + tn[j + 2] > -0.1) {
+                        let ai = a.to_u64() * 4
+                        let bi = b.to_u64() * 4
+                        let ex = v[bi] - v[ai]
+                        let ey = v[bi + 1] - v[ai + 1]
+                        let ez = v[bi + 2] - v[ai + 2]
+                        let len = hypot3(ex, ey, ez)
+                        if !(len < 0.0001) && !(ez.abs() / len > 0.7071) && rises(vid, v, q, a, b, ex, ey, ez, len) && rises(vid, v, t, a, b, ex, ey, ez, len) {
+                            if n + 4 <= out.len() {
+                                out[n] = a
+                                out[n + 1] = b
+                                out[n + 2] = o
+                                out[n + 3] = t.to_i32()
+                            }
+                            n += 4
+                        }
+                    }
+                }
+            }
+        }
+    }
+    n
+}
+
+// ---- Vertical rays ----
+
+/// Buckets of triangles by where they stand: `g` is min x, min y, cell size, columns, rows.
+@inline
+pub fn slot(v: f64, low: f64, cell: f64) -> i64 { ((v - low) / cell).floor().to_i64() }
+
+/// Counts into `start` when `items` is empty, else fills `items`. Returns how many entries.
+pub fn grid(p: [f32], g: [f64], mut start: [i32], mut items: [i32]) -> u64 {
+    let rows = g[4].to_i64()
+    let fill = items.len() > 0
+    if !fill { for i in 0..start.len() { start[i] = 0 } }
+    for t in 0..(p.len() / 9) {
+        let o = t * 9
+        let xa = p[o].to_f64()
+        let xb = p[o + 3].to_f64()
+        let xc = p[o + 6].to_f64()
+        let ya = p[o + 1].to_f64()
+        let yb = p[o + 4].to_f64()
+        let yc = p[o + 7].to_f64()
+        let x0 = std.num.min(xa, std.num.min(xb, xc))
+        let x1 = std.num.max(xa, std.num.max(xb, xc))
+        let y0 = std.num.min(ya, std.num.min(yb, yc))
+        let y1 = std.num.max(ya, std.num.max(yb, yc))
+        let i1 = slot(x1, g[0], g[2])
+        let j0 = slot(y0, g[1], g[2])
+        let j1 = slot(y1, g[1], g[2])
+        let i = slot(x0, g[0], g[2])
+        while i <= i1 {
+            let j = j0
+            while j <= j1 {
+                let k = (i * rows + j).to_u64()
+                if fill {
+                    items[start[k].to_u64()] = t.to_i32()
+                    start[k] += 1
+                } else {
+                    start[k] += 1
+                }
+                j += 1
+            }
+            i += 1
+        }
+    }
+    if fill {
+        // Filling moved every start to its end: shift them back.
+        let k = start.len() - 1
+        while k > 0 {
+            start[k] = start[k - 1]
+            k -= 1
+        }
+        start[0] = 0
+        return items.len()
+    }
+    let sum: i32 = 0
+    for k in 0..start.len() {
+        let c = start[k]
+        start[k] = sum
+        sum += c
+    }
+    sum.to_u64()
+}
+
+/// Which bucket holds (x, y), or -1.
+@inline
+pub fn bucket(g: [f64], x: f64, y: f64) -> i64 {
+    let i = slot(x, g[0], g[2])
+    let j = slot(y, g[1], g[2])
+    if i < 0 || j < 0 || i >= g[3].to_i64() || j >= g[4].to_i64() { -1 } else { i * g[4].to_i64() + j }
+}
+
+@derive(Copy)
+pub struct Cross { on: bool, z: f64, nx: f64, ny: f64, nz: f64 }
+
+/// Where the vertical line at (x, y) crosses triangle `t`, with its normal not yet made unit length.
+@inline
+pub fn cross(p: [f32], t: u64, x: f64, y: f64) -> Cross {
+    let miss = Cross { on: false, z: 0.0, nx: 0.0, ny: 0.0, nz: 0.0 }
+    let o = t * 9
+    let ax = p[o].to_f64()
+    let ay = p[o + 1].to_f64()
+    let bx = p[o + 3].to_f64()
+    let by = p[o + 4].to_f64()
+    let cx = p[o + 6].to_f64()
+    let cy = p[o + 7].to_f64()
+    let d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+    if d.abs() < 0.000000000001 { return miss }
+    let l1 = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d
+    let l2 = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d
+    let l3 = 1.0 - l1 - l2
+    if l1 < -0.000000001 || l2 < -0.000000001 || l3 < -0.000000001 { return miss }
+    let az = p[o + 2].to_f64()
+    let bz = p[o + 5].to_f64()
+    let cz = p[o + 8].to_f64()
+    let ux = bx - ax
+    let uy = by - ay
+    let uz = bz - az
+    let vx = cx - ax
+    let vy = cy - ay
+    let vz = cz - az
+    Cross { on: true, z: l1 * az + l2 * bz + l3 * cz, nx: uy * vz - uz * vy, ny: uz * vx - ux * vz, nz: ux * vy - uy * vx }
+}
+
+/// Every crossing at (x, y), lowest first, as (z, triangle, normal x, y, z). Returns how many there
+/// are; those past the end of `out` are left out, so the caller can come back with more room.
+pub fn hits(p: [f32], g: [f64], start: [i32], items: [i32], x: f64, y: f64, mut out: [f64]) -> u64 {
+    let k = bucket(g, x, y)
+    if k < 0 { return 0 }
+    let n: u64 = 0
+    for q in start[k.to_u64()].to_u64()..start[k.to_u64() + 1].to_u64() {
+        let t = items[q].to_u64()
+        let c = cross(p, t, x, y)
+        if c.on {
+            if (n + 1) * 5 <= out.len() {
+                let m = hypot3(c.nx, c.ny, c.nz)
+                let l = if m == 0.0 { 1.0 } else { m }
+                let at = n
+                while at > 0 && out[(at - 1) * 5] > c.z {
+                    for f in 0..5u64 { out[at * 5 + f] = out[(at - 1) * 5 + f] }
+                    at -= 1
+                }
+                out[at * 5] = c.z
+                out[at * 5 + 1] = t.to_f64()
+                out[at * 5 + 2] = c.nx / l
+                out[at * 5 + 3] = c.ny / l
+                out[at * 5 + 4] = c.nz / l
+            }
+            n += 1
+        }
+    }
+    n
+}
+
+/// Whether (x, y, z) is inside the model, by winding number along the line down from it.
+pub fn inside(p: [f32], g: [f64], start: [i32], items: [i32], x0: f64, y0: f64, z: f64) -> bool {
+    let x = x0 + 0.00037
+    let y = y0 + 0.00023
+    let k = bucket(g, x, y)
+    if k < 0 { return false }
+    let w: i64 = 0
+    for q in start[k.to_u64()].to_u64()..start[k.to_u64() + 1].to_u64() {
+        let c = cross(p, items[q].to_u64(), x, y)
+        if c.on && c.z < z {
+            if c.nz < 0.0 { w += 1 } else if c.nz > 0.0 { w -= 1 }
+        }
+    }
+    w > 0
+}
+
+/// Whether nothing crosses the line at (x, y) below `z`.
+pub fn open_below(p: [f32], g: [f64], start: [i32], items: [i32], x: f64, y: f64, z: f64) -> bool {
+    let k = bucket(g, x, y)
+    if k < 0 { return true }
+    for q in start[k.to_u64()].to_u64()..start[k.to_u64() + 1].to_u64() {
+        let c = cross(p, items[q].to_u64(), x, y)
+        if c.on && c.z < z { return false }
+    }
+    true
+}
+
+/// Whether a post with its middle at (x, y) and `r` round it stands clear from the plate up to `z`.
+pub fn column_clear(p: [f32], g: [f64], start: [i32], items: [i32], x: f64, y: f64, z: f64, r: f64) -> bool {
+    open_below(p, g, start, items, x, y, z) && open_below(p, g, start, items, x + r, y, z) && open_below(p, g, start, items, x - r, y, z) && open_below(p, g, start, items, x, y + r, z) && open_below(p, g, start, items, x, y - r, z)
+}
+
+/// `b` is the bar: from x, y, z, to x, y, z, reach, share of its length to test.
+pub fn bar_clear(p: [f32], g: [f64], start: [i32], items: [i32], b: [f64], n: u64) -> bool {
+    let r = b[6]
+    for i in 0..(n + 1) {
+        let k = i.to_f64() / n.to_f64()
+        if k > b[7] { break }
+        let x = b[0] + (b[3] - b[0]) * k
+        let y = b[1] + (b[4] - b[1]) * k
+        let z = b[2] + (b[5] - b[2]) * k
+        if inside(p, g, start, items, x, y, z) || inside(p, g, start, items, x + r, y, z) || inside(p, g, start, items, x - r, y, z) || inside(p, g, start, items, x, y + r, z) || inside(p, g, start, items, x, y - r, z) { return false }
+    }
+    true
+}
+
+/// Whether any of the directions in `round` (x, y, z each), `r` out from (x, y, z), is in the model.
+@inline
+pub fn touches(p: [f32], g: [f64], start: [i32], items: [i32], round: [f64], x: f64, y: f64, z: f64, r: f64) -> bool {
+    for d in 0..(round.len() / 3) {
+        if inside(p, g, start, items, x + round[d * 3] * r, y + round[d * 3 + 1] * r, z + round[d * 3 + 2] * r) { return true }
+    }
+    false
+}
+
+/// Whether a strand keeps its gap. `b` is from, to, radius, gap, length.
+pub fn gap_clear(p: [f32], g: [f64], start: [i32], items: [i32], round: [f64], b: [f64], n: u64) -> bool {
+    for i in 0..(n + 1) {
+        let k = i.to_f64() / n.to_f64()
+        let x = b[0] + (b[3] - b[0]) * k
+        let y = b[1] + (b[4] - b[1]) * k
+        let z = b[2] + (b[5] - b[2]) * k
+        if inside(p, g, start, items, x, y, z) { return false }
+        let r = b[6] + std.num.min(b[7], std.num.min(k, 1.0 - k) * b[8] * 0.8)
+        if !(r < 0.05) && touches(p, g, start, items, round, x, y, z, r) { return false }
+    }
+    true
+}
+
+/// Whether a strand fits with two rings of room round it. `b` is from, to, inner ring, outer ring.
+pub fn strand_fits(p: [f32], g: [f64], start: [i32], items: [i32], round: [f64], b: [f64], n: u64) -> bool {
+    for i in 0..(n + 1) {
+        let k = i.to_f64() / n.to_f64()
+        let x = b[0] + (b[3] - b[0]) * k
+        let y = b[1] + (b[4] - b[1]) * k
+        let z = b[2] + (b[5] - b[2]) * k
+        if inside(p, g, start, items, x, y, z) { return false }
+        if touches(p, g, start, items, round, x, y, z, b[6]) || touches(p, g, start, items, round, x, y, z, b[7]) { return false }
+    }
+    true
+}
+
+// ---- Layers ----
+
+/// `order` becomes the triangle numbers from the lowest `key` up, equal ones in number order.
+pub fn sort_order(key: [f64], mut order: [u32], mut spare: [u32]) {
+    let n = order.len()
+    for i in 0..n { order[i] = i.to_u32() }
+    let width: u64 = 1
+    let flipped = false
+    while width < n {
+        if flipped { merge_runs(key, spare, mut order, width) } else { merge_runs(key, order, mut spare, width) }
+        flipped = !flipped
+        width *= 2
+    }
+    if flipped { for i in 0..n { order[i] = spare[i] } }
+}
+
+pub fn merge_runs(key: [f64], from: [u32], mut to: [u32], width: u64) {
+    let n = from.len()
+    let at: u64 = 0
+    while at < n {
+        let mid = std.num.min(at + width, n)
+        let end = std.num.min(at + width * 2, n)
+        let i = at
+        let j = mid
+        for k in at..end {
+            let left = i < mid && (j >= end || !(key[from[j].to_u64()] < key[from[i].to_u64()]))
+            if left {
+                to[k] = from[i]
+                i += 1
+            } else {
+                to[k] = from[j]
+                j += 1
+            }
+        }
+        at = end
+    }
+}
+
+/// Drops triangles that ended at or below `z` from the working list and adds those that start by
+/// it. `st` holds how many of `order` were taken and how many are in the list, which it returns.
+pub fn activate(order: [u32], lo: [f64], hi: [f64], z: f64, mut active: [u32], mut st: [u32]) -> u64 {
+    let keep: u64 = 0
+    for i in 0..st[1].to_u64() {
+        let t = active[i]
+        if hi[t.to_u64()] > z {
+            active[keep] = t
+            keep += 1
+        }
+    }
+    let next = st[0].to_u64()
+    while next < order.len() && lo[order[next].to_u64()] <= z {
+        let t = order[next]
+        if hi[t.to_u64()] > z {
+            active[keep] = t
+            keep += 1
+        }
+        next += 1
+    }
+    st[0] = next.to_u32()
+    st[1] = keep.to_u32()
+    keep
+}
+
+/// Cuts the working triangles with the plane at `z`. `f` is min z, middle x, half the plate's width,
+/// pixel width, middle y, half its depth, pixel height, columns, mirrored. `seg` gets column, row,
+/// column, row and winding for each cut.
+pub fn cut(p: [f32], active: [u32], f: [f64], z: f64, mut seg: [f64]) -> u64 {
+    let n: u64 = 0
+    let mirror = f[8] != 0.0
+    for q in 0..active.len() {
+        let o = active[q].to_u64() * 9
+        let az = p[o + 2].to_f64() - f[0]
+        let bz = p[o + 5].to_f64() - f[0]
+        let cz = p[o + 8].to_f64() - f[0]
+        let ua = az > z
+        let ub = bz > z
+        let uc = cz > z
+        if ua != ub || ub != uc {
+            let ax = p[o].to_f64()
+            let ay = p[o + 1].to_f64()
+            let bx = p[o + 3].to_f64()
+            let by = p[o + 4].to_f64()
+            let cx = p[o + 6].to_f64()
+            let cy = p[o + 7].to_f64()
+            let nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay)
+            if nx != 0.0 {
+                let k: u64 = 0
+                let s = n * 5
+                if ua != ub {
+                    let (x, y) = meet(ax, ay, az, bx, by, bz, z)
+                    seg[s] = x
+                    seg[s + 1] = y
+                    k = 2
+                }
+                if ub != uc {
+                    let (x, y) = meet(bx, by, bz, cx, cy, cz, z)
+                    seg[s + k] = x
+                    seg[s + k + 1] = y
+                    k += 2
+                }
+                if k < 4 && uc != ua {
+                    let (x, y) = meet(cx, cy, cz, ax, ay, az, z)
+                    seg[s + k] = x
+                    seg[s + k + 1] = y
+                    k += 2
+                }
+                if k == 4 {
+                    seg[s] = column(seg[s], f, mirror)
+                    seg[s + 1] = (f[5] - (seg[s + 1] - f[4])) / f[6]
+                    seg[s + 2] = column(seg[s + 2], f, mirror)
+                    seg[s + 3] = (f[5] - (seg[s + 3] - f[4])) / f[6]
+                    let w: f64 = if nx > 0.0 { -1.0 } else { 1.0 }
+                    seg[s + 4] = if mirror { -w } else { w }
+                    n += 1
+                }
+            }
+        }
+    }
+    n
+}
+
+@inline
+pub fn column(x: f64, f: [f64], mirror: bool) -> f64 {
+    let c = (x - f[1] + f[2]) / f[3]
+    if mirror { f[7] - c } else { c }
+}
+
+/// Where the edge i-j meets the plane, always from its lower corner.
+@inline
+pub fn meet(ix: f64, iy: f64, iz: f64, jx: f64, jy: f64, jz: f64, z: f64) -> (f64, f64) {
+    if iz > jz {
+        let f = (z - jz) / (iz - jz)
+        return (jx + (ix - jx) * f, jy + (iy - jy) * f)
+    }
+    let f = (z - iz) / (jz - iz)
+    (ix + (jx - ix) * f, iy + (jy - iy) * f)
+}
+
+/// The first row whose middle is at or past `r`, between 0 and `rows`.
+@inline
+pub fn row_from(r: f64, rows: u64) -> u64 {
+    let c = (r - 0.5).ceil()
+    if c <= 0.0 { 0 } else if c >= rows.to_f64() { rows } else { c.to_u64() }
+}
+
+/// Counts each row's crossings into `first` (rows + 1 long), as where that row starts.
+pub fn count_rows(seg: [f64], n: u64, mut first: [i32]) -> u64 {
+    let rows = first.len() - 1
+    for r in 0..first.len() { first[r] = 0 }
+    for i in 0..n {
+        let r1 = seg[i * 5 + 1]
+        let r2 = seg[i * 5 + 3]
+        let hi = row_from(std.num.max(r1, r2), rows)
+        let r = row_from(std.num.min(r1, r2), rows)
+        while r < hi {
+            first[r + 1] += 1
+            r += 1
+        }
+    }
+    for r in 0..rows { first[r + 1] += first[r] }
+    first[rows].to_u64()
+}
+
+/// Places the crossings, sorts each row and writes its inside spans to `out` (from, to) and `at`
+/// (their rows). Returns how many spans.
+pub fn sweep(seg: [f64], n: u64, first: [i32], mut fill: [i32], mut xs: [f64], mut ws: [i32], mut out: [f64], mut at: [i32]) -> u64 {
+    let rows = first.len() - 1
+    for r in 0..rows { fill[r] = first[r] }
+    for i in 0..n {
+        let c1 = seg[i * 5]
+        let r1 = seg[i * 5 + 1]
+        let c2 = seg[i * 5 + 2]
+        let r2 = seg[i * 5 + 3]
+        let w = seg[i * 5 + 4].to_i32()
+        let hi = row_from(std.num.max(r1, r2), rows)
+        let r = row_from(std.num.min(r1, r2), rows)
+        while r < hi {
+            let f = (r.to_f64() + 0.5 - r1) / (r2 - r1)
+            let k = fill[r].to_u64()
+            fill[r] += 1
+            xs[k] = c1 + (c2 - c1) * f
+            ws[k] = w
+            r += 1
+        }
+    }
+    let spans: u64 = 0
+    for r in 0..rows {
+        let a = first[r].to_u64()
+        let b = first[r + 1].to_u64()
+        if b > a {
+            let i = a + 1
+            while i < b {
+                let x = xs[i]
+                let w = ws[i]
+                let j = i
+                while j > a && xs[j - 1] > x {
+                    xs[j] = xs[j - 1]
+                    ws[j] = ws[j - 1]
+                    j -= 1
+                }
+                xs[j] = x
+                ws[j] = w
+                i += 1
+            }
+            let wind: i32 = 0
+            let from = 0.0
+            for q in a..b {
+                let was = wind
+                wind += ws[q]
+                if was == 0 && wind != 0 {
+                    from = xs[q]
+                } else if was != 0 && wind == 0 {
+                    out[spans * 2] = from
+                    out[spans * 2 + 1] = xs[q]
+                    at[spans] = r.to_i32()
+                    spans += 1
+                }
+            }
+        }
+    }
+    spans
+}
+
+pub fn root() {}

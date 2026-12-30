@@ -40,6 +40,7 @@
   <button class="icon-btn" class:on={ui.settings} title="Settings (Ctrl+,)" aria-label="Settings" onclick={() => (ui.settings = !ui.settings)}>
     <Icon name="settings" size={18} />
   </button>
+  {#if !theme.blood}
   <button
     class="icon-btn theme-btn"
     class:on={theme.panelOpen}
@@ -50,6 +51,7 @@
     <Icon name="palette" size={18} />
     <span class="swatch" style="--c: {theme.accent.hex}"></span>
   </button>
+  {/if}
   <button
     class="icon-btn"
     class:on={models.open}

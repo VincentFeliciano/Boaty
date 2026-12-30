@@ -62,6 +62,20 @@ export const MARK_STYLE: Record<MarkKey, { color: string; kind: 'edges' | 'faces
   intersectFaces: { color: '#C04DFF', kind: 'faces' },
   thinFaces: { color: '#FFC21A', kind: 'faces' },
 }
+/** The same marks in reds, for the Blood engine's look. */
+const MARK_RED: Record<MarkKey, string> = {
+  openEdges: '#FF3B3B',
+  holeCenters: '#FF7A6B',
+  nonManifoldEdges: '#D11F3A',
+  flippedFaces: '#FF5C8A',
+  degenerate: '#A3122A',
+  overhangFaces: '#FF3B3B',
+  belowFaces: '#FF7A6B',
+  floatingFaces: '#D11F3A',
+  intersectFaces: '#FF5C8A',
+  thinFaces: '#FFB3A7',
+}
+export const markColor = (key: MarkKey, red: boolean) => (red ? MARK_RED[key] : MARK_STYLE[key].color)
 /** Shown without being asked for: problems with the mesh itself. */
 const DEFAULT_MARKS: MarkKey[] = ['openEdges', 'holeCenters', 'nonManifoldEdges', 'flippedFaces', 'degenerate']
 /** Hole rings drawn when nothing is focused; the biggest holes come first. */
@@ -128,6 +142,8 @@ export class Viewer {
   private bed = new THREE.Group()
   private neon = new THREE.Group()
   private accent = new THREE.Color('#F5C400')
+  /** Problem marks in reds only (the Blood engine's look). */
+  redMarks = false
   private bboxHelper = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#F5C400'))
   private composer: EffectComposer
   private renderPass: RenderPass
@@ -190,6 +206,9 @@ export class Viewer {
   onTransform: ((live: boolean) => void) | null = null
   /** Fired once when a gizmo drag starts, before anything moves (for Undo). */
   onTransformStart: (() => void) | null = null
+  /** A handle was clicked without moving anything. */
+  onTransformCancel: (() => void) | null = null
+  private dragFrom = new THREE.Matrix4()
   /** Scale drags keep proportions: any handle scales all three axes together. */
   uniformScale = true
   private scaleAtStart = new THREE.Vector3(1, 1, 1)
@@ -251,11 +270,18 @@ export class Viewer {
       this.setNav(!e.value)
       if (e.value) {
         this.onTransformStart?.()
-        if (this.target) this.scaleAtStart.copy(this.target.scale)
+        if (this.target) {
+          this.scaleAtStart.copy(this.target.scale)
+          this.target.updateMatrix()
+          this.dragFrom.copy(this.target.matrix)
+        }
       }
       if (!e.value) {
         this.updateBBox()
-        this.onTransform?.(false)
+        this.target?.updateMatrix()
+        // Only clicked: the model is where it was, so nothing made for it is out of date.
+        if (this.target?.matrix.equals(this.dragFrom)) this.onTransformCancel?.()
+        else this.onTransform?.(false)
       }
     })
     this.gizmo.addEventListener('objectChange', () => {
@@ -483,7 +509,7 @@ export class Viewer {
       const data = marks[key]
       if (!data?.length) continue
       const style = MARK_STYLE[key]
-      const color = new THREE.Color(style.color)
+      const color = new THREE.Color(markColor(key, this.redMarks))
       if (key === 'holeCenters') {
         const count = Math.min(data.length / 4, focus ? Infinity : DEFAULT_RINGS)
         for (let i = 0; i < count; i++) {

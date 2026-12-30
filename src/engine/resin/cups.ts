@@ -2,6 +2,8 @@
 // while it prints, which pulls like a plunger) and sealed hollows that keep liquid resin inside.
 // Fed one layer at a time with the lit spans, in print order.
 
+import type { LayerGaps } from './geo.ts'
+
 /** Lit pixel spans of one layer, [a, b) per row, rows in order. */
 export interface LayerSpans {
   a: Int32Array
@@ -142,7 +144,6 @@ export class CupFinder {
       }
     for (const g of ids.values()) this.regions[g]!.peak = this.regions[g]!.px
     // 2. Join each region with the hollow it continues from the layer before.
-    const touched = new Set<number>()
     for (let r = 0; r < this.rows && l > 0; r++) {
       let i = rowAt[r]!
       let j = this.prevRow[r]!
@@ -150,35 +151,46 @@ export class CupFinder {
         if (A[i]! < this.prevB[j]! && this.prevA[j]! < B[i]!) {
           const x = this.find(id[i]!)
           const y = this.find(this.prevId[j]!)
-          if (x !== y) {
-            const p = this.regions[x]!
-            const q = this.regions[y]!
-            // A sealed hollow meeting open air: it was a suction cup until now.
-            if (q.open !== p.open) {
-              const sealed = q.open ? p : q
-              if (sealed.to < l) this.report(sealed, 'cup', l - 1)
-            }
-            p.parent = y
-            q.open ||= p.open
-            q.plate ||= p.plate
-            if (p.from < q.from || (p.from === q.from && p.aw > q.aw)) {
-              q.ac = p.ac
-              q.ar = p.ar
-              q.aw = p.aw
-            }
-            q.from = Math.min(q.from, p.from)
-            q.to = l
-            q.px += p.px
-            q.peak = Math.max(q.peak, p.peak)
-            q.sc += p.sc
-            q.sr += p.sr
-          }
+          this.join(x, y, l)
         }
         if (B[i]! < this.prevB[j]!) i++
         else j++
       }
     }
-    for (const g of ids.values()) touched.add(this.find(g))
+    this.settle(ids.values(), l)
+    this.prevA = A
+    this.prevB = B
+    this.prevId = id
+    this.prevRow = rowAt
+  }
+  /** Region x of this layer carries on region y from before. */
+  private join(x: number, y: number, l: number) {
+    if (x === y) return
+    const p = this.regions[x]!
+    const q = this.regions[y]!
+    // A sealed hollow meeting open air: it was a suction cup until now.
+    if (q.open !== p.open) {
+      const sealed = q.open ? p : q
+      if (sealed.to < l) this.report(sealed, 'cup', l - 1)
+    }
+    p.parent = y
+    q.open ||= p.open
+    q.plate ||= p.plate
+    if (p.from < q.from || (p.from === q.from && p.aw > q.aw)) {
+      q.ac = p.ac
+      q.ar = p.ar
+      q.aw = p.aw
+    }
+    q.from = Math.min(q.from, p.from)
+    q.to = l
+    q.px += p.px
+    q.peak = Math.max(q.peak, p.peak)
+    q.sc += p.sc
+    q.sr += p.sr
+  }
+  private settle(ids: Iterable<number>, l: number) {
+    const touched = new Set<number>()
+    for (const g of ids) touched.add(this.find(g))
     // 3. Hollows that end here without ever opening.
     for (const g of this.live) {
       const k = this.find(g)
@@ -187,10 +199,19 @@ export class CupFinder {
       this.regions[k]!.open = true
     }
     this.live = touched
-    this.prevA = A
-    this.prevB = B
-    this.prevId = id
-    this.prevRow = rowAt
+  }
+  private prevIds: number[] = []
+  /** As `layer`, from gaps already joined into regions and matched with the layer before (geo.ts). */
+  joined(l: number, g: LayerGaps) {
+    const ids: number[] = []
+    for (let i = 0; i < g.n; i++) {
+      const [open, px, sc, sr, ac, ar, aw] = g.info.subarray(i * 7, i * 7 + 7) as unknown as number[]
+      ids.push(this.regions.length)
+      this.regions.push({ parent: this.regions.length, open: open === 1, plate: l === 0, from: l, to: l, px: px!, peak: px!, sc: sc!, sr: sr!, ac: ac!, ar: ar!, aw: aw! })
+    }
+    for (let i = 0; i < g.pairs.length; i += 2) this.join(this.find(ids[g.pairs[i]!]!), this.find(this.prevIds[g.pairs[i + 1]!]!), l)
+    this.settle(ids, l)
+    this.prevIds = ids
   }
   /** Everything found, biggest first. */
   finish(lastLayer: number): ResinCup[] {

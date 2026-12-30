@@ -1,0 +1,7 @@
+/// Which calls this module answers. Boaty loads any engine file whose number it knows.
+namespace geo
+
+pub const API: u32 = 3
+
+@export("geo_api")
+pub fn geo_api() -> u32 { API }

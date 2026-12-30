@@ -373,6 +373,8 @@ export interface Api {
   theme: {
     /** Restyles the new-tab page with the neon colour (#RRGGBB). */
     setAccent(hex: string): void
+    /** Red window icon while the Blood engine is on. */
+    setBlood(on: boolean): void
   }
   history: {
     list(): Promise<HistoryEntry[]>
@@ -486,6 +488,11 @@ export interface Api {
     storage(): Promise<{ root: string | null; fallback: boolean }>
     /** Picks a new folder for everything, used (and moved to) from the next start. */
     chooseStorage(): Promise<{ ok: boolean; canceled?: boolean; error?: string }>
+  }
+  engines: {
+    /** Engine files in the Engines folder. */
+    list(): Promise<{ name: string; bytes: Uint8Array }[]>
+    openFolder(): void
   }
 }
 

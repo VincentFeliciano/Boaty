@@ -17,15 +17,19 @@ export interface Accent {
 }
 
 const HEX = /^#[0-9a-f]{6}$/i
-const savedId = localStorage.getItem('boaty.accent')
-const savedCustom = localStorage.getItem('boaty.accentCustom')
 
+/** The colour chosen for Boaty itself. */
 function initial(): Accent {
+  const savedId = localStorage.getItem('boaty.accent')
+  const savedCustom = localStorage.getItem('boaty.accentCustom')
   if (savedId === 'custom' && savedCustom && HEX.test(savedCustom)) return { id: 'custom', name: 'Custom', hex: savedCustom }
   return ACCENTS.find((a) => a.id === savedId) ?? ACCENTS[0]
 }
 
-export const theme = $state({ accent: initial() as Accent, panelOpen: false })
+/** The look while the Blood engine is on: red, and only red. The colour chosen before comes back after. */
+const BLOOD: Accent = { id: 'blood', name: 'Blood red', hex: '#FF3B3B' }
+
+export const theme = $state({ accent: initial() as Accent, panelOpen: false, blood: false, app: 'Boaty' })
 
 const listeners = new Set<(hex: string) => void>()
 export function onAccent(fn: (hex: string) => void) {
@@ -40,10 +44,14 @@ function rgb(hex: string) {
 }
 
 export function applyAccent(a: Accent) {
-  if (!HEX.test(a.hex)) return
-  theme.accent = a
+  if (!HEX.test(a.hex) || theme.blood) return
   localStorage.setItem('boaty.accent', a.id)
   if (a.id === 'custom') localStorage.setItem('boaty.accentCustom', a.hex)
+  show(a)
+}
+
+function show(a: Accent) {
+  theme.accent = a
   const root = document.documentElement.style
   root.setProperty('--accent', a.hex)
   root.setProperty('--accent-rgb', rgb(a.hex))
@@ -60,4 +68,14 @@ export function applyCustomAccent(hex: string) {
 export function cycleAccent() {
   const i = ACCENTS.findIndex((a) => a.id === theme.accent.id)
   applyAccent(ACCENTS[(i + 1) % ACCENTS.length]!)
+}
+
+/** Turns the Blood look on or off: everything red, and the app called Boaty Blood. */
+export function setBlood(on: boolean) {
+  if (on || theme.blood) window.api?.theme?.setBlood(on)
+  theme.blood = on
+  theme.app = on ? 'Boaty Blood' : 'Boaty'
+  if (on) theme.panelOpen = false
+  document.title = theme.app
+  show(on ? BLOOD : initial())
 }

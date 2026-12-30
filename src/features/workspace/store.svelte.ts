@@ -5,6 +5,7 @@ import type { Projection, Tool, ViewPreset, Viewer } from '../../engine/three/vi
 import { parseModel } from '../../engine/loaders/loadModel'
 import { exportModel } from '../../engine/exporters/exportModel'
 import { countMeshes, countTriangles, measure, type ModelStats } from '../../engine/geometry/stats'
+import { engines, noteTime } from '../../app/engines.svelte'
 import { runPrintCheck, worldTriangles } from '../../engine/geometry/runPrintCheck'
 import { runRepair } from '../../engine/geometry/runRepair'
 import { describeRepair } from '../../engine/geometry/repair'
@@ -240,6 +241,13 @@ export function attachViewer(v: Viewer | null) {
     const doc = activeDoc()
     if (doc) pushUndo(doc, ws.tool === 'rotate' ? 'Rotate' : ws.tool === 'scale' ? 'Resize' : 'Move')
   }
+  v.onTransformCancel = () => {
+    const doc = activeDoc()
+    // The step kept for undo when the handle was pressed.
+    if (!doc?.undo?.length) return
+    doc.undo.pop()
+    syncUndo(doc)
+  }
   v.uniformScale = ws.uniform
   v.onTransform = (live) => {
     markModified()
@@ -334,8 +342,10 @@ export async function checkNow() {
     const at = doc.wrapper.matrixWorld.clone()
     // Resin prints finer walls than filament.
     const minWall = localStorage.getItem('boaty.sliceMode') === 'resin' ? 0.4 : 0.8
+    const started = performance.now(), engine = engines.id
     const { marks, ...report } = await runPrintCheck(doc.wrapper, { x: BED.x, y: BED.y, z: BED.z }, doc.warnings, minWall)
     // The highlight buffers stay out of reactive state; Svelte would proxy them.
+    noteTime({ what: 'scan', engine, model: ws.models.find((m) => m.id === id)?.name ?? '', triangles: report.stats.triangles, total: (performance.now() - started) / 1000 })
     doc.report = report
     doc.marks = marks ? { marks, at } : null
     if (seq === checkSeq && ws.activeId === id) {
@@ -398,6 +408,9 @@ function showMarks(zoom: boolean) {
   }
   viewer?.setMarks(marks, doc?.marks?.at ?? null, ws.markFocus, zoom)
 }
+
+/** The marks' colours changed. */
+export const redrawMarks = () => showMarks(false)
 
 /** Show button on an issue: highlight just that problem and zoom to it; again to go back. */
 export function focusMark(key: MarkKey | null) {
@@ -932,6 +945,8 @@ export async function repairActive() {
   if (!doc || !id || ws.repairing) return
   ws.repairing = true
   ws.error = null
+  const started = performance.now(), engine = engines.id
+  let repaired = 0
   try {
     const notes: string[] = []
     const before = doc.beforeRepair ?? { parts: new Map(), warnings: doc.warnings }
@@ -942,6 +957,7 @@ export async function repairActive() {
       const { positions } = worldTriangles(part)
       if (!positions.length) continue
       const { positions: fixed, summary } = await runRepair(positions)
+      repaired += summary.trianglesBefore
       if (!docs.has(id) || part.parent !== doc.wrapper) return
       part.updateMatrixWorld(true)
       const geo = new THREE.BufferGeometry()
@@ -959,6 +975,7 @@ export async function repairActive() {
       info(part).meshes = 1
       notes.push(describeRepair(summary))
     }
+    noteTime({ what: 'repair', engine, model: ws.models.find((m) => m.id === id)?.name ?? '', triangles: repaired, total: (performance.now() - started) / 1000 })
     const names = partsOf(doc).map((p) => info(p).name)
     doc.beforeRepair = before
     // The repaired mesh stands on its own; warnings about the file it came from no longer apply.

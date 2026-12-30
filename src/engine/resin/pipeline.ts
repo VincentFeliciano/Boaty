@@ -3,9 +3,43 @@
 
 import { sliceResin, type ResinJob, type ResinOutput } from './slice.ts'
 import type { Vent } from './vents.ts'
-import { generateSupports, spacingOf, type SupportResult, type SupportSettings } from './supports.ts'
+import { generateSupports as fastSupports } from './supportsFast.ts'
+import { generateSupports as originalSupports, spacingOf, type SupportResult, type SupportSettings } from './supports.ts'
+
+/** Finished supports, to slice with again instead of working them out anew. */
+export interface ReadySupports {
+  /** Everything but `positions`, which are the raised model and `supports` together. */
+  gen: Omit<SupportResult, 'positions'>
+  extra: NonNullable<SupportSettings['extra']>
+  fixes: number
+}
+
+/** Seconds spent on supports and on layers. */
+export interface Took {
+  supports: number
+  layers: number
+  /** The supports were taken over as they were. */
+  reused: boolean
+}
+
+/** The raised model followed by its supports, as `generateSupports` returns them. */
+function joined(model: Float32Array, gen: ReadySupports['gen']): Float32Array {
+  let minZ = Infinity
+  for (let i = 2; i < model.length; i += 3) minZ = Math.min(minZ, model[i]!)
+  const out = new Float32Array(model.length + gen.supports.length)
+  for (let i = 0; i < model.length; i += 3) {
+    out[i] = model[i]!
+    out[i + 1] = model[i + 1]!
+    out[i + 2] = model[i + 2]! - minZ + gen.lift
+  }
+  out.set(gen.supports, model.length)
+  return out
+}
 
 export interface SupportedOutput extends ResinOutput {
+  took: Took
+  /** The supports used, ready to slice with again. */
+  ready?: ReadySupports
   support?: SupportResult
   /** Supports added under islands by the automatic passes. */
   islandFixes?: number
@@ -27,7 +61,9 @@ export function supportsWithoutIslands(
   layerHeight: number,
   settings: ResinJob['settings'],
   progress?: (done: number) => boolean | void,
+  fast = false,
 ): { gen: SupportResult; extra: NonNullable<SupportSettings['extra']>; fixes: number } {
+  const generateSupports = fast ? fastSupports : originalSupports
   let extra = s.extra ?? []
   const start = extra.length
   // Plain posts touch the model in the same spots as organic ones, and are much quicker to build.
@@ -50,8 +86,8 @@ export function supportsWithoutIslands(
     const resX = Math.ceil((x1 - x0) / QUICK) + 8
     const resY = Math.ceil((y1 - y0) / QUICK) + 8
     const printer = { id: 'quick', name: 'quick', resX, resY, sizeX: resX * QUICK, sizeY: resY * QUICK, sizeZ: z1 + 10 }
-    const quick = { ...settings, layerHeight: h, antialias: false, blur: 0, xyComp: 0, bottomXyComp: 0, zComp: 0, mirror: false }
-    const found = sliceResin({ positions: p, printer, settings: quick, softwareVersion: '' }, (d) => progress?.(Math.min(1, (pass + d) / (PASSES + 1)))).islands
+    const quick = { ...settings, layerHeight: h, antialias: false, blur: 0, xyComp: 0, bottomXyComp: 0, zComp: 0, mirror: false, ...(fast ? { slowArea: 0 } : {}) }
+    const found = sliceResin({ positions: p, printer, settings: quick, softwareVersion: '', fast }, (d) => progress?.(Math.min(1, (pass + d) / (PASSES + 1)))).islands
     // An island that stays where a support was already tried can't be reached; don't pile more on it.
     const fresh = found
       .map((i) => ({ x: i.x, y: i.y, dz: (i.layer + 0.5) * h - gen.lift }))
@@ -84,13 +120,22 @@ export function sliceSupported(
   model: Float32Array,
   supports: SupportSettings | undefined,
   progress?: (done: number) => boolean | void,
+  ready?: ReadySupports,
 ): SupportedOutput {
+  const t0 = performance.now()
   // Automatic supports stay off the drain holes' mouths.
   const tipR = Math.max(0.1, Math.min(1.5, supports?.tip ?? 0.4)) / 2
   if (supports && job.vents?.length) supports = { ...supports, block: [...(supports.block ?? []), ...job.vents.map((v) => ({ x: v.b[0], y: v.b[1], z: v.b[2], r: v.r + tipR + 0.4 }))] }
-  if (!supports?.enabled) return sliceResin({ ...job, positions: model }, progress)
-  const auto = supports.autoIslands ? 0.3 : 0
-  const first = supportsWithoutIslands(model, supports, job.settings.layerHeight, job.settings, progress ? (d) => progress(d * auto) : undefined)
+  if (!supports?.enabled) {
+    const out = sliceResin({ ...job, positions: model }, progress)
+    return { ...out, took: { supports: 0, layers: (performance.now() - t0) / 1000, reused: false } }
+  }
+  const generateSupports = job.fast ? fastSupports : originalSupports
+  const auto = supports.autoIslands && !ready ? 0.3 : 0
+  const first = ready
+    ? { gen: { ...ready.gen, positions: joined(model, ready.gen) } as SupportResult, extra: ready.extra, fixes: ready.fixes }
+    : supportsWithoutIslands(model, supports, job.settings.layerHeight, job.settings, progress ? (d) => progress(d * auto) : undefined, job.fast)
+  const t1 = performance.now()
   supports = { ...supports, extra: first.extra }
   let gen = first.gen
   if (job.vents?.length) {
@@ -117,5 +162,6 @@ export function sliceSupported(
     }
   }
   progress?.(1)
-  return { ...out, support: gen, islandFixes: first.fixes }
+  const { positions: _, ...rest } = gen
+  return { ...out, support: gen, islandFixes: first.fixes, ready: { gen: rest, extra: first.extra, fixes: first.fixes }, took: { supports: (t1 - t0) / 1000, layers: (performance.now() - t1) / 1000, reused: !!ready } }
 }

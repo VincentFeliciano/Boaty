@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { underHelper } from './helperParts.ts'
+import { engineJob } from '../choice'
 import type { BedSize, PrintReport } from './printCheck'
 
 let worker: Worker | null = null
@@ -59,6 +60,6 @@ export function runPrintCheck(root: THREE.Object3D, bed: BedSize, fileWarnings: 
   const id = ++seq
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject })
-    getWorker().postMessage({ id, input: { positions, bed, fileWarnings, isPointCloud, minWall } }, [positions.buffer])
+    getWorker().postMessage({ id, input: { positions, bed, fileWarnings, isPointCloud, minWall }, ...engineJob() }, [positions.buffer])
   })
 }

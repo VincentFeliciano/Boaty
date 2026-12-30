@@ -33,7 +33,7 @@
   const now = $derived(resin.built ?? resin.result?.support ?? null)
   const busy = $derived(resin.building || resin.slicing || resin.orient.busy || !!resin.auto)
   const any = $derived(sup.enabled || placed.support > 0 || placed.only || resin.islandSupports > 0)
-  const done = $derived(!!now && (sup.enabled || placed.only))
+  const done = $derived(!!now && !resin.outdated && (sup.enabled || placed.only))
   const spent = $derived(sup.lift <= 0 ? 'flat on the plate' : RAFT_TYPES[sup.raftType].label)
   const STYLES = { pins: 'Pins', tree: 'Trees', organic: 'Organic lattice' }
   function save() {
@@ -57,6 +57,7 @@
     {#if resin.building}<span class="spinner"></span>Adding supports {Math.round(resin.progress * 100)}%{:else}<Icon name={done ? 'check' : 'plus'} size={15} />{done ? 'Supports added' : resin.outdated && (sup.enabled || placed.only) ? 'Update supports' : 'Add supports'}{/if}
   </button>
   {#if now && any}
+    {#if resin.outdated}<p class="state weak">These were made before your last change. Update to see the new ones, or just slice: they are made again then.</p>{/if}
     <p class="state"><b>{now.count}</b> supports{now.onModel ? ` · ${now.onModel} standing on the model` : ''}{now.fixes ? ` · ${now.fixes} under islands` : ''}{now.missed ? ` · ${now.missed} spots had no room` : ''}</p>
     {#if now.kept}<p class="state" title="Narrow holes, slots and gaps, like hinge pins, sockets and the clearance between moving parts: supports cured in there can't be taken out. Small hole ceilings print fine without them.">{now.kept} spot{now.kept === 1 ? '' : 's'} inside holes or gaps left free, so no support gets trapped there.</p>{/if}
     {#if now.ledges || now.longRuns}<p class="state" title="Ledges narrower than about 1 mm that hang off the model cure fine on their own, so they get no supports to mark them. Overhangs a little steeper than the angle limit get supports anyway when they run out far, since they sag as they grow.">{now.ledges ? `${now.ledges} tiny ledge${now.ledges === 1 ? '' : 's'} left to print on their own` : ''}{now.ledges && now.longRuns ? ' · ' : ''}{now.longRuns ? `${now.longRuns} long overhang${now.longRuns === 1 ? '' : 's'} near the limit held anyway` : ''}.</p>{/if}
@@ -75,8 +76,6 @@
     {:else if resin.hollow.enabled}
       <p class="hint small">The STL is solid: hollowing and drain holes are added when slicing.</p>
     {/if}
-  {:else if any && resin.outdated}
-    <p class="hint">Something changed. Update to see the new supports, or just slice: they are made again either way.</p>
   {:else if sup.enabled}
     <p class="hint">Supports are on. Add them now to see them first, or just slice: they are included.</p>
   {:else if placed.support}
@@ -114,7 +113,7 @@
     <button class="ghost wide" onclick={editSupports} title="Take over the supports on show and change them one by one">Edit these {now.count} one by one</button>
   {/if}
   <div class="row tools">
-    <button class="ghost mini-btn" class:on={picking('support')} disabled={!activeModel()} onclick={() => toggle('support')} title="Click to add, drag to move, click a ring to remove">{picking('support') ? 'Done' : placed.only ? 'Add / move' : 'Add one'}</button>
+    <button class="ghost mini-btn" class:on={picking('support')} disabled={!activeModel()} onclick={() => toggle('support')} title="Click to add, drag to move. Use Rub out to remove one">{picking('support') ? 'Done' : placed.only ? 'Add / move' : 'Add one'}</button>
     <button class="ghost mini-btn" class:on={picking('paint')} disabled={!activeModel()} onclick={() => toggle('paint')} title="Paint an area: supports go under it at the set spacing">{picking('paint') ? 'Done' : 'Paint area'}</button>
     <button class="ghost mini-btn" class:on={picking('rub')} disabled={!placed.support} onclick={() => toggle('rub')} title="Rub out supports">{picking('rub') ? 'Done' : 'Rub out'}</button>
     <button class="ghost mini-btn" class:on={picking('block')} disabled={!activeModel()} onclick={() => toggle('block')} title="Mark details automatic supports must stay off">{picking('block') ? 'Done' : 'Keep off'}</button>

@@ -1,6 +1,7 @@
 // Placing resin supports and drain holes by hand: click the model, a ring marks the spot, and the
 // next slice puts a support (under the nearest downward surface there) or drills a hole there.
 // After a slice every support can be edited: dragged, resized, painted on, rubbed out.
+import * as THREE from 'three'
 import type { SurfaceHit } from '../../engine/three/viewer'
 import { getViewer, onModelChange, setTool, ws } from '../workspace/store.svelte'
 import { clearResult, resin, toggleSupportView } from './resin.svelte'
@@ -52,6 +53,21 @@ function forget() {
   past = []
   pick.undo = 0
 }
+/** The model was moved or turned by `by`: its points go along. */
+export function movePicks(by: THREE.Matrix4) {
+  if (pick.modelId !== ws.activeId) return
+  const v = new THREE.Vector3()
+  const go = (list: Spot[]) => list.map((q) => ({ ...q, ...(({ x, y, z }) => ({ x, y, z }))(v.set(q.x, q.y, q.z).applyMatrix4(by)) }))
+  pick.supports = go(pick.supports)
+  pick.drains = go(pick.drains)
+  pick.blocks = go(pick.blocks)
+  forget()
+}
+/** Forgets the last remembered step: nothing came of it. */
+function undoStep() {
+  past.pop()
+  pick.undo = past.length
+}
 export function undoPick() {
   const p = past.pop()
   pick.undo = past.length
@@ -75,8 +91,9 @@ let watching = false
 function watch() {
   if (watching) return
   watching = true
-  // Points belong to the model where it stood: moving or switching it drops them.
-  onModelChange(() => {
+  // Points belong to their model: switching to another drops them. When it moves they go with it.
+  onModelChange((change) => {
+    if (change !== 'switch') return draw()
     if (!pick.supports.length && !pick.drains.length && !pick.blocks.length && !pick.only) return
     drop()
     draw()
@@ -152,11 +169,8 @@ export function onResinPick(kind: 'down' | 'move' | 'up' | 'hover', hit: Surface
   v.setBrush(hit, pick.kind === 'drain' ? 1.5 : wide ? pick.blockR : 0.6)
   const p: Spot | null = hit ? { x: hit.point.x, y: hit.point.y, z: hit.point.z } : null
   if (kind === 'up') {
-    // A click on a ring without dragging takes it away.
-    if (drag && !drag.moved) {
-      pick.supports.splice(drag.i, 1)
-      changed()
-    }
+    // A click on a ring without dragging leaves it be: only rubbing out removes supports.
+    if (drag && !drag.moved) undoStep()
     drag = null
     stroke = false
     return
