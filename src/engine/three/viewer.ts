@@ -128,6 +128,7 @@ function getRingTexture() {
 
 /** How sharp the view is drawn while it moves, full first. */
 const MOVE_SCALE = [1, 0.75, 0.55]
+const HOLDS = ['pointerdown', 'pointerup', 'pointercancel'] as const
 const WAKERS = ['pointerdown', 'pointerup', 'click', 'wheel', 'keydown', 'keyup', 'input', 'change', 'drop'] as const
 
 /** Owns the WebGL canvas, cameras, controls, the build plate and the active model. */
@@ -171,6 +172,11 @@ export class Viewer {
   private stepFrom = 0
   private stepLocked = false
   private scaleNow = 1
+  /** A mouse button is down. */
+  private held = false
+  private holding = (e: PointerEvent) => {
+    this.held = e.type === 'pointerdown'
+  }
   private ro: ResizeObserver
   private showBBox = true
   private bedW = 256
@@ -374,6 +380,9 @@ export class Viewer {
     this.composer = new EffectComposer(this.renderer, target)
     this.renderPass = new RenderPass(this.scene, this.camera)
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.52, 0.55, 1.0)
+    // The glow keeps its size whatever the sharpness, so its width never jumps.
+    const glowSize = this.bloom.setSize.bind(this.bloom)
+    this.bloom.setSize = (w, h) => glowSize(Math.round(w / this.scaleNow), Math.round(h / this.scaleNow))
     this.composer.addPass(this.renderPass)
     this.composer.addPass(this.bloom)
     this.composer.addPass(new OutputPass())
@@ -382,6 +391,7 @@ export class Viewer {
     // Anything done with the mouse or keyboard may change what is shown.
     for (const type of WAKERS) window.addEventListener(type, this.wake, { capture: true, passive: true })
     canvas.addEventListener('pointermove', this.wake, { passive: true })
+    for (const type of HOLDS) window.addEventListener(type, this.holding, { capture: true, passive: true })
     this.ro = new ResizeObserver(() => {
       this.resize()
       // Resizing clears the picture; draw it again before it is shown.
@@ -463,14 +473,24 @@ export class Viewer {
   }
 
   private pixelRatio() {
-    return Math.min(window.devicePixelRatio, 2) * this.scaleNow
+    return Math.min(window.devicePixelRatio, 2)
   }
 
+  /**
+   * Draws the scene at this share of full sharpness. Only the picture behind the canvas changes size:
+   * resizing the canvas itself empties it, and on a big plate the view then blinks until the next
+   * frame is ready.
+   */
   private setScale(scale: number) {
     if (scale === this.scaleNow) return
     this.scaleNow = scale
-    this.renderer.setPixelRatio(this.pixelRatio())
-    this.composer.setPixelRatio(this.pixelRatio())
+    this.composer.setPixelRatio(this.pixelRatio() * scale)
+    // Dots are sized in pixels of the canvas, so they would grow as the picture shrinks.
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Points).isPoints ? ((o as THREE.Points).material as THREE.PointsMaterial) : null
+      if (m && !m.sizeAttenuation) m.size = (m.userData.size ??= m.size) * scale
+    })
+    this.wake()
   }
 
   /** Draws every frame for the next moment, because something changed or is about to. */
@@ -494,7 +514,7 @@ export class Viewer {
     this.renderer.domElement.style.width = '100%'
     this.renderer.domElement.style.height = '100%'
     this.composer?.setSize(w, h)
-    this.composer?.setPixelRatio(this.pixelRatio())
+    this.composer?.setPixelRatio(this.pixelRatio() * this.scaleNow)
     this.persp.aspect = w / h
     this.persp.updateProjectionMatrix()
     this.applyOrthoFrustum()
@@ -552,7 +572,8 @@ export class Viewer {
    */
   private pace(moved: boolean, now: number) {
     if (!moved) {
-      if (now - this.movedAt > 160) {
+      // Not between two nudges of one drag or wheel turn, or it would keep switching back and forth.
+      if (!this.held && now - this.movedAt > 400) {
         this.movedFrames = 0
         this.setScale(1)
       }
@@ -1849,6 +1870,7 @@ export class Viewer {
     this.clearMarks()
     this.setIslands(null, null)
     cancelAnimationFrame(this.raf)
+    for (const type of HOLDS) window.removeEventListener(type, this.holding, { capture: true })
     for (const type of WAKERS) window.removeEventListener(type, this.wake, { capture: true })
     this.ro.disconnect()
     this.gizmo.dispose()
