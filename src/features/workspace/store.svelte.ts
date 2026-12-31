@@ -257,6 +257,12 @@ export function attachViewer(v: Viewer | null) {
   }
   v.uniformScale = ws.uniform
   v.onTransform = (live) => {
+    // Let go of the handle: down onto the plate (or up out of it).
+    const doc = activeDoc()
+    if (!live && doc) {
+      onPlate(doc.sel, doc)
+      viewer?.changed()
+    }
     markModified()
     if (!live) modelListener.call('edit')
     refresh(!live)
@@ -768,11 +774,28 @@ export function toggle(key: 'wireframe' | 'bbox' | 'grid' | 'snap') {
   if (key === 'snap') viewer?.setSnapping(ws.snap)
 }
 
+/**
+ * Rests a part on the plate after it moves, turns or changes size: its lowest point at the plate,
+ * whether it ended up floating above it or sunk into it. Modifiers, blockers and other helper parts
+ * sit inside or around a model on purpose, so they stay where they were put.
+ */
+function onPlate(part: THREE.Group, doc: Doc) {
+  if (info(part).role) return
+  doc.wrapper.updateMatrixWorld(true)
+  const box = new THREE.Box3().setFromObject(part, true)
+  if (box.isEmpty()) return
+  // The lowest point in plate space, which the part's own position is measured in.
+  const low = doc.wrapper.worldToLocal(new THREE.Vector3(0, 0, box.min.z)).z - doc.wrapper.worldToLocal(new THREE.Vector3()).z
+  if (Math.abs(low) > 1e-6) part.position.z -= low
+  doc.wrapper.updateMatrixWorld(true)
+}
+
 function apply(fn: (w: THREE.Group, doc: Doc) => void, label = 'Change') {
   const doc = activeDoc()
   if (!doc) return
   pushUndo(doc, label, true)
   fn(doc.sel, doc)
+  onPlate(doc.sel, doc)
   doc.wrapper.updateMatrixWorld(true)
   markModified()
   modelListener.call('edit')
