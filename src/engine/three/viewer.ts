@@ -1,3 +1,4 @@
+import { lightMesh } from './lightMesh'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js'
@@ -128,6 +129,9 @@ function getRingTexture() {
 
 /** How sharp the view is drawn while it moves, full first. */
 const MOVE_SCALE = [1, 0.75, 0.55]
+/** Triangles on show from which light copies are drawn while the view moves, and the smallest mesh to get one. */
+const HEAVY = 600_000
+const LIGHT_FROM = 60_000
 const HOLDS = ['pointerdown', 'pointerup', 'pointercancel'] as const
 const WAKERS = ['pointerdown', 'pointerup', 'click', 'wheel', 'keydown', 'keyup', 'input', 'change', 'drop'] as const
 
@@ -172,6 +176,15 @@ export class Viewer {
   private stepFrom = 0
   private stepLocked = false
   private scaleNow = 1
+  /** The view is being turned or zoomed, small pauses included. */
+  private turning = false
+  /** It just stopped: draw it in full at once. */
+  private settled = false
+  /** So many triangles on show that drawing them all takes long. */
+  private heavy = false
+  private lights = new Map<THREE.BufferGeometry, { of: THREE.BufferAttribute; version: number; geo: THREE.BufferGeometry }>()
+  private lightJob = 0
+  private disposed = false
   /** A mouse button is down. */
   private held = false
   private holding = (e: PointerEvent) => {
@@ -390,7 +403,8 @@ export class Viewer {
 
     // Anything done with the mouse or keyboard may change what is shown.
     for (const type of WAKERS) window.addEventListener(type, this.wake, { capture: true, passive: true })
-    canvas.addEventListener('pointermove', this.wake, { passive: true })
+    canvas.addEventListener('pointermove', this.hover, { passive: true })
+    this.gizmo.addEventListener('axis-changed', this.wake)
     for (const type of HOLDS) window.addEventListener(type, this.holding, { capture: true, passive: true })
     this.ro = new ResizeObserver(() => {
       this.resize()
@@ -498,6 +512,11 @@ export class Viewer {
     this.awakeUntil = performance.now() + 500
   }
 
+  /** The pointer passes over the view; that only shows with a brush, or on the handles. */
+  private hover = (e: PointerEvent) => {
+    if (!this.heavy || e.buttons || this.surfaceTool()) this.wake()
+  }
+
   /** What is on show changed, so how fast it draws has to be learned again. */
   private relearn() {
     this.wake()
@@ -537,17 +556,104 @@ export class Viewer {
     ;(this.tumbling ? this.tumble : this.controls).update()
     const moved = this.cameraMoved()
     this.pace(moved > 6e-4, now)
+    const light = this.gizmo.dragging || (this.turning && !this.surfDrag)
     // Nothing moving: draw only often enough for the pulsing marks, else twice a second in case
     // something changed without saying so. Leaves the graphics card free for everything else.
     const live = moved > 0 || now < this.awakeUntil || this.pvPlaying || this.gizmo.dragging || this.surfDrag
     const pulsing = this.markPulse.length > 0 || this.islandCenters.length > 0
-    if (!live && now - this.lastDraw < (pulsing ? 45 : 500)) return
+    // A heavy plate standing still is drawn in full, which takes long, so less often.
+    const rest = this.heavy ? (pulsing || live ? 120 : 2000) : pulsing ? 45 : 500
+    if ((!live || (this.heavy && !light && !this.surfDrag && !this.pvPlaying && !this.settled)) && now - this.lastDraw < rest) return
+    this.settled = false
     this.lastDraw = now
     this.fitDepthRange()
     this.updateMarks()
     this.updateIslands()
     this.stepPlayback()
+    if (light && this.heavy) return this.drawLight()
+    this.prepareLight()
     this.composer.render()
+  }
+
+  /** Meshes on show that are worth a light copy. */
+  private bigMeshes() {
+    const list: THREE.Mesh<THREE.BufferGeometry>[] = []
+    let total = 0
+    this.scene.traverseVisible((o) => {
+      const m = o as THREE.Mesh<THREE.BufferGeometry>
+      if (!m.isMesh || !m.layers.test(this.camera.layers)) return
+      const g = m.geometry
+      const n = (g.index?.count ?? g.getAttribute('position')?.count ?? 0) / 3
+      total += n
+      if (n < LIGHT_FROM || Array.isArray(m.material) || g.getAttribute('color') || m === this.overlay) return
+      const p = g.getAttribute('position')
+      if ((p as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute || p.itemSize !== 3) return
+      list.push(m)
+    })
+    this.heavy = total > HEAVY
+    return list
+  }
+
+  /** The light copy of `g`, or null while there is none for its shape as it is now. */
+  private lightOf(g: THREE.BufferGeometry) {
+    const l = this.lights.get(g)
+    return l && l.of === g.getAttribute('position') && l.version === l.of.version ? l.geo : null
+  }
+
+  /** Makes the light copies a heavy plate still lacks, a little at a time. */
+  private prepareLight() {
+    const big = this.bigMeshes()
+    if (this.lightJob) return
+    const shown = new Set(big.map((m) => m.geometry))
+    for (const [g, { geo }] of this.lights) {
+      if (shown.has(g)) continue
+      geo.dispose()
+      this.lights.delete(g)
+    }
+    if (!this.heavy) return
+    const g = big.find((m) => !this.lightOf(m.geometry))?.geometry
+    if (!g) return
+    const of = g.getAttribute('position') as THREE.BufferAttribute
+    const version = of.version
+    const job = lightMesh(of.array, g.index?.array ?? null)
+    const step = () => {
+      if (this.disposed) return
+      // Edited meanwhile: start again from its new shape.
+      if (g.getAttribute('position') !== of || of.version !== version) return void (this.lightJob = 0)
+      const r = job.next()
+      if (!r.done) return void (this.lightJob = window.setTimeout(step, 0))
+      this.lightJob = 0
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.BufferAttribute(r.value.position, 3))
+      geo.setAttribute('normal', new THREE.BufferAttribute(r.value.normal, 3))
+      geo.setIndex(new THREE.BufferAttribute(r.value.index, 1))
+      const old = this.lights.get(g)
+      if (old) old.geo.dispose()
+      else
+        g.addEventListener('dispose', () => {
+          this.lights.get(g)?.geo.dispose()
+          this.lights.delete(g)
+        })
+      this.lights.set(g, { of, version, geo })
+      this.relearn()
+    }
+    this.lightJob = window.setTimeout(step, 0)
+  }
+
+  /** Draws with the light copies in place of the big meshes, which nothing else ever sees. */
+  private drawLight() {
+    const swapped: [THREE.Mesh, THREE.BufferGeometry][] = []
+    for (const m of this.bigMeshes()) {
+      const geo = this.lightOf(m.geometry)
+      if (!geo) continue
+      swapped.push([m, m.geometry])
+      m.geometry = geo
+    }
+    try {
+      this.composer.render()
+    } finally {
+      for (const [m, g] of swapped) m.geometry = g
+    }
   }
 
   /** How far the camera is from where it was last drawn, as a share of the view; 0 when it is as good as still. */
@@ -576,9 +682,15 @@ export class Viewer {
       if (!this.held && now - this.movedAt > 400) {
         this.movedFrames = 0
         this.setScale(1)
+        if (this.turning) {
+          this.turning = false
+          this.settled = true
+          this.wake()
+        }
       }
       return
     }
+    this.turning = true
     const dt = now - this.movedAt
     this.movedAt = now
     this.setScale(MOVE_SCALE[this.moveStep]!)
@@ -1870,6 +1982,10 @@ export class Viewer {
     this.clearMarks()
     this.setIslands(null, null)
     cancelAnimationFrame(this.raf)
+    this.disposed = true
+    clearTimeout(this.lightJob)
+    for (const { geo } of this.lights.values()) geo.dispose()
+    this.lights.clear()
     for (const type of HOLDS) window.removeEventListener(type, this.holding, { capture: true })
     for (const type of WAKERS) window.removeEventListener(type, this.wake, { capture: true })
     this.ro.disconnect()
