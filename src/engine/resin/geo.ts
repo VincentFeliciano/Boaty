@@ -167,33 +167,47 @@ export class Geo {
     return this.x.geo_strand_fits!(p.at, p.n, g.at, g.n, start.at, start.n, items.at, items.n, round.at, round.n, bar.at, bar.n, n) === 1
   }
 
-  /** Points, normals and edges of the model; `loose` is the steepness that joins overhang patches. */
+  /**
+   * Points, normals and edges of the model; `loose` is the steepness that joins overhang patches.
+   * Worked out in a memory of its own, freed as it goes, so a plate of many detailed models fits.
+   */
   shape(loose: number) {
-    const { x, p, nTri } = this
+    // Room for one point per triangle (a closed mesh has about half that). A mesh that needs more
+    // stops Blood, which can't be used after that, so it starts again in a fresh one with room for all.
+    try {
+      return this.shapeWith(loose, Math.max(1, this.nTri))
+    } catch {
+      return this.shapeWith(loose, this.nTri * 3)
+    }
+  }
+  private shapeWith(loose: number, room: number) {
+    const { nTri } = this
+    const x = load()
+    const p = copy(x, 'f32', this.p.v)
     const vid = new Block(x, 'i32', nTri * 3)
-    const v = new Block(x, 'f64', nTri * 12)
     let table = new Block(x, 'i32', power(nTri * 4.5))
+    const v = new Block(x, 'f64', room * 4)
     const n = x.geo_weld!(p.at, p.n, vid.at, vid.n, v.at, v.n, table.at, table.n)
+    table.free()
     const tn = new Block(x, 'f64', nTri * 3)
     x.geo_normals!(p.at, p.n, tn.at, tn.n)
-    table.free()
+    p.free()
     table = new Block(x, 'i32', n + nTri * 9)
     const link = new Block(x, 'i32', nTri * 6)
-    const nLink = x.geo_links!(vid.at, vid.n, tn.at, tn.n, loose, n, table.at, table.n, link.at, link.n)
+    const links = (link.v as Int32Array).slice(0, x.geo_links!(vid.at, vid.n, tn.at, tn.n, loose, n, table.at, table.n, link.at, link.n))
+    link.free()
     const ridge = new Block(x, 'i32', nTri * 12)
     const nRidge = x.geo_ridges!(vid.at, vid.n, v.at, v.n, tn.at, tn.n, n, table.at, table.n, ridge.at, ridge.n)
     const pts = v.v as Float64Array
     const vx = new Float64Array(n), vy = new Float64Array(n), vz = new Float64Array(n), low = new Float64Array(n)
     for (let i = 0; i < n; i++) (vx[i] = pts[i * 4]!), (vy[i] = pts[i * 4 + 1]!), (vz[i] = pts[i * 4 + 2]!), (low[i] = pts[i * 4 + 3]!)
-    const res = {
+    return {
       vid: (vid.v as Int32Array).slice(),
       vx, vy, vz, low,
       tn: (tn.v as Float64Array).slice(),
-      links: (link.v as Int32Array).slice(0, nLink),
+      links,
       ridges: (ridge.v as Int32Array).slice(0, nRidge),
     }
-    for (const b of [vid, v, table, tn, link, ridge]) b.free()
-    return res
   }
 }
 export type Shape = ReturnType<Geo['shape']>

@@ -6,7 +6,8 @@ import { measureResin, rankResin } from '../src/engine/resin/orient.ts'
 import { sliceSupported, supportsWithoutIslands } from '../src/engine/resin/pipeline.ts'
 import { printability } from '../src/engine/resin/printability.ts'
 import { DEFAULT_RESIN, type ResinPrinter } from '../src/engine/resin/printers.ts'
-import { buildRaft, RAFT_TYPES, type RaftType } from '../src/engine/resin/rafts.ts'
+import { buildRaft, footGroups, RAFT_TYPES, type RaftType } from '../src/engine/resin/rafts.ts'
+import { BigMap } from '../src/engine/resin/bigMap.ts'
 import { sliceResin } from '../src/engine/resin/slice.ts'
 import { dabLayer, islandsOn, layerSpans, litPixels, removeIsland } from '../src/engine/resin/edit.ts'
 import { gooToCtb } from '../src/engine/resin/ctb.ts'
@@ -95,6 +96,31 @@ for (const type of types)
 test('open rafts use less resin than solid ones, and all differ', () => {
   for (const t of types) if (t !== 'solid') assert.ok(raftVolume[t]! < raftVolume.solid! * 0.95, `${t} ${raftVolume[t]} vs ${raftVolume.solid}`)
   assert.equal(new Set(types.map((t) => Math.round(raftVolume[t]!))).size, types.length)
+})
+
+// Two models' supports, 40 mm apart: a raft each, nothing in the gap between them.
+const pair = [-20, 20].flatMap((cx) => Array.from({ length: 16 }, (_, i) => ({ x: cx + ((i % 4) - 1.5) * 3, y: (Math.floor(i / 4) - 1.5) * 3, r: 0.6 })))
+for (const type of types)
+  test(`raft: ${type} under models apart is one each`, () => {
+    if (type === 'pads') return
+    const out: number[] = []
+    buildRaft((...c) => void out.push(...c), pair, { type, ...shape })
+    const p = Float32Array.from(out)
+    assert.equal(openEdges(p), 0)
+    for (let i = 0; i < p.length; i += 3) assert.ok(Math.abs(p[i]!) > 20 - 4.5 - 3 - shape.margin - 1, `${type}: raft at x ${p[i]}`)
+  })
+test('raft groups: models apart split, sparse supports on one model stay together', () => {
+  assert.equal(footGroups(pair, shape).length, 2)
+  const sparse = Array.from({ length: 25 }, (_, i) => ({ x: (i % 5) * 9, y: Math.floor(i / 5) * 9 }))
+  assert.equal(footGroups(sparse, shape).length, 1)
+  assert.equal(footGroups([{ x: 0, y: 0 }], shape).length, 1)
+})
+test('BigMap answers like a Map past the size one Map can hold', () => {
+  const m = new BigMap<number>()
+  const k = (i: number) => i * 67108864 + (i % 1000)
+  for (let i = 0; i < 200000; i++) m.set(k(i), i)
+  for (let i = 0; i < 200000; i += 997) assert.equal(m.get(k(i)), i)
+  assert.equal(m.get(5), undefined)
 })
 
 const knot = geo(new TorusKnotGeometry(10, 2.5, 96, 12), [0, 0, 16])

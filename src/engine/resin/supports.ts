@@ -8,6 +8,7 @@ import { buckleRadius, SAFETY, sections, tipHolds, tipLoads } from './loads.ts'
 import { voronoiWeb, type WebFill } from './web.ts'
 import { slimeStrands } from './slime.ts'
 import { buildRaft, type RaftType } from './rafts.ts'
+import { BigMap } from './bigMap.ts'
 
 export interface SupportSettings {
   enabled: boolean
@@ -724,15 +725,18 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
 
   // 1. Every lowest point (a vertex with nothing lower around it, e.g. the bottom ring of a tube),
   //    first, so a grid pin near it never stands in for it.
-  const weld = new Map<string, number>()
+  // In pieces by x, so a plate of detailed models stays under the most one Map can hold.
+  const weld = Array.from({ length: 64 }, () => new Map<string, number>())
   const vx: number[] = [], vy: number[] = [], vz: number[] = [], low: number[] = []
   const vid = new Int32Array(p.length / 3)
   for (let v = 0; v < vid.length; v++) {
     const x = p[v * 3]!, y = p[v * 3 + 1]!, z = p[v * 3 + 2]!
-    const k = `${Math.round(x * 1e3)},${Math.round(y * 1e3)},${Math.round(z * 1e3)}`
-    let id = weld.get(k)
+    const ix = Math.round(x * 1e3)
+    const k = `${ix},${Math.round(y * 1e3)},${Math.round(z * 1e3)}`
+    const piece = weld[ix & 63]!
+    let id = piece.get(k)
     if (id === undefined) {
-      weld.set(k, (id = vx.length))
+      piece.set(k, (id = vx.length))
       vx.push(x)
       vy.push(y)
       vz.push(z)
@@ -740,7 +744,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     }
     vid[v] = id
   }
-  weld.clear()
+  weld.length = 0
   for (let t = 0; t < vid.length; t += 3)
     for (let v = 0; v < 3; v++)
       for (let u = 0; u < 3; u++) if (u !== v) low[vid[t + v]!] = Math.min(low[vid[t + v]!]!, vz[vid[t + u]!]!)
@@ -756,7 +760,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   for (let t = 0; t < nTri; t++) tn.push(faceNormal(p, t * 3))
   const links: number[] = []
   {
-    const firstOn = new Map<number, number>()
+    const firstOn = new BigMap<number>()
     for (let t = 0; t < nTri; t++) {
       if (tn[t]!.z > -cosLoose) continue
       for (let e = 0; e < 3; e++) {
@@ -900,7 +904,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
 
   // 2. Along sharp edges with the model rising on both sides (the bottom edge of a tilted part).
   if (s.edges && auto) {
-    const edges = new Map<number, number>()
+    const edges = new BigMap<number>()
     for (let t = 0; t < vid.length; t += 3)
       for (let e = 0; e < 3; e++) {
         const a = vid[t + e]!, b = vid[t + ((e + 1) % 3)]!

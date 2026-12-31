@@ -149,6 +149,75 @@ function bounds(p: Pt[]) {
 /** Adds the raft under `feet` (each with the radius its disc needs). */
 export function buildRaft(push: Push, feet: { x: number; y: number; r: number }[], s: RaftShape) {
   if (!feet.length) return
+  // Models standing apart each get their own raft, around their own supports.
+  if (s.type !== 'pads') {
+    const groups = footGroups(feet, s)
+    if (groups.length > 1) {
+      for (const g of groups) oneRaft(push, g, s)
+      return
+    }
+  }
+  oneRaft(push, feet, s)
+}
+
+/**
+ * Feet in groups that stand apart: two feet are in one group when they are closer than twice the
+ * margin plus a cell, or three times the usual gap between neighbouring feet, whichever is more.
+ */
+export function footGroups<F extends { x: number; y: number }>(feet: F[], s: Pick<RaftShape, 'margin' | 'cell'>): F[][] {
+  const n = feet.length
+  if (n < 2) return [feet]
+  const cellOf = (size: number) => {
+    const grid = new Map<string, number[]>()
+    feet.forEach((f, i) => {
+      const k = `${Math.floor(f.x / size)},${Math.floor(f.y / size)}`
+      const a = grid.get(k)
+      if (a) a.push(i)
+      else grid.set(k, [i])
+    })
+    return grid
+  }
+  /** Each foot's neighbours within `d`, by way of a grid of that size. */
+  const around = (grid: Map<string, number[]>, size: number, i: number, d: number, each: (j: number, dist: number) => void) => {
+    const f = feet[i]!
+    const cx = Math.floor(f.x / size), cy = Math.floor(f.y / size)
+    for (let a = -1; a <= 1; a++)
+      for (let b = -1; b <= 1; b++)
+        for (const j of grid.get(`${cx + a},${cy + b}`) ?? []) {
+          if (j === i) continue
+          const dist = Math.hypot(feet[j]!.x - f.x, feet[j]!.y - f.y)
+          if (dist < d) each(j, dist)
+        }
+  }
+  // The usual gap: the middle of each foot's distance to its nearest neighbour (looked for up to 20 mm).
+  const near: number[] = []
+  const g20 = cellOf(20)
+  for (let i = 0; i < n; i++) {
+    let best = Infinity
+    around(g20, 20, i, 20, (_, d) => (best = Math.min(best, d)))
+    if (best < Infinity) near.push(best)
+  }
+  near.sort((a, b) => a - b)
+  const usual = near.length ? near[Math.floor(near.length / 2)]! : 0
+  const gap = Math.max(10, 2 * s.margin + s.cell, 3 * usual)
+  const par = Array.from({ length: n }, (_, i) => i)
+  const find = (x: number) => {
+    while (par[x] !== x) x = par[x] = par[par[x]!]!
+    return x
+  }
+  const grid = cellOf(gap)
+  for (let i = 0; i < n; i++) around(grid, gap, i, gap, (j) => (par[find(i)] = find(j)))
+  const groups = new Map<number, F[]>()
+  for (let i = 0; i < n; i++) {
+    const r = find(i)
+    const a = groups.get(r)
+    if (a) a.push(feet[i]!)
+    else groups.set(r, [feet[i]!])
+  }
+  return [...groups.values()]
+}
+
+function oneRaft(push: Push, feet: { x: number; y: number; r: number }[], s: RaftShape) {
   const T = s.thickness
   const pts = feet.map((f): Pt => [f.x, f.y])
   const disc = (f: { x: number; y: number; r: number }) => prism(push, circle(f.x, f.y, f.r), 0, T)

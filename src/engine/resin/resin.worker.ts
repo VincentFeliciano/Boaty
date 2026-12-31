@@ -68,11 +68,28 @@ function stlTriangles(stl: Uint8Array) {
   return out
 }
 
-// Slices for resin off the UI thread, reporting progress as it goes.
+// Slices for resin off the UI thread, reporting progress as it goes. A job the Blood engine can't
+// finish (a plate too big for its memory, say) is done again by the original, which gives the same.
 self.onmessage = (e: MessageEvent<ResinWorkerJob>) => {
+  const job = e.data
   try {
-    const job = e.data
     useCore(job.core)
+    run(job)
+  } catch (err) {
+    if (job.fast && job.kind !== 'check') {
+      try {
+        run({ ...job, fast: false, ready: undefined })
+        return
+      } catch (again) {
+        err = again
+      }
+    }
+    self.postMessage({ error: (err as Error).message })
+  }
+}
+
+function run(job: ResinWorkerJob) {
+  {
     if (job.kind === 'check') {
       checkEngine()
       self.postMessage({ result: true })
@@ -123,7 +140,5 @@ self.onmessage = (e: MessageEvent<ResinWorkerJob>) => {
     const transfer = result.parts.map((p) => p.buffer as ArrayBuffer)
     if (support) transfer.push(support.preview.buffer as ArrayBuffer)
     self.postMessage({ result }, { transfer })
-  } catch (err) {
-    self.postMessage({ error: (err as Error).message })
   }
 }
