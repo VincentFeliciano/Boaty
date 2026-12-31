@@ -276,14 +276,15 @@ export class Viewer {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.12
-    this.controls.screenSpacePanning = true
+    // The view always turns about the middle of the plate: no panning, so the plate can't be lost.
+    this.controls.enablePan = false
     this.controls.target.set(0, 0, 20)
     this.tumble = new TrackballControls(this.camera, this.renderer.domElement)
     // Both share one target, so switching between them never jumps.
     this.tumble.target = this.controls.target
     this.tumble.rotateSpeed = 3
     this.tumble.zoomSpeed = 1.2
-    this.tumble.panSpeed = 0.6
+    this.tumble.noPan = true
     this.tumble.dynamicDampingFactor = 0.15
     this.tumble.keys = ['', '', '']
     this.tumble.enabled = false
@@ -1444,8 +1445,10 @@ export class Viewer {
   private frame(dir: THREE.Vector3, sphere?: THREE.Sphere) {
     // The panel may have just been shown or resized; measure before framing.
     this.resize()
-    const { center, radius } = sphere ?? this.focusSphere()
-    const r = Math.max(radius, 1)
+    const s = sphere ?? this.focusSphere()
+    // Turn about the plate's middle, at the height of what is shown, and reach far enough to see it all.
+    const center = new THREE.Vector3(0, 0, Math.max(0, s.center.z))
+    const r = Math.max(s.radius + Math.hypot(s.center.x, s.center.y), 1)
     // Fit whichever of the vertical or horizontal field of view is tighter.
     const vHalf = THREE.MathUtils.degToRad(this.persp.fov / 2)
     const hHalf = Math.atan(Math.tan(vHalf) * this.persp.aspect)

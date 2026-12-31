@@ -287,7 +287,6 @@ export const SHORTCUTS: { group: string; items: [string, string][] }[] = [
       ['Delete', 'Remove the selected model from the plate'],
       ['Ctrl+D', 'Duplicate the selected model'],
       ['Left drag', 'Orbit'],
-      ['Right drag', 'Pan'],
       ['Wheel', 'Zoom'],
       ['Click a part', 'Select it on a plate'],
     ],

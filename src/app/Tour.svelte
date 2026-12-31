@@ -44,7 +44,7 @@
     {
       target: '.viewbar',
       title: 'Look around the model',
-      text: 'Drag to turn the view, scroll to zoom, right-drag to slide it. These buttons jump to a side. Showing resin supports, keep dragging over the top to see the print hanging upside down from the build plate, the way it prints.',
+      text: 'Drag to turn the view about the middle of the plate and scroll to zoom. These buttons jump to a side. Showing resin supports, keep dragging over the top to see the print hanging upside down from the build plate, the way it prints.',
       layout: 'split',
     },
     {
