@@ -38,9 +38,15 @@ function crossings(p: Float32Array, o: Vec, d: Vec): { t: number; w: number }[] 
 
 /**
  * One vent for each hollow; null where no wall is thin enough. `at` is a point just inside the
- * hollow where it starts printing. Prefers straight down, then level, on the thinnest wall.
+ * hollow where it starts printing. Prefers straight down, then level, on the thinnest wall. With
+ * `onPlate` the model prints flat on the plate, so a hole must not come out against it.
  */
-export function planVents(p: Float32Array, at: Vec[], r: number): (Vent | null)[] {
+export function planVents(p: Float32Array, at: Vec[], r: number, onPlate = false): (Vent | null)[] {
+  let plate = -Infinity
+  if (onPlate) {
+    plate = Infinity
+    for (let i = 2; i < p.length; i += 3) plate = Math.min(plate, p[i]!)
+  }
   return at.map(([x, y, z]) => {
     // A little up, so a level hole clears the floor it starts on.
     const level: Vec = [x + 1.3e-4, y + 2.1e-4, z + r + 0.05]
@@ -65,6 +71,8 @@ export function planVents(p: Float32Array, at: Vec[], r: number): (Vent | null)[
           solid += c.t - from
           // The far side of the first wall.
           if (solid > MAX_WALL) break
+          // Its lowest edge has to clear the plate, or no air gets in.
+          if (o[2] + d[2] * c.t - (d[2] === 0 ? r : 0) < plate + 0.05) break
           const cost = solid * (d[2] === -1 ? 0.7 : 1) + c.t * 0.15
           if (!best || cost < best.cost) best = { vent: { a: o, b: [o[0] + d[0] * (c.t + 0.1), o[1] + d[1] * (c.t + 0.1), o[2] + d[2] * (c.t + 0.1)], r }, cost }
           break

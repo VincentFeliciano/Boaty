@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { sl } from './store.svelte'
   import Icon from '../../components/Icon.svelte'
+  import ResinHollow from './ResinHollow.svelte'
   import ResinCard from './ResinCard.svelte'
   import { guide, setMore } from '../../app/guide.svelte'
   import ResinOrient from './ResinOrient.svelte'
@@ -26,7 +27,6 @@
     resin,
     resinPrinter,
     saveResin,
-    setHollow,
     toggleSupportView,
     sendResin,
     chooseSendTo,
@@ -41,7 +41,7 @@
     goStep,
     type ResinStep,
   } from './resin.svelte'
-  import { clearPicks, pick, startPick, stopPick, type PickKind } from './resinPick.svelte'
+  import { pick } from './resinPick.svelte'
 
   const printer = $derived(resinPrinter())
   onMount(() => {
@@ -56,12 +56,6 @@
   function newProfile() {
     saveProfile(profileName)
     profileName = ''
-  }
-  function setHol(key: 'wall' | 'wallTop' | 'diameter' | 'infillCell' | 'infillBar', e: Event, min: number, max: number) {
-    const el = e.currentTarget as HTMLInputElement
-    const v = Number(el.value)
-    if (Number.isFinite(v) && v >= min && v <= max) setHollow(key, v)
-    else el.value = String(resin.hollow[key])
   }
   function band(i: number, key: 'from' | 'to' | 'exposure', e: Event) {
     const v = Number((e.currentTarget as HTMLInputElement).value)
@@ -117,8 +111,7 @@
     return h ? `${h}h ${m}m` : `${m}m`
   }
   const pct = (n: number) => `${Math.round(n * 100)}%`
-  const placed = $derived(pick.modelId === ws.activeId ? { drain: pick.drains.length, support: pick.supports.length } : { drain: 0, support: 0 })
-  const togglePick = (k: PickKind) => (pick.kind === k && ws.tool === 'pin' ? stopPick() : startPick(k))
+  const placed = $derived({ support: pick.modelId === ws.activeId ? pick.supports.length : 0 })
 </script>
 
 <div class="steps" role="tablist" aria-label="Resin steps">
@@ -264,52 +257,7 @@
     <p class="lead">Turn the model the right way up, and hollow it to save resin.</p>
     <ResinOrient />
     <ResinBoosts />
-    <ResinCard title="Hollowing" note={hol.enabled ? `${hol.wall} mm walls` : 'off'} fold="hollow" open>
-    <label class="check">
-      <input type="checkbox" checked={hol.enabled} onchange={(e) => setHollow('enabled', e.currentTarget.checked)} />
-      Hollow the model
-    </label>
-    <p class="hint small gap">Saves resin on big solid parts.</p>
-    {#if hol.enabled}
-      <div class="grid2">
-        <label class="field"><span>{hol.wallTop ? 'Wall at the bottom' : 'Wall'} <i>mm</i></span><input type="number" min="0.8" max="10" step="0.1" value={hol.wall} onchange={(e) => setHol('wall', e, 0.8, 10)} /></label>
-        <label class="field" title="Walls change evenly from bottom to top. 0 keeps them even."><span>Wall at the top <i>mm, 0 = same</i></span><input type="number" min="0" max="10" step="0.1" value={hol.wallTop ?? 0} onchange={(e) => setHol('wallTop', e, 0, 10)} /></label>
-        <label class="field"><span>Drain hole <i>mm</i></span><input type="number" min="1" max="10" step="0.5" value={hol.diameter} disabled={!hol.drain} onchange={(e) => setHol('diameter', e, 1, 10)} /></label>
-      </div>
-      <div class="grid2">
-        <label class="field" title="A lattice of struts inside keeps thin walls from flexing and caving in. It prints without supports and lets resin drain.">
-          <span>Inside</span>
-          <select value={hol.infill ?? 'none'} onchange={(e) => setHollow('infill', e.currentTarget.value as 'none' | 'lattice')}>
-            <option value="none">Empty</option>
-            <option value="lattice">Lattice</option>
-          </select>
-        </label>
-        {#if hol.infill === 'lattice'}
-          <label class="field"><span>Lattice cell <i>mm</i></span><input type="number" min="3" max="30" step="0.5" value={hol.infillCell} onchange={(e) => setHol('infillCell', e, 3, 30)} /></label>
-          <label class="field"><span>Strut <i>mm</i></span><input type="number" min="0.4" max="3" step="0.1" value={hol.infillBar} onchange={(e) => setHol('infillBar', e, 0.4, 3)} /></label>
-        {/if}
-      </div>
-      <label class="check">
-        <input type="checkbox" checked={hol.drain} onchange={(e) => setHollow('drain', e.currentTarget.checked)} />
-        Drain holes in the floor
-        <select class="mini" value={String(hol.holes)} disabled={!hol.drain} onchange={(e) => setHollow('holes', Number(e.currentTarget.value))}>
-          <option value="1">1</option>
-          <option value="2">2</option>
-        </select>
-      </label>
-      {#if hol.drain}
-        <div class="profiles">
-          <button class="ghost mini-btn" class:on={pick.kind === 'drain' && ws.tool === 'pin'} disabled={!activeModel()} onclick={() => togglePick('drain')}>
-            {pick.kind === 'drain' && ws.tool === 'pin' ? 'Done placing' : 'Place drain holes'}
-          </button>
-          {#if placed.drain}<span class="hint small">{placed.drain} placed <button class="link" onclick={() => clearPicks('drain')}>Clear</button></span>{/if}
-        </div>
-        {#if pick.kind === 'drain' && ws.tool === 'pin'}
-          <p class="hint small">Click the model where a hole should go (up to 4): it is drilled up through the floor below that spot.</p>
-        {/if}
-      {/if}
-    {/if}
-    </ResinCard>
+    <ResinHollow />
   {:else if resin.step === 'supports'}
     <p class="lead">Hold up whatever would start in mid-air. Already supported? Skip this.</p>
     <ResinSupports />

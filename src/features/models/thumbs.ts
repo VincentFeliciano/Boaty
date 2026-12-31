@@ -1,13 +1,14 @@
 import * as THREE from 'three'
 import type { ModelsEntry } from '../../types/ipc'
 import { parseModel } from '../../engine/loaders/loadModel'
-import { models } from './store.svelte'
+import { models, shown } from './store.svelte'
+import { previewPicture } from './preview'
 
 // Thumbnails for the Models panel, rendered one at a time with a small offscreen renderer and
 // cached by the main process, so each file is only rendered once per version.
 
 const SIZE = 192
-/** Bigger files get an icon instead; parsing them just for a thumbnail would stall the UI. */
+/** Bigger files get an icon instead; parsing them just for a thumbnail would stall the UI. STL files are read off it, at any size. */
 const MAX_BYTES = 40 * 1024 * 1024
 
 const queue: ModelsEntry[] = []
@@ -28,6 +29,8 @@ async function run() {
   running = true
   try {
     while (queue.length) {
+      // Small files first, so a folder fills up quickly.
+      queue.sort((a, b) => a.size - b.size)
       const e = queue.shift()!
       const key = `${e.rel}|${e.mtime}`
       try {
@@ -36,11 +39,14 @@ async function run() {
           models.thumbs[e.rel] = cached
           continue
         }
-        if (e.size > MAX_BYTES) {
+        // A big file in a folder that was left again isn't worth reading.
+        if (e.size > MAX_BYTES && !shown().some((x) => x.rel === e.rel)) continue
+        const stl = /\.stl$/i.test(e.name)
+        if (e.size > MAX_BYTES && !stl) {
           failed.add(key)
           continue
         }
-        const url = await render(e.rel)
+        const url = stl ? await previewPicture(e, SIZE) : await render(e.rel)
         if (url) {
           models.thumbs[e.rel] = url
           window.api.models.saveThumb(e.rel, url)

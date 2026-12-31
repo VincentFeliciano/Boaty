@@ -148,6 +148,7 @@ export function sliceSupported(
   }
   const twoPass = !!job.hollow?.drain
   const part = (from: number, span: number) => (progress ? (d: number) => progress(auto + (from + d * span) * (1 - auto)) : undefined)
+  if (job.hollow) job = { ...job, hollow: { ...job.hollow, base: gen.lift } }
   let out = sliceResin({ ...job, positions: gen.positions }, part(0, twoPass ? 0.5 : 1))
   if (job.hollow && out.hollow?.centres.length) {
     const r = job.hollow.diameter / 2

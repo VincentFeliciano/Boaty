@@ -18,6 +18,7 @@ import { engineJob } from '../../engine/choice'
 import { updates } from '../../app/updates.svelte'
 import { printCost } from '../../app/costs.svelte'
 import { recordPrint } from '../history/history.svelte'
+import { hideHollow, holesNow } from './hollow.svelte'
 import { clearPicks, manualPoints, movePicks, pick } from './resinPick.svelte'
 import { activeModel, BED, exportActive, getViewer, onModelChange, activeParts, selectedPartId, selectedTriangles, setBed, turnBy, ws } from '../workspace/store.svelte'
 
@@ -78,7 +79,7 @@ export interface ResinResult {
 export interface HollowChoice extends HollowSettings {
   enabled: boolean
 }
-const DEFAULT_HOLLOW: HollowChoice = { enabled: false, wall: 2, wallTop: 0, drain: true, diameter: 3, holes: 2, infill: 'none', infillCell: 6, infillBar: 1 }
+const DEFAULT_HOLLOW: HollowChoice = { enabled: false, wall: 2, wallTop: 0, drain: true, diameter: 3, holes: 2, infill: 'none', infillCell: 6, infillBar: 1, detail: 'normal', solidBase: 0 }
 
 /** Supports added but not sliced yet. */
 export interface BuiltSupports {
@@ -688,6 +689,12 @@ export async function autoPrepare() {
   }
 }
 
+/** The hollowing settings as the slicer takes them. Holes placed by hand replace the automatic ones. */
+export function hollowJob(): HollowSettings {
+  const { enabled: _, wallTop, drain, ...rest } = $state.snapshot(resin.hollow) as HollowChoice
+  return { ...rest, wallTop: wallTop || undefined, drain: drain && !holesNow().length }
+}
+
 export function setHollow<K extends keyof HollowChoice>(key: K, value: HollowChoice[K]) {
   resin.hollow[key] = value
   persist()
@@ -904,6 +911,7 @@ export async function sliceResinModel() {
   const model = activeModel()
   const stl = exportActive('stl')
   if (!model || !stl) return
+  hideHollow()
   const started = performance.now()
   const engine = engines.id
   clearResult()
@@ -913,12 +921,11 @@ export async function sliceResinModel() {
   const printer = $state.snapshot(resinPrinter())
   const settings = $state.snapshot(resin.settings)
   const at = getViewer()?.modelMatrix() ?? null
-  const manual = manualPoints()
   const placed = stl.slice()
   const supports = supportJob()
   const key = supportsKey(supports)
   const place = placeNow()
-  const venting = !!vents && vents.modelId === ws.activeId && vents.list.length > 0
+  const venting = (!!vents && vents.modelId === ws.activeId && vents.list.length > 0) || (resin.hollow.enabled && holesNow().length > 0)
   // The supports on show, when they are for exactly this model and these settings.
   const ready = engine !== 'original' && base?.engine === engine && resin.built && !resin.outdated && !venting && base?.ready && base.key === key && base.modelId === ws.activeId && sameBytes(placed, base.model) ? base.ready : undefined
   try {
@@ -931,10 +938,8 @@ export async function sliceResinModel() {
         supports,
         ...engineJob(),
         ready,
-        vents: vents && vents.modelId === ws.activeId ? vents.list : undefined,
-        hollow: resin.hollow.enabled
-          ? { wall: resin.hollow.wall, wallTop: resin.hollow.wallTop || undefined, drain: resin.hollow.drain, diameter: resin.hollow.diameter, holes: resin.hollow.holes, infill: resin.hollow.infill, infillCell: resin.hollow.infillCell, infillBar: resin.hollow.infillBar, at: resin.hollow.drain && manual.drains.length ? manual.drains.map((d) => [d.x, d.y] as [number, number]) : undefined }
-          : undefined,
+        vents: [...(vents && vents.modelId === ws.activeId ? vents.list : []), ...(resin.hollow.enabled ? holesNow() : [])],
+        hollow: resin.hollow.enabled ? hollowJob() : undefined,
       },
       (p) => (resin.progress = p),
     )

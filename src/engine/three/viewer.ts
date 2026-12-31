@@ -384,7 +384,7 @@ export class Viewer {
       if (part) this.onPick(part)
     })
     this.marks.matrixAutoUpdate = false
-    this.scene.add(this.marks, this.rings, this.islands, this.pins)
+    this.scene.add(this.marks, this.rings, this.islands, this.pins, this.holes)
 
     // Neon glow: only colours pushed above 1.0 (the HDR neon lines) bloom; the model does not.
     // Its own multisampled target: the renderer's antialias does not reach post-processing, and
@@ -554,12 +554,13 @@ export class Viewer {
     this.raf = requestAnimationFrame(this.loop)
     const now = performance.now()
     ;(this.tumbling ? this.tumble : this.controls).update()
+    this.stepSweep(now)
     const moved = this.cameraMoved()
     this.pace(moved > 6e-4, now)
-    const light = this.gizmo.dragging || (this.turning && !this.surfDrag)
+    const light = !!this.sweep || this.gizmo.dragging || (this.turning && !this.surfDrag)
     // Nothing moving: draw only often enough for the pulsing marks, else twice a second in case
     // something changed without saying so. Leaves the graphics card free for everything else.
-    const live = moved > 0 || now < this.awakeUntil || this.pvPlaying || this.gizmo.dragging || this.surfDrag
+    const live = moved > 0 || now < this.awakeUntil || this.pvPlaying || !!this.sweep || this.gizmo.dragging || this.surfDrag
     const pulsing = this.markPulse.length > 0 || this.islandCenters.length > 0
     // A heavy plate standing still is drawn in full, which takes long, so less often.
     const rest = this.heavy ? (pulsing || live ? 120 : 2000) : pulsing ? 45 : 500
@@ -729,7 +730,7 @@ export class Viewer {
 
   /** Keeps highlights on the model as it moves, and pulses them. */
   private updateMarks() {
-    const show = !!this.model?.visible && (this.marks.children.length > 0 || this.rings.children.length > 0)
+    const show = !!this.model?.visible && this.printedTo === null && (this.marks.children.length > 0 || this.rings.children.length > 0)
     this.marks.visible = this.rings.visible = show
     if (!show || !this.model) return
     this.marks.matrix.multiplyMatrices(this.model.matrixWorld, this.markAtInv)
@@ -1002,6 +1003,7 @@ export class Viewer {
       this.scene.remove(this.supportView)
       for (const o of this.supportView.children) if (o.userData.own) (o as THREE.Mesh).geometry.dispose()
       this.supportView = null
+      this.placeHoles()
       if (this.model) this.model.visible = true
       this.setTumble(false)
       this.supportTris = null
@@ -1019,6 +1021,7 @@ export class Viewer {
     const shift = new THREE.Matrix4().makeTranslation(0, 0, dz)
     this.supportTris = triangles
     this.supportShift = dz
+    this.supportLift = lift
     this.model.traverse((o) => {
       const m = o as THREE.Mesh
       if (!m.isMesh || !m.visible) return
@@ -1043,6 +1046,7 @@ export class Viewer {
     this.gizmo.detach()
     this.updateBBox()
     this.scene.add(g)
+    this.placeHoles()
     this.setTumble(true)
     this.showPrinted()
   }
@@ -1171,6 +1175,14 @@ export class Viewer {
   /** Height above the plate printed so far (mm); null shows the whole print. */
   private printedTo: number | null = null
   private printedView: THREE.Group | null = null
+  /** What `printedView` was made of, and how high its plate is. */
+  private supportLift = 0
+  private printedRoot: THREE.Object3D | null = null
+  private printedPlate = 0
+  /** The surface of the empty inside of a hollowed model, seen when the view is cut. */
+  private insideGeo: THREE.BufferGeometry | null = null
+  private holes = new THREE.Group()
+  private sweep: { from: number; ms: number; top: number; step?: (h: number) => void; done: (finished: boolean) => void } | null = null
   private printedMats = new Map<THREE.Material, { planes: THREE.Plane[] | null; side: THREE.Side }>()
   private below = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)
   private above = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
@@ -1181,8 +1193,128 @@ export class Viewer {
    */
   setPrintedTo(h: number | null) {
     this.wake()
+    const cutBefore = this.printedTo !== null
     this.printedTo = h
+    // The handles and the outline would sit in front of the cut.
+    if (cutBefore !== (h !== null)) {
+      this.attachGizmo()
+      this.updateBBox()
+    }
+    const root = this.supportView ?? this.model
+    // Only the height changed: move the cut, nothing to build.
+    if (h !== null && this.printedView && root && this.printedRoot === root) {
+      this.below.constant = this.printedPlate + h
+      this.above.constant = -(this.printedPlate + h)
+      return
+    }
     this.showPrinted()
+  }
+
+  /** The empty inside of a hollowed model (world coordinates as it stands), for the cut view. Null for none. */
+  setInside(mesh: { position: Float32Array; index: Uint32Array } | null) {
+    this.insideGeo?.dispose()
+    this.insideGeo = null
+    if (mesh?.index.length) {
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.BufferAttribute(mesh.position, 3))
+      g.setIndex(new THREE.BufferAttribute(mesh.index, 1))
+      g.computeVertexNormals()
+      this.insideGeo = g
+    }
+    this.relearn()
+    this.showPrinted()
+  }
+
+  /**
+   * How far it is from `from` along `dir` to the empty inside, or null when there is none within
+   * `far` mm. Without `dir`: the nearest spot of the inside, and the way there.
+   */
+  insideFrom(from: THREE.Vector3, dir: THREE.Vector3 | null, far: number): { dir: THREE.Vector3; depth: number } | null {
+    if (!this.insideGeo) return null
+    if (dir) {
+      const mesh = new THREE.Mesh(this.insideGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+      const hit = new THREE.Raycaster(from, dir, 0, far).intersectObject(mesh, false)[0]
+      mesh.material.dispose()
+      return hit ? { dir, depth: hit.distance } : null
+    }
+    const p = this.insideGeo.getAttribute('position')
+    let best = far * far
+    let at = -1
+    for (let i = 0; i < p.count; i++) {
+      const d = (p.getX(i) - from.x) ** 2 + (p.getY(i) - from.y) ** 2 + (p.getZ(i) - from.z) ** 2
+      if (d < best) {
+        best = d
+        at = i
+      }
+    }
+    if (at < 0 || best < 1e-6) return null
+    return { dir: new THREE.Vector3().fromBufferAttribute(p, at).sub(from).normalize(), depth: Math.sqrt(best) }
+  }
+
+  /** Holes to be drilled, from `a` (inside) to `b` (outside), drawn as dark openings with a bright rim. */
+  setHoles(list: { a: [number, number, number]; b: [number, number, number]; r: number }[]) {
+    this.wake()
+    for (const o of [...this.holes.children]) this.holes.remove(o)
+    disposeObject(this.holes)
+    const up = new THREE.Vector3(0, 0, 1)
+    for (const h of list) {
+      const a = new THREE.Vector3(...h.a)
+      const b = new THREE.Vector3(...h.b)
+      const out = b.clone().sub(a)
+      const len = out.length()
+      const g = new THREE.Group()
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(h.r, h.r, len, 32).rotateX(Math.PI / 2).translate(0, 0, len / 2), new THREE.MeshBasicMaterial({ color: 0x050608 }))
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(h.r * 1.08, Math.max(0.08, h.r * 0.12), 8, 48).translate(0, 0, len), new THREE.MeshBasicMaterial({ color: new THREE.Color('#3ddcff').multiplyScalar(1.5), toneMapped: false }))
+      g.add(tube, rim)
+      g.quaternion.setFromUnitVectors(up, out.normalize())
+      g.position.copy(a)
+      this.holes.add(g)
+    }
+    this.placeHoles()
+  }
+
+  /** How high the model on show stands above the plate (mm): its lift, with supports on show. */
+  raisedBy() {
+    return this.supportView ? this.supportLift : 0
+  }
+
+  /** Holes are kept where the model stands; with supports on show it is raised. */
+  private placeHoles() {
+    this.holes.position.z = this.supportView ? this.supportShift : 0
+  }
+
+  /**
+   * Builds the model up from the plate, layer by layer, with the cut face showing what is inside.
+   * `step` gets the height (mm). Resolves true at the top, false when stopped.
+   */
+  playPrinted(ms: number, step?: (h: number) => void): Promise<boolean> {
+    this.stopPrinted()
+    const root = this.supportView ?? this.model
+    if (!root) return Promise.resolve(false)
+    root.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(root, true)
+    const top = box.max.z - (this.supportView ? 0 : box.min.z)
+    this.setPrintedTo(0)
+    return new Promise((done) => {
+      this.sweep = { from: performance.now(), ms, top, step, done }
+    })
+  }
+
+  stopPrinted() {
+    const s = this.sweep
+    this.sweep = null
+    s?.done(false)
+  }
+
+  private stepSweep(now: number) {
+    const s = this.sweep
+    if (!s) return
+    const k = Math.min(1, (now - s.from) / s.ms)
+    this.setPrintedTo(k * s.top)
+    s.step?.(k * s.top)
+    if (k < 1) return
+    this.sweep = null
+    s.done(true)
   }
 
   private showPrinted() {
@@ -1199,10 +1331,13 @@ export class Viewer {
       m.needsUpdate = true
     }
     this.printedMats.clear()
+    this.printedRoot = null
     if (h === null || !root) return
+    this.printedRoot = root
     root.updateMatrixWorld(true)
     // The plate: under the supports, or the bottom of a model printed flat on it.
     const plate = this.supportView ? 0 : new THREE.Box3().setFromObject(root, true).min.z
+    this.printedPlate = plate
     this.below.constant = plate + h
     this.above.constant = -(plate + h)
     const cap = new THREE.MeshBasicMaterial({ color: this.accent, side: THREE.BackSide, clippingPlanes: [this.below], polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4, toneMapped: false })
@@ -1226,6 +1361,17 @@ export class Viewer {
         g.add(copy)
       }
     })
+    if (this.insideGeo) {
+      const lift = new THREE.Matrix4().makeTranslation(0, 0, this.supportView ? this.supportShift : 0)
+      const wall = new THREE.MeshStandardMaterial({ color: 0x6d7c8f, roughness: 0.7, metalness: 0, clippingPlanes: [this.below] })
+      for (const mat of [wall, cap, ghost]) {
+        const m = new THREE.Mesh(this.insideGeo, mat)
+        m.matrixAutoUpdate = false
+        m.matrix.copy(lift)
+        m.raycast = () => {}
+        g.add(m)
+      }
+    }
     this.printedView = g
     this.scene.add(g)
   }
@@ -1460,7 +1606,7 @@ export class Viewer {
   }
 
   private attachGizmo() {
-    if (!this.model || !this.target || this.tool === 'select' || this.surfaceTool() || this.preview?.visible || this.supportView) {
+    if (!this.model || !this.target || this.tool === 'select' || this.surfaceTool() || this.preview?.visible || this.supportView || this.printedTo !== null) {
       this.gizmo.detach()
       return
     }
@@ -1505,7 +1651,7 @@ export class Viewer {
   /** Exact (every vertex) unless dragging, where the quick estimate keeps the gizmo smooth. */
   private updateBBox(precise = true) {
     this.wake()
-    if (!this.model || !this.target || !this.showBBox || !this.model.visible) {
+    if (!this.model || !this.target || !this.showBBox || !this.model.visible || (this.printedTo !== null && !this.supportView)) {
       this.bboxHelper.visible = false
       return
     }
@@ -1983,6 +2129,8 @@ export class Viewer {
     this.setIslands(null, null)
     cancelAnimationFrame(this.raf)
     this.disposed = true
+    this.stopPrinted()
+    this.insideGeo?.dispose()
     clearTimeout(this.lightJob)
     for (const { geo } of this.lights.values()) geo.dispose()
     this.lights.clear()

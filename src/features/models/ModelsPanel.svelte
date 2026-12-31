@@ -1,5 +1,9 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte'
+  import Preview3D from './Preview3D.svelte'
+  import { canPreview } from './preview'
+  import type { PreviewMesh } from '../../engine/three/previewMesh.worker'
+  import type { ModelsEntry } from '../../types/ipc'
   import { distinctNames, fmtBytes } from '../../app/format'
   import { addModelToPlate, browseFolder, deleteEntry, isElsewhere, openArchive, sliceModel, crumbs, importDownloads, isFav, models, openFolder, openModel, refresh, setFavsOnly, setModelsOpen, setQuery, showInFolder, shown, toggleFav, up } from './store.svelte'
 
@@ -27,11 +31,35 @@
     if (v === '__pick') void browseFolder()
     else openFolder(v)
   }
+  // The card under the pointer turns in 3D after a moment; the eye opens it bigger.
+  let live = $state('')
+  let wait: ReturnType<typeof setTimeout> | undefined
+  function enter(e: ModelsEntry) {
+    clearTimeout(wait)
+    if (canPreview(e) && !big) wait = setTimeout(() => (live = e.rel), 220)
+  }
+  function away() {
+    clearTimeout(wait)
+    live = ''
+  }
+  let big = $state<{ entry: ModelsEntry; left: number; bottom: number } | null>(null)
+  let facts = $state<PreviewMesh | null>(null)
+  const W = 340
+  function look(e: ModelsEntry, ev: MouseEvent) {
+    const tile = (ev.currentTarget as HTMLElement).closest('.tile')!.getBoundingClientRect()
+    away()
+    facts = null
+    big = { entry: e, left: Math.max(8, Math.min(innerWidth - W - 8, tile.left + tile.width / 2 - W / 2)), bottom: Math.max(8, innerHeight - tile.top + 8) }
+  }
+  const closeBig = () => (big = null)
+  const mm = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(1))
   function onDragStart(e: DragEvent, rel: string) {
     e.dataTransfer?.setData('application/x-boaty-model', rel)
     if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy'
   }
 </script>
+
+<svelte:window onkeydown={(e) => big && e.key === 'Escape' && closeBig()} onpointerdown={(e) => big && !(e.target as Element).closest?.('.big, .look') && closeBig()} />
 
 <div class="mp neon-panel" role="region" aria-label="Models folder">
   <div class="head">
@@ -99,7 +127,8 @@
       </div>
     {/if}
     {#each list as e, i (e.rel)}
-      <div class="tile" class:hl={models.highlight === e.rel} class:busy={models.opening === e.rel}>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="tile" onpointerenter={() => enter(e)} onpointerleave={away} class:hl={models.highlight === e.rel} class:busy={models.opening === e.rel}>
         <button
           class="main"
           draggable={e.kind === 'model'}
@@ -125,6 +154,7 @@
             {:else}
               <Icon name="cube" size={28} />
             {/if}
+            {#if live === e.rel && !big}<Preview3D entry={e} />{/if}
             {#if models.opening === e.rel}<span class="spin"><span class="spinner"></span></span>{/if}
           </span>
           <span class="name">{labels[i] ?? e.name}</span>
@@ -144,6 +174,7 @@
         {/if}
         {#if e.kind === 'model'}
           <span class="acts">
+            {#if canPreview(e)}<button class="act look" title="Look at {e.name} in 3D before adding it" aria-label="Look at {e.name} in 3D" onclick={(ev) => look(e, ev)}><Icon name="eye" size={12} /></button>{/if}
             <button class="act" title="Open {e.name} and go to the slicer" onclick={() => sliceModel(e.rel)}><Icon name="layers" size={11} />Slice</button>
             <button class="act" title="Add {e.name} to the plate of the open model" onclick={() => addModelToPlate(e.rel)}><Icon name="plus" size={11} />Plate</button>
           </span>
@@ -160,6 +191,24 @@
     {/each}
   </div>
 </div>
+
+{#if big}
+  <div class="big neon-panel" role="dialog" aria-label="{big.entry.name} in 3D" style:left="{big.left}px" style:bottom="{big.bottom}px" style:width="{W}px">
+    <div class="big-head">
+      <b title={big.entry.name}>{big.entry.name}</b>
+      <button class="icon-btn" title="Close" aria-label="Close preview" onclick={closeBig}><Icon name="close" size={14} /></button>
+    </div>
+    <div class="stage">{#key big.entry.rel}<Preview3D entry={big.entry} controls onready={(m) => (facts = m)} />{/key}</div>
+    <p class="facts mono">
+      {#if facts}{mm(facts.size[0])} × {mm(facts.size[1])} × {mm(facts.size[2])} mm · {facts.triangles.toLocaleString()} triangles{:else}Reading {fmtBytes(big.entry.size)}…{/if}
+    </p>
+    <p class="tip">Drag to spin, scroll to zoom</p>
+    <div class="big-acts">
+      <button class="ghost" onclick={() => { const r = big!.entry.rel; closeBig(); void openModel(r) }}>Open</button>
+      <button class="add" onclick={() => { const r = big!.entry.rel; closeBig(); void addModelToPlate(r) }}><Icon name="plus" size={13} />Add to plate</button>
+    </div>
+  </div>
+{/if}
 
 <style>
   .mp {
@@ -427,6 +476,68 @@
     font: inherit;
     font-size: 10px;
     cursor: pointer;
+  }
+  .act.look {
+    flex: none;
+    width: 24px;
+  }
+  .big {
+    position: fixed;
+    z-index: 60;
+    padding: 10px;
+    background: var(--panel, #101216);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  }
+  .big-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-size: 13px;
+  }
+  .big-head b {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .stage {
+    position: relative;
+    height: 280px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .facts {
+    margin: 8px 0 0;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .tip {
+    margin: 2px 0 8px;
+    font-size: 11px;
+    color: var(--faint);
+  }
+  .big-acts {
+    display: flex;
+    gap: 8px;
+  }
+  .big-acts button {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 30px;
+    border-radius: 6px;
+    font-size: 12px;
+  }
+  .add {
+    border: 1px solid var(--accent);
+    background: rgba(var(--accent-rgb), 0.12);
+    color: var(--accent);
+    font-weight: 600;
   }
   .act:hover {
     background: rgba(var(--accent-rgb), 0.18);

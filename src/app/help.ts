@@ -141,6 +141,8 @@ const RESIN: Record<string, Help> = {
     wrong: 'Without drain holes, resin trapped inside can crack the print weeks later. Use at least two holes so air can get in.',
   },
   'Lattice cell': { what: 'Size of the cells of the support lattice inside a hollow model.' },
+  Precision: { what: 'How closely the hollow inside follows the outside.', up: 'Fine keeps the walls most even, for thin walls and small models.', down: 'Coarse is quicker on big plain models.' },
+  'Solid base': { what: 'How much of the bottom of a hollowed model stays solid. 0 hollows all of it.' },
   Strut: { what: 'Thickness of the bars of the inner lattice.' },
 
   // ---- Supports

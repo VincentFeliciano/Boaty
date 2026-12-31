@@ -5,13 +5,14 @@ import { measureResin as fastMeasure, rankResin as fastRank } from './orientFast
 import { useCore } from './geo'
 import { checkEngine } from '../engineCheck'
 import { measureResin, rankResin, type OrientJob, type ResinOrient } from './orient'
-import type { HollowSettings, ResinOutput } from './slice'
+import { insideMesh, lowSpots, type InsideGrid, type InsideMesh } from './inside'
+import { sliceResin, type HollowSettings, type ResinOutput } from './slice'
 import { planVents, type Vec, type Vent } from './vents'
 import type { SupportSettings } from './supports'
 
 export interface ResinWorkerJob {
   /** 'test' builds the exposure test print instead of slicing a model. */
-  kind?: 'slice' | 'check' | 'test' | 'orient' | 'vents' | 'supports'
+  kind?: 'slice' | 'check' | 'test' | 'orient' | 'vents' | 'supports' | 'hollow'
   /** For 'orient': what to aim for and with which triangles. */
   orient?: OrientJob
   /** Binary STL of the model as placed in the workspace (not used for the test print). */
@@ -25,7 +26,7 @@ export interface ResinWorkerJob {
   /** Drain holes to drill (model coordinates). */
   vents?: Vent[]
   /** For 'vents': a spot inside each hollow to drain (model coordinates), and the hole radius. */
-  drain?: { at: Vec[]; r: number; lift?: number }
+  drain?: { at: Vec[]; r: number; lift?: number; onPlate?: boolean }
   hollow?: HollowSettings
   /** Use the Blood engine (geo.ts). */
   fast?: boolean
@@ -49,6 +50,21 @@ export interface SupportsResult {
   islandFixes: number
   ready: ReadySupports
   took: Took
+}
+
+/** The inside of the model as it will be hollowed, before slicing. */
+export interface InsideResult {
+  mesh: InsideMesh | null
+  /** Its layers, for pictures. */
+  grid: InsideGrid | null
+  /** The lowest spot of each pocket, for air holes. */
+  lows: Vec[]
+  savedMm3: number
+  /** The whole model, solid. */
+  solidMm3: number
+  holes: number
+  blocked: number
+  height: number
 }
 
 export interface OrientResult {
@@ -115,10 +131,23 @@ function run(job: ResinWorkerJob) {
         for (let i = 2; i < tri.length; i += 3) z0 = Math.min(z0, tri[i]!)
         up = job.drain.lift - z0
       }
-      self.postMessage({ result: planVents(tri, job.drain.at.map(([x, y, z]) => [x, y, z - up]), job.drain.r) })
+      self.postMessage({ result: planVents(tri, job.drain.at.map(([x, y, z]) => [x, y, z - up]), job.drain.r, job.drain.onPlate) })
       return
     }
     let last = 0
+    if (job.kind === 'hollow' && job.hollow) {
+      // Thicker layers than the print's show the same inside, sooner.
+      const layerHeight = Math.max(job.settings.layerHeight, Math.min(0.15, job.hollow.wall / 8))
+      const out = sliceResin({ positions: stlTriangles(job.stl), printer: job.printer, settings: { ...job.settings, layerHeight }, softwareVersion: '', hollow: job.hollow, hollowOnly: true, fast: job.fast }, (done) => {
+        if (done - last >= 0.004) self.postMessage({ progress: Math.min(0.95, (last = done) / 0.3) })
+      })
+      const mesh = out.inside!.grid ? insideMesh(out.inside!.grid) : null
+      const lows = out.inside!.grid ? lowSpots(out.inside!.grid) : []
+      const grid = out.inside!.grid
+      const result: InsideResult = { mesh, grid, lows, savedMm3: out.hollow?.savedMm3 ?? 0, solidMm3: out.inside!.solidMm3, holes: out.hollow?.holes ?? 0, blocked: out.hollow?.blocked ?? 0, height: out.size.z }
+      self.postMessage({ result }, { transfer: mesh ? [mesh.position.buffer as ArrayBuffer, mesh.index.buffer as ArrayBuffer, grid!.inner.buffer as ArrayBuffer, grid!.whole.buffer as ArrayBuffer] : [] })
+      return
+    }
     if (job.kind === 'supports' && job.supports) {
       const t0 = performance.now()
       const { gen, fixes, extra } = supportsWithoutIslands(stlTriangles(job.stl), job.supports, job.settings.layerHeight, job.settings, (done) => {

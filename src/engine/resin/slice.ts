@@ -1,6 +1,7 @@
 // Resin slicer: cuts a triangle mesh into layers and rasterises each layer straight into the
 // printer's run-length encoding, a row at a time, so a 12K layer never exists as a full bitmap.
 
+import { insideVolume, type InsideGrid } from './inside.ts'
 import { gooHeader, GOO_ENDING, LayerEncoder, layerRecord, type HeaderInfo } from './goo.ts'
 import { estimateSeconds, layerExposure, type ResinPrinter, type ResinSettings } from './printers.ts'
 import { liftSpeedFor, plainPull, sections } from './loads.ts'
@@ -19,6 +20,8 @@ export interface ResinJob {
   bigPreview?: Uint8ClampedArray
   /** Leave the inside empty, keeping walls this thick, with drain holes. */
   hollow?: HollowSettings
+  /** Only work out the inside, to show it: no layers are cut. */
+  hollowOnly?: boolean
   /** Look for suction cups and trapped resin. */
   cups?: boolean
   /** Drain holes to drill, in the coordinates of `positions`. */
@@ -38,7 +41,7 @@ export interface ResinCupAt extends ResinCup {
 
 export interface HollowSettings {
   /** Fill the hollow with a self-supporting lattice: one strut this thick every `infillCell` mm. */
-  infill?: 'none' | 'lattice'
+  infill?: 'none' | 'lattice' | 'posts'
   infillCell?: number
   infillBar?: number
   /** Wall thickness (mm); 0 = solid. */
@@ -49,6 +52,14 @@ export interface HollowSettings {
   /** Drain hole diameter (mm) and how many (1 or 2). */
   diameter: number
   holes: number
+  /** How closely the inside follows the outside: smaller steps take longer. */
+  detail?: 'coarse' | 'normal' | 'fine'
+  /** Keep this much at the bottom of the model solid (mm). */
+  solidBase?: number
+  /** How high the model stands above the plate (mm), on its supports. */
+  base?: number
+  /** The model will be raised on supports, so holes through its floor open. */
+  raised?: boolean
   /** Put the drain holes here (x, y in the model's coordinates) instead of choosing. */
   at?: [number, number][]
 }
@@ -63,10 +74,14 @@ interface HollowPlan {
   words: number
   /** Per layer, the cells left unlit (cavity and drain holes); null when nothing is thick enough to hollow. */
   inner: Uint32Array | null
+  /** For showing: the cells of the model before hollowing. */
+  whole: Uint32Array | null
   holes: number
   blocked: number
   rawLit: number
   centres: [number, number][]
+  /** Height of a layer, mm. */
+  h: number
   /** Drain holes as exact circles in pixel space, cut from layer `from` to `to`. */
   drills: { c: number; r: number; rx: number; ry: number; from: number; to: number }[]
 }
@@ -114,6 +129,8 @@ export interface ResinOutput {
   areas: number[]
   /** When hollowed: resin saved (mm³), drain holes made, and holes that had nowhere to open. */
   hollow?: { savedMm3: number; holes: number; blocked: number; cavity: boolean; centres: [number, number][] }
+  /** With `hollowOnly`: the empty inside, and the whole model's volume (mm³). */
+  inside?: { grid: InsideGrid | null; solidMm3: number }
 }
 
 export class ResinFitError extends Error {}
@@ -313,8 +330,10 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
     // Cell size: fine enough for the wall, coarse enough to keep the plan in memory.
     const area = (c1 - c0) * pxW * (r1 - r0) * pxH
     const top = opt.wallTop && opt.wallTop > 0 ? opt.wallTop : opt.wall
-    const wallAt = (l: number) => opt.wall + (top - opt.wall) * (layers > 1 ? l / (layers - 1) : 0)
-    const cell = Math.max(Math.min(opt.wall / 6, top / 6, 0.3), pxW, pxH, Math.sqrt((area * layers) / 120e6))
+    const foot = Math.max(0, opt.base ?? 0) / h
+    const wallAt = (l: number) => opt.wall + (top - opt.wall) * Math.max(0, Math.min(1, layers - 1 > foot ? (l - foot) / (layers - 1 - foot) : 0))
+    const [parts, coarsest] = opt.detail === 'fine' ? [9, 0.2] : opt.detail === 'coarse' ? [3, 0.6] : [6, 0.3]
+    const cell = Math.max(Math.min(opt.wall / parts, top / parts, coarsest), pxW, pxH, Math.sqrt((area * layers) / 120e6))
     const kx = Math.max(1, Math.round(cell / pxW))
     const ky = Math.max(1, Math.round(cell / pxH))
     const nx = Math.ceil((c1 - c0) / kx)
@@ -323,6 +342,7 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
     const words = Math.ceil(n / 32)
     const full = new Uint32Array(words * layers)
     const eroded = new Uint32Array(words * layers)
+    const whole = job.hollowOnly ? new Uint32Array(words * layers) : null
     const count = new Uint32Array(n)
     const need = kx * ky
     const ok = new Uint8Array(n)
@@ -352,6 +372,7 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
       for (let i = 0; i < n; i++) ok[i] = count[i] === need ? 1 : 0
       const o = l * words
       for (let i = 0; i < n; i++) if (ok[i]) full[o + (i >> 5)]! |= 1 << (i & 31)
+      if (whole) for (let i = 0; i < n; i++) if (count[i]! * 2 >= need) whole[o + (i >> 5)]! |= 1 << (i & 31)
       // Shrink in x, then y: a cell stays when every cell within the wall distance is solid.
       for (let y = 0; y < ny; y++) {
         let bad = 0
@@ -383,6 +404,7 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
     for (let l = 1; l < layers - 1; l++) {
       const rz = Math.max(1, Math.round(wallAt(l) / h))
       if (l < rz || l >= layers - rz) continue
+      if (opt.solidBase && l < foot + opt.solidBase / h) continue
       for (let w = 0; w < words; w++) {
         let v = 0xffffffff
         for (let j = l - rz; j <= l + rz && v; j++) v &= eroded[j * words + w]!
@@ -392,7 +414,7 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
         }
       }
     }
-    if (!any) return { c0, r0, kx, ky, nx, ny, words, inner: null, holes: 0, blocked: 0, rawLit, centres: [], drills: [] }
+    if (!any) return { c0, r0, kx, ky, nx, ny, words, inner: null, whole, holes: 0, blocked: 0, rawLit, centres: [], drills: [], h }
     // Drain holes: straight down from the lowest part of the cavity, through the floor, into the open.
     let holes = 0
     let blocked = 0
@@ -428,7 +450,7 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
         picks.push({ c: first, top: low })
         if (opt.holes > 1 && dist(second, first % nx, Math.floor(first / nx)) > opt.diameter * 3) picks.push({ c: second, top: low })
       }
-      const maxDepth = Math.ceil((Math.max(opt.wall, top) * 3 + 2) / h)
+      const maxDepth = Math.ceil((Math.max(opt.wall, top, opt.solidBase ?? 0) * 3 + 2) / h)
       const isFull = (l: number, i: number) => (full[l * words + (i >> 5)]! & (1 << (i & 31))) !== 0
       for (const { c, top } of picks) {
         const hx = c % nx
@@ -440,6 +462,8 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
             break
           }
         }
+        // Shown before supports are there: the floor opens once the model stands on them.
+        if (open < 0 && opt.raised && top <= maxDepth) open = 0
         if (open < 0) {
           blocked++
           continue
@@ -453,6 +477,24 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
         centres.push([wx, wy])
         // Cut as an exact circle per pixel row in the real pass: a cell-sized edge leaves crumbs.
         drills.push({ c: pc, r: pRow, rx: rr / pxW, ry: rr / pxH, from: open, to: top })
+      }
+    }
+    if (opt.infill === 'posts') {
+      // Upright posts on a square grid, standing on the floor of the hollow.
+      const a = Math.max(2, Math.min(30, opt.infillCell ?? 6))
+      const half = Math.max(0.4, Math.min(3, opt.infillBar ?? 1)) / 2 / a
+      const off = (v: number) => v - Math.round(v)
+      const clear = opt.diameter / 2 / a + half
+      for (let y = 0; y < ny; y++) {
+        const py = (y * ky * pxH) / a
+        for (let x = 0; x < nx; x++) {
+          const px = (x * kx * pxW) / a
+          if (Math.hypot(off(px), off(py)) >= half) continue
+          // Never over a drain hole.
+          if (drills.some((d) => Math.hypot(Math.round(px) - ((d.c - c0) * pxW) / a, Math.round(py) - ((d.r - r0) * pxH) / a) < clear)) continue
+          const i = y * nx + x
+          for (let l = 0; l < layers; l++) inner[l * words + (i >> 5)]! &= ~(1 << (i & 31))
+        }
       }
     }
     if (opt.infill === 'lattice') {
@@ -476,7 +518,30 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
         }
       }
     }
-    return { c0, r0, kx, ky, nx, ny, words, inner, holes, blocked, rawLit, centres, drills }
+    return { c0, r0, kx, ky, nx, ny, words, inner, whole, holes, blocked, rawLit, centres, drills, h }
+  }
+  if (job.hollowOnly) {
+    let grid: InsideGrid | null = null
+    if (hollow?.inner) {
+      const { inner, c0, r0, kx, ky, nx, ny, words, drills } = hollow
+      for (const d of drills) {
+        for (let y = 0; y < ny; y++) {
+          for (let x = 0; x < nx; x++) {
+            if (((c0 + (x + 0.5) * kx - d.c) / d.rx) ** 2 + ((r0 + (y + 0.5) * ky - d.r) / d.ry) ** 2 > 1) continue
+            const i = y * nx + x
+            for (let l = d.from; l < d.to; l++) inner[l * words + (i >> 5)]! |= 1 << (i & 31)
+          }
+        }
+      }
+      const x0 = c0 + 0.5 * kx
+      grid = { nx, ny, layers: layerCount, words, inner, whole: hollow.whole!, origin: [(s.mirror ? pr.resX - x0 : x0) * pxW - pr.sizeX / 2 + cx, pr.sizeY / 2 - (r0 + 0.5 * ky) * pxH + cy, minZ + h / 2], step: [(s.mirror ? -1 : 1) * kx * pxW, -ky * pxH, h] }
+    }
+    const solidMm3 = (hollow?.rawLit ?? 0) * pxW * pxH * h
+    return {
+      parts: [], origin: { cx, cy, minZ }, layers: layerCount, printSeconds: 0, volumeMm3: 0, weightG: 0, bytes: 0, size: { x: maxX - minX, y: maxY - minY, z: maxZ - minZ }, islands: [], islandCount: 0, cups: [], areas: [],
+      hollow: hollow ? { savedMm3: grid ? insideVolume(grid) : 0, holes: hollow.holes, blocked: hollow.blocked, cavity: !!hollow.inner, centres: hollow.centres } : undefined,
+      inside: { grid, solidMm3 },
+    }
   }
 
   const raster = makeRaster()

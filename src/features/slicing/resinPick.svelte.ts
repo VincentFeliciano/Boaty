@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import type { SurfaceHit } from '../../engine/three/viewer'
 import { getViewer, onModelChange, setTool, ws } from '../workspace/store.svelte'
 import { clearResult, resin, toggleSupportView } from './resin.svelte'
+import { onHolePick } from './hollow.svelte'
 import { drill } from '../model-editor/drill.svelte'
 
 export type PickKind = 'support' | 'drain' | 'block' | 'paint' | 'rub'
@@ -17,7 +18,6 @@ interface Spot {
 }
 interface Points {
   supports: Spot[]
-  drains: Spot[]
   blocks: Spot[]
   only: boolean
 }
@@ -27,7 +27,6 @@ export const pick = $state({
   /** For the model these were placed on (world coordinates as it stands now). */
   modelId: null as string | null,
   supports: [] as Spot[],
-  drains: [] as Spot[],
   /** Spots kept free of automatic supports. */
   blocks: [] as Spot[],
   /** `supports` is the whole set: none are added automatically (besides clearing islands). */
@@ -39,11 +38,11 @@ export const pick = $state({
   undo: 0,
 })
 
-const COLORS = { support: '#3ee08f', drain: '#3ddcff', block: '#ff4d5e' }
+const COLORS = { support: '#3ee08f', block: '#ff4d5e' }
 
 /** Earlier sets of points, for Undo. */
 let past: Points[] = []
-const now = (): Points => ({ supports: $state.snapshot(pick.supports), drains: $state.snapshot(pick.drains), blocks: $state.snapshot(pick.blocks), only: pick.only })
+const now = (): Points => ({ supports: $state.snapshot(pick.supports), blocks: $state.snapshot(pick.blocks), only: pick.only })
 function remember() {
   past.push(now())
   if (past.length > 60) past.shift()
@@ -59,7 +58,6 @@ export function movePicks(by: THREE.Matrix4) {
   const v = new THREE.Vector3()
   const go = (list: Spot[]) => list.map((q) => ({ ...q, ...(({ x, y, z }) => ({ x, y, z }))(v.set(q.x, q.y, q.z).applyMatrix4(by)) }))
   pick.supports = go(pick.supports)
-  pick.drains = go(pick.drains)
   pick.blocks = go(pick.blocks)
   forget()
 }
@@ -82,7 +80,6 @@ function changed() {
 function drop() {
   pick.supports = []
   pick.blocks = []
-  pick.drains = []
   pick.only = false
   forget()
 }
@@ -94,7 +91,7 @@ function watch() {
   // Points belong to their model: switching to another drops them. When it moves they go with it.
   onModelChange((change) => {
     if (change !== 'switch') return draw()
-    if (!pick.supports.length && !pick.drains.length && !pick.blocks.length && !pick.only) return
+    if (!pick.supports.length && !pick.blocks.length && !pick.only) return
     drop()
     draw()
   })
@@ -102,8 +99,8 @@ function watch() {
 
 /** Hand-placed points for the active model, for slicing. */
 export function manualPoints() {
-  if (pick.modelId !== ws.activeId) return { supports: [], drains: [], blocks: [], only: false }
-  return { supports: $state.snapshot(pick.supports), drains: $state.snapshot(pick.drains), blocks: pick.blocks.map((b) => ({ ...$state.snapshot(b), r: pick.blockR })), only: pick.only }
+  if (pick.modelId !== ws.activeId) return { supports: [], blocks: [], only: false }
+  return { supports: $state.snapshot(pick.supports), blocks: pick.blocks.map((b) => ({ ...$state.snapshot(b), r: pick.blockR })), only: pick.only }
 }
 
 export function startPick(kind: PickKind) {
@@ -165,8 +162,9 @@ const soon = () => {
 export function onResinPick(kind: 'down' | 'move' | 'up' | 'hover', hit: SurfaceHit | null) {
   const v = getViewer()
   if (!v || !pick.kind) return
+  if (pick.kind === 'drain') return onHolePick(kind, hit)
   const wide = pick.kind === 'block' || pick.kind === 'paint' || pick.kind === 'rub'
-  v.setBrush(hit, pick.kind === 'drain' ? 1.5 : wide ? pick.blockR : 0.6)
+  v.setBrush(hit, wide ? pick.blockR : 0.6)
   const p: Spot | null = hit ? { x: hit.point.x, y: hit.point.y, z: hit.point.z } : null
   if (kind === 'up') {
     // A click on a ring without dragging leaves it be: only rubbing out removes supports.
@@ -194,8 +192,8 @@ export function onResinPick(kind: 'down' | 'move' | 'up' | 'hover', hit: Surface
     brush(p)
     return
   }
-  const list = pick.kind === 'support' ? pick.supports : pick.kind === 'block' ? pick.blocks : pick.drains
-  const reach = pick.kind === 'drain' ? 1.5 : 0.8
+  const list = pick.kind === 'support' ? pick.supports : pick.blocks
+  const reach = 0.8
   let near = -1
   list.forEach((q, i) => {
     if (gap(q, p) < reach && (near < 0 || gap(q, p) < gap(list[near]!, p))) near = i
@@ -206,8 +204,7 @@ export function onResinPick(kind: 'down' | 'move' | 'up' | 'hover', hit: Surface
   }
   if (near >= 0) list.splice(near, 1)
   else if (pick.kind === 'support') pick.supports.push({ ...p, k: pick.size })
-  else if (pick.kind === 'block') pick.blocks.push(p)
-  else if (pick.drains.length < 4) pick.drains.push(p)
+  else pick.blocks.push(p)
   changed()
 }
 
@@ -231,18 +228,16 @@ function brush(p: Spot) {
   soon()
 }
 
-export function clearPicks(kind: 'support' | 'drain' | 'block') {
+export function clearPicks(kind: 'support' | 'block') {
   remember()
   if (kind === 'support') pick.supports = []
-  else if (kind === 'block') pick.blocks = []
-  else pick.drains = []
+  else pick.blocks = []
   changed()
 }
 
 export function draw() {
   getViewer()?.setPins([
     ...pick.supports.map((p) => ({ x: p.x, y: p.y, z: p.z, color: (p.k ?? 1) > 1.2 ? '#f0b429' : (p.k ?? 1) < 0.9 ? '#9be7ff' : COLORS.support })),
-    ...pick.drains.map((p) => ({ ...p, color: COLORS.drain, big: true })),
     ...pick.blocks.map((p) => ({ ...p, color: COLORS.block, big: true })),
   ])
 }

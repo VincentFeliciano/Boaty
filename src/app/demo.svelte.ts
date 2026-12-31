@@ -923,8 +923,6 @@ Shape {
         setResinSetting('blur', 1)
         startPick('support')
         pick.supports.push({ x: 0, y: 0, z: 4 }, { x: 5, y: 5, z: 6 })
-        startPick('drain')
-        pick.drains.push({ x: 0, y: 0, z: 10 })
         drawPicks()
         stopPick()
       }
