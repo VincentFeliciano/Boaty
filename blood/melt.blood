@@ -1,0 +1,633 @@
+/// Melting strands into one smooth skin, as `meltStrands` in `organic.ts`, and cutting a model into
+/// slabs, as `sections` in `loads.ts`.
+namespace geo
+
+const SIDE: u64 = 16
+const CUBE: u64 = 4096
+/// Added to grid numbers so they are never below zero; a multiple of 16.
+const BIAS: i64 = 1048576
+
+/// `smoothExp` of organic.ts.
+pub fn smooth_exp(x: f64) -> f64 {
+    let k = (x * 1.4426950408889634 + 0.5).floor()
+    let r = x - k * 0.6931471805599453
+    let p = 1.0 + r * (1.0 + r * (0.5 + r * (0.16666666666666666 + r * (0.041666666666666664 + r * (0.008333333333333333 + r * (0.001388888888888889 + r * (0.0001984126984126984 + r * 0.0000248015873015873)))))))
+    while k > 0.0 {
+        p = p * 2.0
+        k -= 1.0
+    }
+    while k < 0.0 {
+        p = p * 0.5
+        k += 1.0
+    }
+    p
+}
+
+/// `smoothLog` of organic.ts, for numbers above 0.
+pub fn smooth_log(v: f64) -> f64 {
+    let f = v
+    let e: f64 = 0.0
+    while f > 1.4142135623730951 {
+        f = f * 0.5
+        e += 1.0
+    }
+    while f < 0.7071067811865476 {
+        f = f * 2.0
+        e -= 1.0
+    }
+    let s = (f - 1.0) / (f + 1.0)
+    let z = s * s
+    e * 0.6931471805599453 + 2.0 * s * (1.0 + z * (0.3333333333333333 + z * (0.2 + z * (0.14285714285714285 + z * (0.1111111111111111 + z * 0.09090909090909091)))))
+}
+
+@inline
+fn block_no(map: [i32], g: [i32], i: u64, j: u64, k: u64) -> i32 {
+    map[((k >> 4) - g[2].to_u64()) * g[3].to_u64() * g[4].to_u64() + ((j >> 4) - g[1].to_u64()) * g[3].to_u64() + (i >> 4) - g[0].to_u64()]
+}
+
+/// Most blocks the strands can need: marks each one a piece's box reaches in `map`.
+/// `beads` are x, y, z and radius; `first` where each strand starts; `soft` its blend. `g`: the
+/// lowest block each way (from BIAS) and how many blocks; `v` the grid's step.
+pub fn melt_room(beads: [f64], first: [i32], soft: [f64], g: [i32], v: f64, mut map: [i32]) -> u64 {
+    for i in 0..map.len() { map[i] = -1 }
+    let n: u64 = 0
+    for s in 0..soft.len() {
+        for q in (first[s].to_u64() + 1)..first[s + 1].to_u64() {
+            let o = q * 4
+            let w = std.num.max(beads[o - 1], beads[o + 3]) + soft[s] * 4.1
+            let lo: [u64; 3] = [0, 0, 0]
+            let hi: [u64; 3] = [0, 0, 0]
+            for c in 0..3u64 {
+                lo[c] = (((std.num.min(beads[o - 4 + c], beads[o + c]) - w) / v).ceil().to_i64() + BIAS).to_u64() >> 4
+                hi[c] = (((std.num.max(beads[o - 4 + c], beads[o + c]) + w) / v).floor().to_i64() + BIAS).to_u64() >> 4
+            }
+            for z in lo[2]..(hi[2] + 1) {
+                for y in lo[1]..(hi[1] + 1) {
+                    for x in lo[0]..(hi[0] + 1) {
+                        let at = ((z - g[2].to_u64()) * g[4].to_u64() + y - g[1].to_u64()) * g[3].to_u64() + x - g[0].to_u64()
+                        if map[at] < 0 {
+                            map[at] = 0
+                            n += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    n
+}
+
+/// Fills the field: `sum` and `cur` a cube per block, `where_` each block's place. Returns the blocks.
+pub fn melt_field(beads: [f64], first: [i32], soft: [f64], g: [i32], v: f64, mut map: [i32], mut sum: [f32], mut cur: [f32], mut place: [i32], mut used: [i32]) -> u64 {
+    for i in 0..map.len() { map[i] = -1 }
+    for i in 0..sum.len() {
+        sum[i] = 0.0
+        cur[i] = 1.0e30
+    }
+    for i in 0..used.len() { used[i] = 0 }
+    let n: u64 = 0
+    let w = g[3].to_u64()
+    for s in 0..soft.len() {
+        let reach = soft[s] * 4.1
+        for q in (first[s].to_u64() + 1)..first[s + 1].to_u64() {
+            let o = q * 4
+            let ax = beads[o - 4]
+            let ay = beads[o - 3]
+            let az = beads[o - 2]
+            let ar = beads[o - 1]
+            let bx = beads[o]
+            let by = beads[o + 1]
+            let bz = beads[o + 2]
+            let br = beads[o + 3]
+            let dx = bx - ax
+            let dy = by - ay
+            let dz = bz - az
+            let ll = dx * dx + dy * dy + dz * dz
+            if ll == 0.0 { ll = 0.000000001 }
+            let far = std.num.max(ar, br) + reach
+            let x0 = ((std.num.min(ax, bx) - far) / v).ceil().to_i64()
+            let x1 = ((std.num.max(ax, bx) + far) / v).floor().to_i64()
+            let y0 = ((std.num.min(ay, by) - far) / v).ceil().to_i64()
+            let y1 = ((std.num.max(ay, by) + far) / v).floor().to_i64()
+            let k = ((std.num.min(az, bz) - far) / v).ceil().to_i64()
+            let z1 = ((std.num.max(az, bz) + far) / v).floor().to_i64()
+            while k <= z1 {
+                let pz = k.to_f64() * v - az
+                let ku = (k + BIAS).to_u64()
+                let j = y0
+                while j <= y1 {
+                    let py = j.to_f64() * v - ay
+                    let ju = (j + BIAS).to_u64()
+                    let row = (((ku >> 4) - g[2].to_u64()) * g[4].to_u64() + (ju >> 4) - g[1].to_u64()) * w
+                    let inrow = ((ku & 15) << 8) | ((ju & 15) << 4)
+                    let i = x0
+                    while i <= x1 {
+                        let px = i.to_f64() * v - ax
+                        let t = std.num.max(0.0, std.num.min(1.0, (px * dx + py * dy + pz * dz) / ll))
+                        let qx = px - dx * t
+                        let qy = py - dy * t
+                        let qz = pz - dz * t
+                        let d = (qx * qx + qy * qy + qz * qz).sqrt() - (ar + (br - ar) * t)
+                        if d <= reach {
+                            let iu = (i + BIAS).to_u64()
+                            let at = row + (iu >> 4) - g[0].to_u64()
+                            if map[at] < 0 {
+                                map[at] = n.to_i32()
+                                place[n * 3] = (iu >> 4).to_i32()
+                                place[n * 3 + 1] = (ju >> 4).to_i32()
+                                place[n * 3 + 2] = (ku >> 4).to_i32()
+                                n += 1
+                            }
+                            let b = map[at].to_u64()
+                            used[b] = 1
+                            let c = b * CUBE + (inrow | (iu & 15))
+                            if d < cur[c].to_f64() { cur[c] = d.to_f32() }
+                        }
+                        i += 1
+                    }
+                    j += 1
+                }
+                k += 1
+            }
+        }
+        for b in 0..n {
+            if used[b] == 1 {
+                used[b] = 0
+                for c in (b * CUBE)..((b + 1) * CUBE) {
+                    let d = cur[c].to_f64()
+                    if d < 1.0e29 {
+                        sum[c] = (sum[c].to_f64() + smooth_exp(-d / soft[s])).to_f32()
+                        cur[c] = 1.0e30
+                    }
+                }
+            }
+        }
+    }
+    n
+}
+
+/// Takes off lumps that would start in mid-air, layer by layer. `here`, `below` are a byte per
+/// column of the grid, `hl`, `bl` and `part` lists as long. `from` is the first layer over the floor.
+pub fn melt_trim(g: [i32], map: [i32], mut sum: [f32], from: i32, mut here: [u8], mut below: [u8], mut hl: [i32], mut bl: [i32], mut part: [i32]) {
+    let nx = g[3].to_u64()
+    let ny = g[4].to_u64()
+    let w = nx * SIDE
+    for i in 0..here.len() {
+        here[i] = 0
+        below[i] = 0
+    }
+    let first = (from.to_i64() + BIAS).to_u64()
+    let k = std.num.max(first, g[2].to_u64() * SIDE)
+    let top = (g[2] + g[5]).to_u64() * SIDE
+    let bn: u64 = 0
+    while k < top {
+        let hn: u64 = 0
+        let level = (k >> 4) - g[2].to_u64()
+        for by in 0..ny {
+            for bx in 0..nx {
+                let b = map[(level * ny + by) * nx + bx]
+                if b >= 0 {
+                    let o = b.to_u64() * CUBE + ((k & 15) << 8)
+                    for q in 0..256u64 {
+                        if sum[o + q] >= 1.0 {
+                            let c = (by * SIDE + (q >> 4)) * w + bx * SIDE + (q & 15)
+                            here[c] = 1
+                            hl[hn] = c.to_i32()
+                            hn += 1
+                        }
+                    }
+                }
+            }
+        }
+        if k > first {
+            for q in 0..hn {
+                let s = hl[q].to_u64()
+                if here[s] == 1 {
+                    let m: u64 = 1
+                    let held = false
+                    part[0] = s.to_i32()
+                    here[s] = 2
+                    let t: u64 = 0
+                    while t < m {
+                        let c = part[t].to_u64()
+                        t += 1
+                        if below[c] != 0 { held = true }
+                        let side: [u64; 4] = [c + w, c - w, c + 1, c - 1]
+                        for e in 0..4u64 {
+                            if here[side[e]] == 1 {
+                                here[side[e]] = 2
+                                part[m] = side[e].to_i32()
+                                m += 1
+                            }
+                        }
+                    }
+                    if !held {
+                        for t2 in 0..m {
+                            let c = part[t2].to_u64()
+                            here[c] = 0
+                            let x = c % w
+                            let y = c / w
+                            let b = map[(level * ny + (y >> 4)) * nx + (x >> 4)].to_u64()
+                            sum[b * CUBE + (((k & 15) << 8) | ((y & 15) << 4) | (x & 15))] = 0.0
+                        }
+                    }
+                }
+            }
+            // What reaches out sideways past the layer below starts level.
+            for q in 0..hn {
+                let c = hl[q].to_u64()
+                if here[c] != 0 && below[c] == 0 {
+                    if below[c + w] == 0 && below[c - w] == 0 && below[c + 1] == 0 && below[c - 1] == 0 && below[c + w + 1] == 0 && below[c + w - 1] == 0 && below[c - w + 1] == 0 && below[c - w - 1] == 0 {
+                        let x = c % w
+                        let y = c / w
+                        let z = k - 1
+                        if (z >> 4) >= g[2].to_u64() {
+                            let b = map[(((z >> 4) - g[2].to_u64()) * ny + (y >> 4)) * nx + (x >> 4)]
+                            if b >= 0 { sum[b.to_u64() * CUBE + (((z & 15) << 8) | ((y & 15) << 4) | (x & 15))] = 0.0 }
+                        }
+                    }
+                }
+            }
+        }
+        for q in 0..bn { below[bl[q].to_u64()] = 0 }
+        bn = 0
+        for q in 0..hn {
+            let c = hl[q].to_u64()
+            if here[c] != 0 {
+                below[c] = 1
+                bl[bn] = c.to_i32()
+                bn += 1
+            }
+            here[c] = 0
+        }
+        k += 1
+    }
+}
+
+/// The field at a grid point (from BIAS).
+@inline
+fn lit_sum(g: [i32], map: [i32], sum: [f32], i: u64, j: u64, k: u64) -> f64 {
+    let b = block_no(map, g, i, j, k)
+    if b < 0 { 0.0 } else { sum[b.to_u64() * CUBE + (((k & 15) << 8) | ((j & 15) << 4) | (i & 15))].to_f64() }
+}
+
+@inline
+fn height(k: u64, v: f64, floor: f64) -> f64 { (k.to_i64() - BIAS).to_f64() * v - floor }
+
+@inline
+fn is_in(g: [i32], map: [i32], sum: [f32], i: u64, j: u64, k: u64, v: f64, floor: f64) -> bool {
+    lit_sum(g, map, sum, i, j, k) > 1.0 && height(k, v, floor) > 0.0
+}
+
+/// How many grid edges the skin crosses, in `blocks` blocks.
+pub fn melt_count(g: [i32], map: [i32], sum: [f32], place: [i32], blocks: u32, v: f64, floor: f64) -> u64 {
+    let n: u64 = 0
+    for b in 0..blocks.to_u64() {
+        for o in 0..CUBE {
+            let i = place[b * 3].to_u64() * SIDE + (o & 15)
+            let j = place[b * 3 + 1].to_u64() * SIDE + ((o >> 4) & 15)
+            let k = place[b * 3 + 2].to_u64() * SIDE + (o >> 8)
+            let here = sum[b * CUBE + o] > 1.0 && height(k, v, floor) > 0.0
+            if here != is_in(g, map, sum, i + 1, j, k, v, floor) { n += 1 }
+            if here != is_in(g, map, sum, i, j + 1, k, v, floor) { n += 1 }
+            if here != is_in(g, map, sum, i, j, k + 1, v, floor) { n += 1 }
+        }
+    }
+    n
+}
+
+/// The number of the cell at (i, j, k), worked out when first asked for. `cells` counts them.
+fn cell_point(g: [i32], map: [i32], sum: [f32], i: u64, j: u64, k: u64, v: f64, floor: f64, blend: f64, mut table: [i32], mut pts: [f64], mut cells: [i32]) -> i32 {
+    let mask = table.len() / 4 - 1
+    let at = mix(i, j, k) & mask
+    while table[at * 4 + 3] >= 0 {
+        if table[at * 4] == i.to_i32() && table[at * 4 + 1] == j.to_i32() && table[at * 4 + 2] == k.to_i32() { return table[at * 4 + 3] }
+        at = (at + 1) & mask
+    }
+    let id = cells[0]
+    cells[0] += 1
+    table[at * 4] = i.to_i32()
+    table[at * 4 + 1] = j.to_i32()
+    table[at * 4 + 2] = k.to_i32()
+    table[at * 4 + 3] = id
+    let c: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for q in 0..8u64 {
+        let f = lit_sum(g, map, sum, i + (q & 1), j + ((q >> 1) & 1), k + (q >> 2))
+        c[q] = std.num.min(if f > 0.000001 { blend * smooth_log(f) } else { -3.0 }, height(k + (q >> 2), v, floor))
+    }
+    let p: [f64; 3] = [0.0, 0.0, 0.0]
+    let n: f64 = 0.0
+    for a in 0..8u64 {
+        for ax in 0..3u64 {
+            let b = a | (1 << ax)
+            if b != a && (c[a] > 0.0) != (c[b] > 0.0) {
+                let t = c[a] / (c[a] - c[b])
+                p[0] += (a & 1).to_f64() + (if ax == 0 { t } else { 0.0 })
+                p[1] += ((a >> 1) & 1).to_f64() + (if ax == 1 { t } else { 0.0 })
+                p[2] += (a >> 2).to_f64() + (if ax == 2 { t } else { 0.0 })
+                n += 1.0
+            }
+        }
+    }
+    let o = id.to_u64() * 3
+    pts[o] = ((i.to_i64() - BIAS).to_f64() + p[0] / n) * v
+    pts[o + 1] = ((j.to_i64() - BIAS).to_f64() + p[1] / n) * v
+    pts[o + 2] = ((k.to_i64() - BIAS).to_f64() + p[2] / n) * v
+    id
+}
+
+/// One square across every crossed edge: its corners in `quads`, the points in `pts`. Returns how
+/// many points.
+pub fn melt_skin(g: [i32], map: [i32], sum: [f32], place: [i32], blocks: u32, v: f64, floor: f64, blend: f64, mut table: [i32], mut pts: [f64], mut quads: [i32], mut cells: [i32]) -> u64 {
+    for i in 0..table.len() { table[i] = -1 }
+    cells[0] = 0
+    let n: u64 = 0
+    for b in 0..blocks.to_u64() {
+        for o in 0..CUBE {
+            let i = place[b * 3].to_u64() * SIDE + (o & 15)
+            let j = place[b * 3 + 1].to_u64() * SIDE + ((o >> 4) & 15)
+            let k = place[b * 3 + 2].to_u64() * SIDE + (o >> 8)
+            let here = sum[b * CUBE + o] > 1.0 && height(k, v, floor) > 0.0
+            for ax in 0..3u64 {
+                let there = is_in(g, map, sum, if ax == 0 { i + 1 } else { i }, if ax == 1 { j + 1 } else { j }, if ax == 2 { k + 1 } else { k }, v, floor)
+                if here != there {
+                    // The four cells around this edge, going round it.
+                    let q0 = cell_point(g, map, sum, if ax == 0 { i } else { i - 1 }, if ax == 1 { j } else { j - 1 }, if ax == 2 { k } else { k - 1 }, v, floor, blend, mut table, mut pts, mut cells)
+                    let q1 = cell_point(g, map, sum, if ax == 1 { i - 1 } else { i }, if ax == 2 { j - 1 } else { j }, if ax == 0 { k - 1 } else { k }, v, floor, blend, mut table, mut pts, mut cells)
+                    let q2 = cell_point(g, map, sum, i, j, k, v, floor, blend, mut table, mut pts, mut cells)
+                    let q3 = cell_point(g, map, sum, if ax == 2 { i - 1 } else { i }, if ax == 0 { j - 1 } else { j }, if ax == 1 { k - 1 } else { k }, v, floor, blend, mut table, mut pts, mut cells)
+                    quads[n] = q0
+                    quads[n + 1] = if here { q1 } else { q3 }
+                    quads[n + 2] = q2
+                    quads[n + 3] = if here { q3 } else { q1 }
+                    n += 4
+                }
+            }
+        }
+    }
+    cells[0].to_u64()
+}
+
+/// Smooths the points in, then back out, three times. `start`, `size` and `near` hold each point's
+/// neighbours (8 numbers of `near` per square), `next` the moved points.
+pub fn melt_smooth(quads: [i32], n: u32, v: f64, floor: f64, mut pts: [f64], mut start: [i32], mut size: [i32], mut near: [i32], mut next: [f64]) {
+    let points = n.to_u64()
+    for i in 0..(points + 1) { start[i] = 0 }
+    for i in 0..quads.len() { start[quads[i].to_u64() + 1] += 2 }
+    for i in 0..points {
+        start[i + 1] += start[i]
+        // Points near the floor stay where they are: a size below zero.
+        size[i] = 0
+    }
+    for q in 0..(quads.len() / 4) {
+        for c in 0..4u64 {
+            let a = quads[q * 4 + c]
+            let b = quads[q * 4 + (c + 1) % 4]
+            befriend(mut start, mut size, mut near, a, b)
+            befriend(mut start, mut size, mut near, b, a)
+        }
+    }
+    for i in 0..points { if !(pts[i * 3 + 2] > floor + v * 0.75) { size[i] = -1 } }
+    for turn in 0..6u64 {
+        let f = if turn % 2 == 0 { 0.5 } else { -0.53 }
+        for i in 0..points {
+            if size[i] >= 0 {
+                let x: f64 = 0.0
+                let y: f64 = 0.0
+                let z: f64 = 0.0
+                let s = start[i].to_u64()
+                for e in s..(s + size[i].to_u64()) {
+                    let o = near[e].to_u64() * 3
+                    x += pts[o]
+                    y += pts[o + 1]
+                    z += pts[o + 2]
+                }
+                let m = size[i].to_f64()
+                let o = i * 3
+                next[o] = pts[o] + f * (x / m - pts[o])
+                next[o + 1] = pts[o + 1] + f * (y / m - pts[o + 1])
+                next[o + 2] = pts[o + 2] + f * (z / m - pts[o + 2])
+            }
+        }
+        for i in 0..points {
+            if size[i] >= 0 {
+                let o = i * 3
+                pts[o] = next[o]
+                pts[o + 1] = next[o + 1]
+                pts[o + 2] = std.num.max(floor + v * 0.5, next[o + 2])
+            }
+        }
+    }
+}
+
+/// Writes `b` down as a neighbour of `a`, once.
+@inline
+fn befriend(mut start: [i32], mut size: [i32], mut near: [i32], a: i32, b: i32) {
+    let s = start[a.to_u64()].to_u64()
+    let n = size[a.to_u64()].to_u64()
+    for i in s..(s + n) { if near[i] == b { return } }
+    near[s + n] = b
+    size[a.to_u64()] += 1
+}
+
+/// Cuts a model into `count.len()` slabs `step` high from `z0`: into `sums` each slab's area and
+/// first moments, into `count` its cuts, and, when there is room in `seg`, the cuts themselves (two
+/// points each) one slab after the other, by the counts of an earlier call.
+pub fn slabs(p: [f32], z0: f64, step: f64, mut count: [i32], mut fill: [i32], mut sums: [f64], mut seg: [f64]) -> u64 {
+    let n = count.len()
+    let write = seg.len() > 0
+    let total: u64 = 0
+    if write {
+        let at: i32 = 0
+        for k in 0..n {
+            fill[k] = at
+            at += count[k]
+        }
+    } else {
+        for k in 0..n { count[k] = 0 }
+    }
+    for k in 0..sums.len() { sums[k] = 0.0 }
+    for t in 0..(p.len() / 9) {
+        let o = t * 9
+        let za = p[o + 2].to_f64()
+        let zb = p[o + 5].to_f64()
+        let zc = p[o + 8].to_f64()
+        let from = std.num.max(0.0, ((low3(za, zb, zc) - z0) / step - 0.5).ceil())
+        let to = std.num.min(n.to_f64() - 1.0, ((high3(za, zb, zc) - z0) / step - 0.5).floor())
+        if from <= to {
+            let xa = p[o].to_f64()
+            let ya = p[o + 1].to_f64()
+            let nx = (p[o + 4].to_f64() - ya) * (zc - za) - (zb - za) * (p[o + 7].to_f64() - ya)
+            let ny = (zb - za) * (p[o + 6].to_f64() - xa) - (p[o + 3].to_f64() - xa) * (zc - za)
+            for k in from.to_u64()..(to.to_u64() + 1) {
+                let z = z0 + (k.to_f64() + 0.5) * step
+                let m: u64 = 0
+                let s: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+                for e in 0..3u64 {
+                    if m < 4 {
+                        let a = o + e * 3
+                        let b = o + ((e + 1) % 3) * 3
+                        let ha = p[a + 2].to_f64()
+                        let hb = p[b + 2].to_f64()
+                        if (ha < z) != (hb < z) {
+                            let f = (z - ha) / (hb - ha)
+                            s[m] = p[a].to_f64() + (p[b].to_f64() - p[a].to_f64()) * f
+                            s[m + 1] = p[a + 1].to_f64() + (p[b + 1].to_f64() - p[a + 1].to_f64()) * f
+                            m += 2
+                        }
+                    }
+                }
+                if m == 4 {
+                    total += 1
+                    if write {
+                        let swap = (s[2] - s[0]) * -ny + (s[3] - s[1]) * nx < 0.0
+                        let ax = if swap { s[2] } else { s[0] }
+                        let ay = if swap { s[3] } else { s[1] }
+                        let bx = if swap { s[0] } else { s[2] }
+                        let by = if swap { s[1] } else { s[3] }
+                        let q = fill[k].to_u64() * 4
+                        fill[k] += 1
+                        seg[q] = ax
+                        seg[q + 1] = ay
+                        seg[q + 2] = bx
+                        seg[q + 3] = by
+                        let c = ax * by - bx * ay
+                        sums[k * 3] += c / 2.0
+                        sums[k * 3 + 1] += (ax + bx) * c / 6.0
+                        sums[k * 3 + 2] += (ay + by) * c / 6.0
+                    } else {
+                        count[k] += 1
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+/// How hard a slab sucks at the film, and where that is centred, into `out`. Its outline is `n` cuts
+/// of `seg` from `from` on. `d`: cells each way, the low corner, a cell, the over-relaxation and the
+/// most a cell counts. `phi` carries on from the slab before.
+pub fn suction(seg: [f64], from: u32, n: u32, d: [f64], mut inside: [u8], mut seen: [u8], mut todo: [i32], mut phi: [f64], mut cross: [f64], mut way: [i32], mut out: [f64]) {
+    let nx = d[0].to_u64()
+    let ny = d[1].to_u64()
+    let h = d[4]
+    let h2 = h * h
+    let total = nx * ny
+    for k in 0..total { inside[k] = 0 }
+    let count: u64 = 0
+    let a0 = from.to_u64()
+    for j in 0..ny {
+        let y = d[3] + (j.to_f64() + 0.5) * h
+        let m: u64 = 0
+        for s in a0..(a0 + n.to_u64()) {
+            let ay = seg[s * 4 + 1]
+            let by = seg[s * 4 + 3]
+            if (ay <= y) != (by <= y) {
+                let ax = seg[s * 4]
+                let x = ax + (y - ay) / (by - ay) * (seg[s * 4 + 2] - ax)
+                let q = m
+                while q > 0 && cross[q - 1] > x {
+                    cross[q] = cross[q - 1]
+                    way[q] = way[q - 1]
+                    q -= 1
+                }
+                cross[q] = x
+                way[q] = if by > ay { 1 } else { -1 }
+                m += 1
+            }
+        }
+        if m >= 2 {
+            let wind: i32 = 0
+            let c: u64 = 0
+            for i in 0..nx {
+                let x = d[2] + (i.to_f64() + 0.5) * h
+                while c < m && cross[c] < x {
+                    wind += way[c]
+                    c += 1
+                }
+                if wind != 0 {
+                    inside[j * nx + i] = 1
+                    count += 1
+                }
+            }
+        }
+    }
+    out[0] = 0.0
+    out[1] = 0.0
+    out[2] = 0.0
+    if count == 0 {
+        for k in 0..total { phi[k] = 0.0 }
+        return
+    }
+    // Holes closed all round are sealed cups: fill everything the outside can't reach.
+    for k in 0..total { seen[k] = 0 }
+    seen[0] = 1
+    todo[0] = 0
+    let top: u64 = 1
+    while top > 0 {
+        top -= 1
+        let k = todo[top].to_u64()
+        let i = k % nx
+        let j = k / nx
+        if i > 0 && seen[k - 1] == 0 && inside[k - 1] == 0 {
+            seen[k - 1] = 1
+            todo[top] = (k - 1).to_i32()
+            top += 1
+        }
+        if i + 1 < nx && seen[k + 1] == 0 && inside[k + 1] == 0 {
+            seen[k + 1] = 1
+            todo[top] = (k + 1).to_i32()
+            top += 1
+        }
+        if j > 0 && seen[k - nx] == 0 && inside[k - nx] == 0 {
+            seen[k - nx] = 1
+            todo[top] = (k - nx).to_i32()
+            top += 1
+        }
+        if j + 1 < ny && seen[k + nx] == 0 && inside[k + nx] == 0 {
+            seen[k + nx] = 1
+            todo[top] = (k + nx).to_i32()
+            top += 1
+        }
+    }
+    for k in 0..total {
+        if seen[k] == 0 { inside[k] = 1 }
+        if inside[k] == 0 { phi[k] = 0.0 }
+    }
+    for it in 0..600u64 {
+        let most: f64 = 0.0
+        let high: f64 = 0.0
+        for j in 1..(ny - 1) {
+            for k in (j * nx + 1)..(j * nx + nx - 1) {
+                if inside[k] == 1 {
+                    let next = (phi[k - 1] + phi[k + 1] + phi[k - nx] + phi[k + nx] + h2) / 4.0
+                    let move_ = d[5] * (next - phi[k])
+                    phi[k] = phi[k] + move_
+                    if move_.abs() > most { most = move_.abs() }
+                    if phi[k] > high { high = phi[k] }
+                }
+            }
+        }
+        if most <= std.num.max(0.000001, high * 0.0001) { break }
+    }
+    let g: f64 = 0.0
+    let gx: f64 = 0.0
+    let gy: f64 = 0.0
+    for j in 0..ny {
+        for i in 0..nx {
+            let k = j * nx + i
+            if inside[k] == 1 {
+                let f = std.num.min(phi[k], d[6]) * h2
+                g += f
+                gx += f * (d[2] + (i.to_f64() + 0.5) * h)
+                gy += f * (d[3] + (j.to_f64() + 0.5) * h)
+            }
+        }
+    }
+    out[0] = g
+    if g > 0.0 {
+        out[1] = gx / g
+        out[2] = gy / g
+    }
+}

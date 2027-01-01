@@ -1,4 +1,4 @@
-/// The calls the app makes: thin exports over `geo.blood`, `layers.blood`, `mesh.blood`, `turn.blood`, `clear.blood` and `hollow.blood`. Made by gen.py.
+/// The calls the app makes: thin exports over `geo.blood`, `layers.blood`, `mesh.blood`, `turn.blood`, `clear.blood`, `hollow.blood` and `melt.blood`. Made by gen.py.
 namespace geo
 
 @export("geo_weld")
@@ -147,3 +147,27 @@ pub fn geo_pools(inner: [u32], d: [i32], mm3: f64, least: f64, mut open: [u8], m
 
 @export("geo_pierce")
 pub fn geo_pierce(p: [f32], ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64, mut t: [f64], mut w: [i32]) -> u32 { pierce(p, ox, oy, oz, dx, dy, dz, mut t, mut w).to_u32() }
+
+@export("geo_melt_room")
+pub fn geo_melt_room(beads: [f64], first: [i32], soft: [f64], g: [i32], v: f64, mut map: [i32]) -> u32 { melt_room(beads, first, soft, g, v, mut map).to_u32() }
+
+@export("geo_melt_field")
+pub fn geo_melt_field(beads: [f64], first: [i32], soft: [f64], g: [i32], v: f64, mut map: [i32], mut sum: [f32], mut cur: [f32], mut place: [i32], mut used: [i32]) -> u32 { melt_field(beads, first, soft, g, v, mut map, mut sum, mut cur, mut place, mut used).to_u32() }
+
+@export("geo_melt_trim")
+pub fn geo_melt_trim(g: [i32], map: [i32], mut sum: [f32], from: i32, mut here: [u8], mut below: [u8], mut hl: [i32], mut bl: [i32], mut part: [i32]) { melt_trim(g, map, mut sum, from, mut here, mut below, mut hl, mut bl, mut part) }
+
+@export("geo_melt_count")
+pub fn geo_melt_count(g: [i32], map: [i32], sum: [f32], place: [i32], blocks: u32, v: f64, floor: f64) -> u32 { melt_count(g, map, sum, place, blocks, v, floor).to_u32() }
+
+@export("geo_melt_skin")
+pub fn geo_melt_skin(g: [i32], map: [i32], sum: [f32], place: [i32], blocks: u32, v: f64, floor: f64, blend: f64, mut table: [i32], mut pts: [f64], mut quads: [i32], mut cells: [i32]) -> u32 { melt_skin(g, map, sum, place, blocks, v, floor, blend, mut table, mut pts, mut quads, mut cells).to_u32() }
+
+@export("geo_melt_smooth")
+pub fn geo_melt_smooth(quads: [i32], n: u32, v: f64, floor: f64, mut pts: [f64], mut start: [i32], mut size: [i32], mut near: [i32], mut next: [f64]) { melt_smooth(quads, n, v, floor, mut pts, mut start, mut size, mut near, mut next) }
+
+@export("geo_slabs")
+pub fn geo_slabs(p: [f32], z0: f64, step: f64, mut count: [i32], mut fill: [i32], mut sums: [f64], mut seg: [f64]) -> u32 { slabs(p, z0, step, mut count, mut fill, mut sums, mut seg).to_u32() }
+
+@export("geo_suction")
+pub fn geo_suction(seg: [f64], from: u32, n: u32, d: [f64], mut inside: [u8], mut seen: [u8], mut todo: [i32], mut phi: [f64], mut cross: [f64], mut way: [i32], mut out: [f64]) { suction(seg, from, n, d, mut inside, mut seen, mut todo, mut phi, mut cross, mut way, mut out) }

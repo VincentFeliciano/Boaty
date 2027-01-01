@@ -97,14 +97,22 @@ export function liftSpeedFor(pull: number, limitArea: number, fast: number, slow
  * ∇²φ = −1 solved inside it (over-relaxed sweeps, each layer starting from the one below, which is
  * nearly the same). Returns ∫ min(φ, PHI_MAX) dA (mm⁴) and where it is centred, per layer.
  */
-function suctionOf(segs: number[][], x0: number, y0: number, x1: number, y1: number): { g: number; cx: number; cy: number }[] {
+/** The grid the suction is worked out on: cells each way, low corner, cell size and over-relaxation. */
+export function suctionGrid(x0: number, y0: number, x1: number, y1: number) {
   const h = Math.max(FINEST, (x1 - x0) / GRID, (y1 - y0) / GRID)
   const nx = Math.max(1, Math.ceil((x1 - x0) / h)) + 2, ny = Math.max(1, Math.ceil((y1 - y0) / h)) + 2
-  const ox = x0 - h, oy = y0 - h
+  return { nx, ny, ox: x0 - h, oy: y0 - h, h, omega: 2 / (1 + Math.sin(Math.PI / Math.max(nx, ny))), cap: PHI_MAX }
+}
+export interface Suck {
+  g: number
+  cx: number
+  cy: number
+}
+function suctionOf(segs: number[][], x0: number, y0: number, x1: number, y1: number): Suck[] {
+  const { nx, ny, ox, oy, h, omega } = suctionGrid(x0, y0, x1, y1)
   const inside = new Uint8Array(nx * ny)
   const phi = new Float64Array(nx * ny)
   const h2 = h * h
-  const omega = 2 / (1 + Math.sin(Math.PI / Math.max(nx, ny)))
   const cross: { x: number; w: number }[] = []
   return segs.map((sg) => {
     // Cells whose middle is inside the outline (anticlockwise around solid: nonzero winding).
@@ -176,19 +184,16 @@ function suctionOf(segs: number[][], x0: number, y0: number, x1: number, y1: num
   })
 }
 
-/** Cross-sections of a model, bottom to top. */
-export function sections(p: Float32Array): Slab[] {
+/** How a model is cut into slabs: from `z0`, `n` of them, `step` high, and how wide it is. */
+export function slabGrid(p: Float32Array) {
   let z0 = Infinity, z1 = -Infinity
   for (let i = 2; i < p.length; i += 3) {
     z0 = Math.min(z0, p[i]!)
     z1 = Math.max(z1, p[i]!)
   }
-  if (!(z1 > z0)) return []
+  if (!(z1 > z0)) return null
   const n = Math.max(8, Math.min(160, Math.ceil((z1 - z0) / 0.4)))
   const step = (z1 - z0) / n
-  const A = new Float64Array(n), X = new Float64Array(n), Y = new Float64Array(n)
-  const seg = [0, 0, 0, 0]
-  const segs: number[][] = Array.from({ length: n }, () => [])
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
   for (let i = 0; i < p.length; i += 3) {
     minX = Math.min(minX, p[i]!)
@@ -196,6 +201,17 @@ export function sections(p: Float32Array): Slab[] {
     minY = Math.min(minY, p[i + 1]!)
     maxY = Math.max(maxY, p[i + 1]!)
   }
+  return { z0, n, step, minX, minY, maxX, maxY }
+}
+
+/** Cross-sections of a model, bottom to top. */
+export function sections(p: Float32Array): Slab[] {
+  const grid = slabGrid(p)
+  if (!grid) return []
+  const { z0, n, step, minX, minY, maxX, maxY } = grid
+  const A = new Float64Array(n), X = new Float64Array(n), Y = new Float64Array(n)
+  const seg = [0, 0, 0, 0]
+  const segs: number[][] = Array.from({ length: n }, () => [])
   for (let o = 0; o < p.length; o += 9) {
     const lo = Math.min(p[o + 2]!, p[o + 5]!, p[o + 8]!), hi = Math.max(p[o + 2]!, p[o + 5]!, p[o + 8]!)
     const from = Math.max(0, Math.ceil((lo - z0) / step - 0.5)), to = Math.min(n - 1, Math.floor((hi - z0) / step - 0.5))
@@ -224,8 +240,13 @@ export function sections(p: Float32Array): Slab[] {
       Y[k]! += ((ay + by) * c) / 6
     }
   }
+  return slabList(z0, step, A, X, Y, suctionOf(segs, minX, minY, maxX, maxY))
+}
+
+/** The slabs, from their areas, first moments and suction. */
+export function slabList(z0: number, step: number, A: Float64Array, X: Float64Array, Y: Float64Array, suck: Suck[]): Slab[] {
+  const n = A.length
   let volume = 0
-  const suck = suctionOf(segs, minX, minY, maxX, maxY)
   return Array.from({ length: n }, (_, k) => {
     const area = Math.max(0, A[k]!)
     volume += area * step

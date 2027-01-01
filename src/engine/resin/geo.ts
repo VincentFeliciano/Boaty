@@ -3,6 +3,8 @@
 // caller falls back to the original engine.
 import { AIR, cubesOf, type Clear } from './clear.ts'
 import { GEO_WASM } from './geoWasm.ts'
+import { slabGrid, slabList, suctionGrid, type Slab, type Suck } from './loads.ts'
+import { meltStep, type Push, type Strand } from './organic.ts'
 import { insideGrid, MIN_POCKET, pocketGrid, type InsideGrid, type InsideMesh } from './inside.ts'
 
 interface Exports {
@@ -14,8 +16,8 @@ interface Exports {
 }
 
 /** The calls this app needs from an engine file. A file answers the same number from `geo_api`. */
-export const API = 5
-const CALLS = ['api', 'grid', 'hits', 'inside', 'column_clear', 'bar_clear', 'gap_clear', 'strand_fits', 'weld', 'normals', 'links', 'ridges', 'sort_order', 'activate', 'cut', 'count_rows', 'sweep', 'encode', 'pixels', 'islands', 'gaps', 'meets', 'weld_at', 'weld_near', 'distinct', 'edges', 'sides', 'tree', 'crossings', 'cast', 'starts', 'spread', 'cubes', 'rod', 'curve', 'pack', 'cells', 'shrink', 'inside_of', 'lattice', 'posts', 'row_starts', 'carve', 'offset', 'both', 'soften', 'gather', 'skin', 'pools', 'pierce']
+export const API = 6
+const CALLS = ['api', 'grid', 'hits', 'inside', 'column_clear', 'bar_clear', 'gap_clear', 'strand_fits', 'weld', 'normals', 'links', 'ridges', 'sort_order', 'activate', 'cut', 'count_rows', 'sweep', 'encode', 'pixels', 'islands', 'gaps', 'meets', 'weld_at', 'weld_near', 'distinct', 'edges', 'sides', 'tree', 'crossings', 'cast', 'starts', 'spread', 'cubes', 'rod', 'curve', 'pack', 'cells', 'shrink', 'inside_of', 'lattice', 'posts', 'row_starts', 'carve', 'offset', 'both', 'soften', 'gather', 'skin', 'pools', 'pierce', 'melt_room', 'melt_field', 'melt_trim', 'melt_count', 'melt_skin', 'melt_smooth', 'slabs', 'suction']
 
 let module: WebAssembly.Module | null = null
 /** Uses an engine file from the Engines folder from now on, or the built-in one. */
@@ -574,6 +576,82 @@ export function bloodLowSpots(g: InsideGrid): [number, number, number][] {
     pk.free()
     found.free()
   }
+}
+
+/** `meltStrands` in Blood. */
+export function bloodMelt(strands: Strand[], floor: number, push: Push, BLEND = 0.22) {
+  const v = meltStep(strands, BLEND)
+  const beads: number[] = [], first = [0], soft: number[] = []
+  const BIAS = 1048576
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+  for (const s of strands) {
+    const sb = Math.min(BLEND, s.blend ?? BLEND)
+    soft.push(sb)
+    const most = s.reduce((m, b) => Math.max(m, b.r), 0) + sb * 4.1
+    for (const b of s) {
+      beads.push(b.x, b.y, b.z, b.r)
+      for (const [k, c] of [b.x, b.y, b.z].entries()) {
+        lo[k] = Math.min(lo[k]!, c - most)
+        hi[k] = Math.max(hi[k]!, c + most)
+      }
+    }
+    first.push(beads.length / 4)
+  }
+  if (!beads.length) return
+  // Blocks of 16 grid steps, with an empty one all round.
+  const low = lo.map((c) => Math.floor((Math.ceil(c / v) + BIAS) / 16) - 1)
+  const size = hi.map((c, k) => Math.floor((Math.floor(c / v) + BIAS) / 16) + 2 - low[k]!)
+  const x = load()
+  const P = copy(x, 'f64', beads), F = copy(x, 'i32', first), S = copy(x, 'f64', soft), g = copy(x, 'i32', [...low, ...size])
+  const map = new Block(x, 'i32', size[0]! * size[1]! * size[2]!)
+  const room = x.geo_melt_room!(P.at, P.n, F.at, F.n, S.at, S.n, g.at, g.n, v, map.at, map.n) >>> 0
+  const sum = new Block(x, 'f32', room * 4096), cur = new Block(x, 'f32', room * 4096), place = new Block(x, 'i32', room * 3), used = new Block(x, 'i32', room)
+  const blocks = x.geo_melt_field!(P.at, P.n, F.at, F.n, S.at, S.n, g.at, g.n, v, map.at, map.n, sum.at, sum.n, cur.at, cur.n, place.at, place.n, used.at, used.n) >>> 0
+  for (const b of [P, F, S, cur, used]) b.free()
+  const flat = size[0]! * size[1]! * 256
+  const here = new Block(x, 'u8', flat), below = new Block(x, 'u8', flat), lists = [0, 1, 2].map(() => new Block(x, 'i32', flat))
+  x.geo_melt_trim!(g.at, g.n, map.at, map.n, sum.at, sum.n, Math.ceil(floor / v), here.at, here.n, below.at, below.n, ...lists.flatMap((b) => [b.at, b.n]))
+  for (const b of [here, below, ...lists]) b.free()
+  const n = x.geo_melt_count!(g.at, g.n, map.at, map.n, sum.at, sum.n, place.at, place.n, blocks, v, floor) >>> 0
+  if (!n) return
+  const quads = new Block(x, 'i32', n * 4), pts = new Block(x, 'f64', n * 6 + 24), table = new Block(x, 'i32', power(n * 3) * 4), cells = new Block(x, 'i32', 1)
+  const points = x.geo_melt_skin!(g.at, g.n, map.at, map.n, sum.at, sum.n, place.at, place.n, blocks, v, floor, BLEND, table.at, table.n, pts.at, pts.n, quads.at, quads.n, cells.at, 1) >>> 0
+  for (const b of [sum, table, map, place]) b.free()
+  const start = new Block(x, 'i32', points + 1), many = new Block(x, 'i32', points), near = new Block(x, 'i32', n * 8), next = new Block(x, 'f64', points * 3)
+  x.geo_melt_smooth!(quads.at, quads.n, points, v, floor, pts.at, pts.n, start.at, start.n, many.at, many.n, near.at, near.n, next.at, next.n)
+  const q = quads.v, c = pts.v
+  for (let i = 0; i < n * 4; i += 4) {
+    const a = q[i]! * 3, b = q[i + 1]! * 3, d = q[i + 2]! * 3, e = q[i + 3]! * 3
+    push(c[a]!, c[a + 1]!, c[a + 2]!, c[b]!, c[b + 1]!, c[b + 2]!, c[d]!, c[d + 1]!, c[d + 2]!)
+    push(c[a]!, c[a + 1]!, c[a + 2]!, c[d]!, c[d + 1]!, c[d + 2]!, c[e]!, c[e + 1]!, c[e + 2]!)
+  }
+}
+
+/** `sections` in Blood. */
+export function bloodSections(p: Float32Array): Slab[] {
+  const grid = slabGrid(p)
+  if (!grid) return []
+  const { z0, n, step, minX, minY, maxX, maxY } = grid
+  const x = load()
+  const P = copy(x, 'f32', p), count = new Block(x, 'i32', n), fill = new Block(x, 'i32', n), sums = new Block(x, 'f64', n * 3)
+  const cuts = (seg: Block) => x.geo_slabs!(P.at, P.n, z0, step, count.at, count.n, fill.at, fill.n, sums.at, sums.n, seg.at, seg.n) >>> 0
+  const seg = new Block(x, 'f64', cuts(new Block(x, 'f64', 0)) * 4)
+  if (seg.n) cuts(seg)
+  const s = suctionGrid(minX, minY, maxX, maxY)
+  const d = copy(x, 'f64', [s.nx, s.ny, s.ox, s.oy, s.h, s.omega, s.cap]), cells = s.nx * s.ny
+  const most = (count.v as Int32Array).reduce((a: number, b: number) => Math.max(a, b), 0) + 1
+  const inside = new Block(x, 'u8', cells), seen = new Block(x, 'u8', cells), todo = new Block(x, 'i32', cells), phi = new Block(x, 'f64', cells), cross = new Block(x, 'f64', most), way = new Block(x, 'i32', most), out = new Block(x, 'f64', 3)
+  phi.v.fill(0)
+  let from = 0
+  const suck: Suck[] = []
+  for (let k = 0; k < n; k++) {
+    const m = count.v[k]!
+    x.geo_suction!(seg.at, seg.n, from, m, d.at, d.n, inside.at, cells, seen.at, cells, todo.at, cells, phi.at, cells, cross.at, most, way.at, most, out.at, 3)
+    suck.push({ g: out.v[0]!, cx: out.v[1]!, cy: out.v[2]! })
+    from += m
+  }
+  const v = sums.v, pick = (k: number) => Float64Array.from({ length: n }, (_, i) => v[i * 3 + k]!)
+  return slabList(z0, step, pick(0), pick(1), pick(2), suck)
 }
 
 /** Shoots rays through a mesh, as `crossings` in vents.ts does. */

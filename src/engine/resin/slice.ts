@@ -7,7 +7,7 @@ import { estimateSeconds, layerExposure, type ResinPrinter, type ResinSettings }
 import { liftSpeedFor, plainPull, sections } from './loads.ts'
 import { CupFinder, type ResinCup } from './cups.ts'
 import { ventBalls, type Vent } from './vents.ts'
-import { LayerCutter } from './geo.ts'
+import { bloodSections, LayerCutter } from './geo.ts'
 import { blurRow, copyRows, intersectRows, LayerRows, offsetRows } from './rows.ts'
 
 export interface ResinJob {
@@ -195,7 +195,7 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
   // Each layer's own lift speed: slowed only as much as its shape needs (see liftSpeedFor). The pull
   // comes from the model's cross-sections, scaled to the layer's exact area.
   const speeds: (number | null)[] = []
-  const slabs = s.slowArea > 0 ? sections(p) : []
+  const slabs = s.slowArea > 0 ? (job.fast ? bloodSections : sections)(p) : []
   const slabStep = slabs.length > 1 ? slabs[1]!.z - slabs[0]!.z : 1
   const liftSpeedAt = (l: number, area: number): number | null => {
     if (!(s.slowArea > 0) || l < s.bottomLayers || !slabs.length) return null

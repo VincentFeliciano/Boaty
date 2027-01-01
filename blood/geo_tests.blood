@@ -113,3 +113,22 @@ test "a bar is measured against the sheet, not its shadow" {
     assert rod(p, g, start, items, mut seen, 4.0, 5.0, 0.0, 0.2, 4.0, 5.0, 1.7, 0.2, 0.15)
     assert !rod(p, g, start, items, mut seen, 10.5, 5.0, 0.0, 0.2, 10.5, 5.0, 4.0, 0.2, 0.1)
 }
+
+test "a circle is cut out of a row" {
+    let spans: Vec<f64> = [0.0, 20.0]
+    let at: Vec<i32> = [3]
+    let none: Vec<u32> = []
+    let g: Vec<i32> = [0, 0, 1, 1, 0, 0]
+    let holes: Vec<f64> = [10.0, 3.5, 4.0, 4.0]
+    let cut: Vec<f64> = Vec.filled(4, 0.0)
+    let out: Vec<f64> = Vec.filled(8, 0.0)
+    let oat: Vec<i32> = Vec.filled(4, 0)
+    assert carve(spans, at, 1, none, g, holes, mut cut, mut out, mut oat) == 2
+    assert out[0] == 0.0 && out[1] == 6.0 && out[2] == 14.0 && out[3] == 20.0
+}
+
+test "the plain sums follow e and its logarithm" {
+    assert (smooth_exp(1.0) - 2.718281828459045).abs() < 0.00000001
+    assert (smooth_exp(-4.0) - 0.01831563888873418).abs() < 0.00000001
+    assert (smooth_log(10.0) - 2.302585092994046).abs() < 0.00000001
+}

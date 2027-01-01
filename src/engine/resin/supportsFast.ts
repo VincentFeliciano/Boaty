@@ -7,9 +7,9 @@
 // a raft. Tips meet the surface square on, posts lean around the model to reach the plate, and tall
 // ones are braced or merged into trees. Everything is closed triangle solids; the slicer merges overlaps.
 
-import { meltStrands, postStrand, weaveStrands, type Strand } from './organic.ts'
-import { buckleRadius, SAFETY, sections, tipHolds, tipLoads } from './loads.ts'
-import { BloodClearance, Geo, type Shape } from './geo.ts'
+import { postStrand, weaveStrands, type Strand } from './organic.ts'
+import { buckleRadius, SAFETY, tipHolds, tipLoads } from './loads.ts'
+import { bloodMelt, bloodSections, BloodClearance, Geo, type Shape } from './geo.ts'
 import { spacingOf, type DrainHole, type SupportResult, type SupportSettings } from './supports.ts'
 import { voronoiWeb } from './web.ts'
 import { slimeStrands } from './slime.ts'
@@ -144,7 +144,7 @@ const AROUND: V3[] = ([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], 
 })
 
 /** The model of the last call: passes over the same one don't work it out again. */
-let last: { model: Float32Array; lift: number; cell: number; loose: number; p: Float32Array; geo: Geo; shape: Shape; slabs: ReturnType<typeof sections> | null; clear: BloodClearance | null } | null = null
+let last: { model: Float32Array; lift: number; cell: number; loose: number; p: Float32Array; geo: Geo; shape: Shape; slabs: ReturnType<typeof bloodSections> | null; clear: BloodClearance | null } | null = null
 /** Lets go of the kept model. */
 export const forgetModel = () => {
   last = null
@@ -655,7 +655,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   // 6. Strong enough? Peeling each layer off the film, and the weight so far, must not snap a tip.
   let load = 0, worst = 0
   if (!flat && pins.length) {
-    const slabs = (kept0.slabs ??= sections(p))
+    const slabs = (kept0.slabs ??= bloodSections(p))
     const weigh = () => {
       // Those standing on the model hold nothing to the plate.
       const held = pins.filter((q) => q.base === 0)
@@ -789,7 +789,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     const lost = new Set(hanging.filter((_, i) => !got.held[i]))
     for (const q of hanging) if (!lost.has(q)) tip(t, q, depth, s.tipShape)
     only(pins.filter((q) => !lost.has(q)), [...lost].map((q) => q.c))
-    meltStrands(got.strands, RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v), blend)
+    bloodMelt(got.strands, RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v), blend)
   }
   if (tree) {
     // One smooth tree: branches melt into limbs and limbs into trunks, with soft forks and flared feet.
@@ -903,7 +903,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   // With some taken out, the others pull harder.
   if (cut.length && !flat) {
     const held = pins.filter((q) => q.base === 0)
-    const { most } = tipLoads(held.map((q) => ({ ...q.c, tr: q.tr })), (kept0.slabs ??= sections(p)))
+    const { most } = tipLoads(held.map((q) => ({ ...q.c, tr: q.tr })), (kept0.slabs ??= bloodSections(p)))
     load = held.reduce((u, q, i) => Math.max(u, most[i]! / tipHolds(q.tr)), 0)
   }
   const supports = t.out()

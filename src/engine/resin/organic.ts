@@ -31,13 +31,39 @@ interface Block {
   cur: Float32Array
 }
 
-/** One smooth closed skin around all strands, cut off flat below `floor`. `BLEND`: how softly they melt together (mm). */
-export function meltStrands(strands: Strand[], floor: number, push: (...v: [number, number, number, number, number, number, number, number, number]) => void, BLEND = 0.22) {
+/** e to the power x, by plain sums, so the Blood engine gets exactly the same (melt.blood). */
+export function smoothExp(x: number): number {
+  let k = Math.floor(x * 1.4426950408889634 + 0.5)
+  const r = x - k * 0.6931471805599453
+  let p = 1 + r * (1 + r * (0.5 + r * (0.16666666666666666 + r * (0.041666666666666664 + r * (0.008333333333333333 + r * (0.001388888888888889 + r * (0.0001984126984126984 + r * 0.0000248015873015873)))))))
+  for (; k > 0; k--) p *= 2
+  for (; k < 0; k++) p *= 0.5
+  return p
+}
+
+/** The natural logarithm of f > 0, the same way. */
+export function smoothLog(f: number): number {
+  let e = 0
+  for (; f > 1.4142135623730951; e++) f *= 0.5
+  for (; f < 0.7071067811865476; e--) f *= 2
+  const s = (f - 1) / (f + 1), z = s * s
+  return e * 0.6931471805599453 + 2 * s * (1 + z * (0.3333333333333333 + z * (0.2 + z * (0.14285714285714285 + z * (0.1111111111111111 + z * 0.09090909090909091)))))
+}
+
+export type Push = (...v: [number, number, number, number, number, number, number, number, number]) => void
+
+/** The step of the grid the strands are melted on (mm). */
+export function meltStep(strands: Strand[], BLEND: number): number {
   // How far past its skin a strand still has a say (mm).
   const REACH = BLEND * 4.1
   let volume = 0
   for (const s of strands) for (let i = 1; i < s.length; i++) volume += Math.PI * (Math.max(s[i]!.r, s[i - 1]!.r) + REACH) ** 2 * Math.hypot(s[i]!.x - s[i - 1]!.x, s[i]!.y - s[i - 1]!.y, s[i]!.z - s[i - 1]!.z)
-  const v = Math.max(0.22, Math.min(0.6, Math.cbrt(volume / BUDGET)))
+  return Math.max(0.22, Math.min(0.6, Math.cbrt(volume / BUDGET)))
+}
+
+/** One smooth closed skin around all strands, cut off flat below `floor`. `BLEND`: how softly they melt together (mm). */
+export function meltStrands(strands: Strand[], floor: number, push: Push, BLEND = 0.22) {
+  const v = meltStep(strands, BLEND)
   const blocks = new Map<number, Block>()
   const keyOf = (i: number, j: number, k: number) => ((i + 4096) * 8192 + (j + 4096)) * 8192 + (k + 4096)
   let last: Block | undefined
@@ -66,7 +92,8 @@ export function meltStrands(strands: Strand[], floor: number, push: (...v: [numb
           for (let i = x0; i <= x1; i++) {
             const px = i * v - a.x, py = j * v - a.y, pz = k * v - a.z
             const t = Math.max(0, Math.min(1, (px * dx + py * dy + pz * dz) / ll))
-            const d = Math.hypot(px - dx * t, py - dy * t, pz - dz * t) - (a.r + (b.r - a.r) * t)
+            const qx = px - dx * t, qy = py - dy * t, qz = pz - dz * t
+            const d = Math.sqrt(qx * qx + qy * qy + qz * qz) - (a.r + (b.r - a.r) * t)
             if (d > reach) continue
             const bl = blockAt(i >> 4, j >> 4, k >> 4, true)!
             const o = (((k & 15) << 8) | ((j & 15) << 4) | (i & 15)) >>> 0
@@ -82,7 +109,7 @@ export function meltStrands(strands: Strand[], floor: number, push: (...v: [numb
     for (const [bl, list] of touched)
       for (const o of list) {
         // Scaled so a strand alone has its skin where its own blend puts it.
-        bl.sum[o]! += Math.exp(-bl.cur[o]! / sb)
+        bl.sum[o]! += smoothExp(-bl.cur[o]! / sb)
         bl.cur[o] = Infinity
       }
   }
@@ -92,7 +119,7 @@ export function meltStrands(strands: Strand[], floor: number, push: (...v: [numb
     const b = blockAt(i >> 4, j >> 4, k >> 4, false)
     const f = b ? b.sum[((k & 15) << 8) | ((j & 15) << 4) | (i & 15)]! : 0
     // A touch above zero below the floor plane keeps the cut crisp.
-    return Math.min(f > 1e-6 ? BLEND * Math.log(f) : -3, k * v - floor)
+    return Math.min(f > 1e-6 ? BLEND * smoothLog(f) : -3, k * v - floor)
   }
   /** Takes off lumps under joints that would start in mid-air, layer by layer up to where they join the rest. */
   function trimLumps() {
