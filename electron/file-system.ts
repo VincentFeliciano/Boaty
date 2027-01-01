@@ -2,7 +2,7 @@ import { app, dialog, type BrowserWindow } from 'electron'
 import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { basename, extname, join, relative, isAbsolute } from 'node:path'
+import { basename, dirname, extname, join, relative, isAbsolute } from 'node:path'
 import { workspaceRoot } from './rename-migration'
 import { filesRoot } from './storage'
 import { EXPORT_FORMATS, formatFromName, MODEL_FORMATS, type ModelFile, type SaveRequest, type SaveResult } from '../src/types/ipc'
@@ -59,6 +59,25 @@ export async function readDroppedModel(path: string): Promise<ModelFile> {
   return readModelFile(path)
 }
 
+/** Where models opened from outside Boaty came from, so saving offers that same folder. */
+const openedFrom = new Map<string, string>()
+const stemOf = (name: string) => basename(name, extname(name)).toLowerCase()
+
+/** A model Windows or another program asked Boaty to open. */
+export async function readOutsideModel(path: string): Promise<ModelFile> {
+  const file = await readModelFile(path)
+  openedFrom.set(stemOf(path), dirname(path))
+  return file
+}
+
+/** The folder a save should start in: next to the model it was made from, or the exports folder. */
+export function saveFolder(suggestedName: string, exportsDir: string, from: ReadonlyMap<string, string> = openedFrom): string {
+  const name = stemOf(suggestedName)
+  let best = ''
+  for (const stem of from.keys()) if ((name === stem || name.startsWith(`${stem}-`)) && stem.length > best.length) best = stem
+  return (best && from.get(best)) || exportsDir
+}
+
 export async function openModelDialog(win: BrowserWindow): Promise<ModelFile | null> {
   const res = await dialog.showOpenDialog(win, {
     title: 'Open 3D model',
@@ -86,7 +105,7 @@ export async function saveModel(win: BrowserWindow, req: SaveRequest, exportsDir
   const ext = `.${req.format}`
   const res = await dialog.showSaveDialog(win, {
     title: 'Save model as',
-    defaultPath: join(exportsDir, sanitizeFileName(req.suggestedName)),
+    defaultPath: join(saveFolder(req.suggestedName, exportsDir), sanitizeFileName(req.suggestedName)),
     filters: [{ name: req.format.toUpperCase(), extensions: [req.format] }],
   })
   if (res.canceled || !res.filePath) return { ok: false, canceled: true }

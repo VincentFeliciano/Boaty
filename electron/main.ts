@@ -1,8 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type Input } from 'electron'
 import { existsSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isSearchType, type NewBookmark, type NewLibraryModel, type SaveRequest, type SlicerHandoff } from '../src/types/ipc'
+import { formatFromName, isSearchType, type NewBookmark, type NewLibraryModel, type SaveRequest, type SlicerHandoff } from '../src/types/ipc'
 import { BrowserManager } from './browser-manager'
 import { migrateUserData, NEW_NAME } from './rename-migration'
 import { applyStorage, chooseStorageRoot, moveStorage, storageInfo } from './storage'
@@ -12,7 +12,7 @@ import { checkForUpdates, downloadUpdate, getUpdateState, installUpdate, setupUp
 import { Library } from './library'
 import { chooseSlicer, listSlicers, openInSlicer, setDefaultSlicer } from './slicer-launcher'
 import { DownloadManager } from './download-manager'
-import { openModelDialog, readDroppedModel, reopenSaved, saveModel, workspaceDirs } from './file-system'
+import { openModelDialog, readDroppedModel, readOutsideModel, reopenSaved, saveModel, workspaceDirs } from './file-system'
 import { revealResinFile, pickBatchFolder, saveResinFile } from './resin-save'
 import { openProject, saveProject } from './project-files'
 import { enginesDir, listEngines } from './engines'
@@ -60,6 +60,24 @@ let queue: PrintQueue | null = null
 let library: Library | null = null
 let engine: SlicingEngine | null = null
 let serialCallback: ((portId: string) => void) | null = null
+
+/** The 3D model Windows asked Boaty to open ("Open with Boaty", or another program passing a file), if any. */
+function modelFromArgs(argv: string[], cwd: string): string | null {
+  for (const a of argv.slice(1)) {
+    if (a.startsWith('-') || !formatFromName(a)) continue
+    const path = resolve(cwd, a)
+    if (existsSync(path)) return path
+  }
+  return null
+}
+
+function openFromOutside(path: string) {
+  readOutsideModel(path)
+    .then((file) => win?.webContents.send('files:dropped', file))
+    .catch((err: Error) => {
+      if (win) void dialog.showMessageBox(win, { type: 'warning', title: NEW_NAME, message: `Boaty couldn't open ${basename(path)}`, detail: err.message })
+    })
+}
 
 const startPageUrl = pathToFileURL(join(app.getAppPath(), 'resources', 'start.html')).href
 
@@ -173,6 +191,8 @@ function createWindow() {
       void win?.webContents.executeJavaScript('window.__noTour = true')
     }
     browser?.restore()
+    const asked = modelFromArgs(process.argv, process.cwd())
+    if (asked) openFromOutside(asked)
     maybeScreenshot()
   })
   win.on('close', () => browser?.persist())
@@ -526,10 +546,12 @@ function maybeScreenshot() {
 
 Menu.setApplicationMenu(null)
 
-app.on('second-instance', () => {
+app.on('second-instance', (_e, argv, cwd) => {
   if (win) {
     if (win.isMinimized()) win.restore()
     win.focus()
+    const asked = modelFromArgs(argv, cwd)
+    if (asked) openFromOutside(asked)
   }
 })
 

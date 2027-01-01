@@ -48,4 +48,34 @@
   Delete "$DESKTOP\Birdy.lnk"
   Delete "$SMPROGRAMS\Birdy.lnk"
   Delete "$INSTDIR\Birdy.exe"
+
+  ; "Open with Boaty" when you right-click a 3D model. This only adds a choice: whatever program
+  ; already opens these files on a double-click stays as it is.
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Boaty.Model" "" "3D model"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Boaty.Model\DefaultIcon" "" "$INSTDIR\Boaty.exe,0"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Boaty.Model\shell\open\command" "" '"$INSTDIR\Boaty.exe" "%1"'
+  !insertmacro boatyOpenWith "stl"
+  !insertmacro boatyOpenWith "3mf"
+  !insertmacro boatyOpenWith "obj"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
+!macro boatyOpenWith EXT
+  WriteRegStr SHELL_CONTEXT "Software\Classes\SystemFileAssociations\.${EXT}\shell\Boaty" "" "Open with Boaty"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\SystemFileAssociations\.${EXT}\shell\Boaty" "Icon" "$INSTDIR\Boaty.exe,0"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\SystemFileAssociations\.${EXT}\shell\Boaty\command" "" '"$INSTDIR\Boaty.exe" "%1"'
+  WriteRegStr SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "Boaty.Model" ""
+!macroend
+
+!macro boatyOpenWithRemove EXT
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\SystemFileAssociations\.${EXT}\shell\Boaty"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "Boaty.Model"
+!macroend
+
+; Runs during updates too; the new version's install step puts these back.
+!macro customUnInstall
+  !insertmacro boatyOpenWithRemove "stl"
+  !insertmacro boatyOpenWithRemove "3mf"
+  !insertmacro boatyOpenWithRemove "obj"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\Boaty.Model"
 !macroend
