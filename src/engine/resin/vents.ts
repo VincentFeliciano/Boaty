@@ -39,9 +39,10 @@ function crossings(p: Float32Array, o: Vec, d: Vec): { t: number; w: number }[] 
 /**
  * One vent for each hollow; null where no wall is thin enough. `at` is a point just inside the
  * hollow where it starts printing. Prefers straight down, then level, on the thinnest wall. With
- * `onPlate` the model prints flat on the plate, so a hole must not come out against it.
+ * `onPlate` the model prints flat on the plate, so a hole must not come out against it. `find` shoots
+ * the rays: the Blood engine brings its own.
  */
-export function planVents(p: Float32Array, at: Vec[], r: number, onPlate = false): (Vent | null)[] {
+export function planVents(p: Float32Array, at: Vec[], r: number, onPlate = false, find = (o: Vec, d: Vec) => crossings(p, o, d)): (Vent | null)[] {
   let plate = -Infinity
   if (onPlate) {
     plate = Infinity
@@ -57,7 +58,7 @@ export function planVents(p: Float32Array, at: Vec[], r: number, onPlate = false
     for (let k = 0; k < 12; k++) dirs.push([Math.cos((k / 12) * Math.PI * 2) * 0.7071, Math.sin((k / 12) * Math.PI * 2) * 0.7071, -0.7071])
     for (const d of dirs) {
       const o = d[2] === 0 ? level : floor
-      const cross = crossings(p, o, d)
+      const cross = find(o, d)
       // How deep in the model's own solid it starts: more than nothing inside a hollow Boaty carves.
       let w = -cross.reduce((n, c) => n + c.w, 0)
       let solid = 0

@@ -2,7 +2,7 @@ import { exposureTest } from './exposureTest'
 import type { ResinPrinter, ResinSettings } from './printers'
 import { sliceSupported, supportsWithoutIslands, type ReadySupports, type Took } from './pipeline'
 import { measureResin as fastMeasure, rankResin as fastRank } from './orientFast'
-import { useCore } from './geo'
+import { bloodInsideMesh, bloodLowSpots, bloodPiercer, useCore } from './geo'
 import { checkEngine } from '../engineCheck'
 import { measureResin, rankResin, type OrientJob, type ResinOrient } from './orient'
 import { insideMesh, lowSpots, type InsideGrid, type InsideMesh } from './inside'
@@ -131,7 +131,7 @@ function run(job: ResinWorkerJob) {
         for (let i = 2; i < tri.length; i += 3) z0 = Math.min(z0, tri[i]!)
         up = job.drain.lift - z0
       }
-      self.postMessage({ result: planVents(tri, job.drain.at.map(([x, y, z]) => [x, y, z - up]), job.drain.r, job.drain.onPlate) })
+      self.postMessage({ result: planVents(tri, job.drain.at.map(([x, y, z]) => [x, y, z - up]), job.drain.r, job.drain.onPlate, job.fast ? bloodPiercer(tri) : undefined) })
       return
     }
     let last = 0
@@ -141,8 +141,8 @@ function run(job: ResinWorkerJob) {
       const out = sliceResin({ positions: stlTriangles(job.stl), printer: job.printer, settings: { ...job.settings, layerHeight }, softwareVersion: '', hollow: job.hollow, hollowOnly: true, fast: job.fast }, (done) => {
         if (done - last >= 0.004) self.postMessage({ progress: Math.min(0.95, (last = done) / 0.3) })
       })
-      const mesh = out.inside!.grid ? insideMesh(out.inside!.grid) : null
-      const lows = out.inside!.grid ? lowSpots(out.inside!.grid) : []
+      const mesh = out.inside!.grid ? (job.fast ? bloodInsideMesh : insideMesh)(out.inside!.grid) : null
+      const lows = out.inside!.grid ? (job.fast ? bloodLowSpots : lowSpots)(out.inside!.grid) : []
       const grid = out.inside!.grid
       const result: InsideResult = { mesh, grid, lows, savedMm3: out.hollow?.savedMm3 ?? 0, solidMm3: out.inside!.solidMm3, holes: out.hollow?.holes ?? 0, blocked: out.hollow?.blocked ?? 0, height: out.size.z }
       self.postMessage({ result }, { transfer: mesh ? [mesh.position.buffer as ArrayBuffer, mesh.index.buffer as ArrayBuffer, grid!.inner.buffer as ArrayBuffer, grid!.whole.buffer as ArrayBuffer] : [] })

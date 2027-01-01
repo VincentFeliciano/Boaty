@@ -308,7 +308,7 @@ export async function antiSuction() {
   say(null)
   try {
     const r = holeR()
-    const out = await runResin({ kind: 'vents', stl, printer: $state.snapshot(resinPrinter()), settings: $state.snapshot(resin.settings), softwareVersion: '', drain: { at: lows.map((q) => [...q] as Vec), r, onPlate: !raised() } }, () => {})
+    const out = await runResin({ kind: 'vents', stl, printer: $state.snapshot(resinPrinter()), settings: $state.snapshot(resin.settings), softwareVersion: '', drain: { at: lows.map((q) => [...q] as Vec), r, onPlate: !raised() }, ...engineJob() }, () => {})
     if (mine !== turn) return
     let added = 0
     let had = 0

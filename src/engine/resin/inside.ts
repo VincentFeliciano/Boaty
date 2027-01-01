@@ -33,13 +33,18 @@ export function insideVolume(g: InsideGrid): number {
   return bits * Math.abs(g.step[0] * g.step[1] * g.step[2])
 }
 
-export function insideMesh(g: InsideGrid, across = 200): InsideMesh {
+/** The coarser grid the surface is wrapped round: cells gathered into one each way, and its size. */
+export function insideGrid(g: InsideGrid, across = 200): { f: [number, number, number]; s: [number, number, number] } {
   const size = [g.nx, g.ny, g.layers]
   const step = g.step.map(Math.abs)
   const voxel = Math.max(...step, Math.max(...size.map((n, k) => n * step[k]!)) / across)
-  const f = step.map((s) => Math.max(1, Math.round(voxel / s)))
+  const f = step.map((s) => Math.max(1, Math.round(voxel / s))) as [number, number, number]
   // One empty cell all round, so the surface closes.
-  const [sx, sy, sz] = size.map((n, k) => Math.ceil(n / f[k]!) + 2) as [number, number, number]
+  return { f, s: size.map((n, k) => Math.ceil(n / f[k]!) + 2) as [number, number, number] }
+}
+
+export function insideMesh(g: InsideGrid, across = 200): InsideMesh {
+  const { f, s: [sx, sy, sz] } = insideGrid(g, across)
   const field = new Float32Array(sx * sy * sz)
   const part = 1 / (f[0]! * f[1]! * f[2]!)
   for (let l = 0; l < g.layers; l++) {
@@ -115,21 +120,25 @@ export function insideMesh(g: InsideGrid, across = 200): InsideMesh {
 }
 
 /** Pockets smaller than this (mm³) neither pull on the film nor hold much resin. */
-const MIN_POCKET = 15
+export const MIN_POCKET = 15
+
+/** The coarser steps pockets are followed in. `at` is where a step is in the model. */
+export function pocketGrid(g: InsideGrid, across = 200) {
+  const step = g.step.map(Math.abs)
+  const cell = Math.max(step[0]!, step[1]!, Math.max(g.nx * step[0]!, g.ny * step[1]!) / across)
+  const fx = Math.max(1, Math.round(cell / step[0]!))
+  const fy = Math.max(1, Math.round(cell / step[1]!))
+  const at = (x: number, y: number, l: number): [number, number, number] => [g.origin[0] + (x * fx + (fx - 1) / 2) * g.step[0], g.origin[1] + (y * fy + (fy - 1) / 2) * g.step[1], g.origin[2] + l * g.step[2]]
+  return { fx, fy, sx: Math.ceil(g.nx / fx), sy: Math.ceil(g.ny / fy), mm3: fx * fy * step[0]! * step[1]! * step[2]!, at }
+}
 
 /**
  * The lowest spot of every pocket: each place where the hollow starts on its own while printing is a
  * suction cup until air gets in there, even when it joins the rest further up. Points just inside.
  */
 export function lowSpots(g: InsideGrid, across = 200): [number, number, number][] {
-  const step = g.step.map(Math.abs)
-  const cell = Math.max(step[0]!, step[1]!, Math.max(g.nx * step[0]!, g.ny * step[1]!) / across)
-  const fx = Math.max(1, Math.round(cell / step[0]!))
-  const fy = Math.max(1, Math.round(cell / step[1]!))
-  const sx = Math.ceil(g.nx / fx)
-  const sy = Math.ceil(g.ny / fy)
+  const { fx, fy, sx, sy, mm3, at } = pocketGrid(g, across)
   const n = sx * sy
-  const mm3 = fx * fy * step[0]! * step[1]! * step[2]!
   interface Pocket { up: number; volume: number; at: [number, number, number] }
   const pockets: Pocket[] = []
   const found: Pocket[] = []
@@ -175,12 +184,10 @@ export function lowSpots(g: InsideGrid, across = 200): [number, number, number][
       if (!under.size) {
         const mx = area.reduce((a, i) => a + (i % sx), 0) / area.length
         const my = area.reduce((a, i) => a + Math.floor(i / sx), 0) / area.length
-        const far = (i: number) => (i % sx - mx) ** 2 + (Math.floor(i / sx) - my) ** 2
+        const far = (i: number) => (i % sx - mx) * (i % sx - mx) + (Math.floor(i / sx) - my) * (Math.floor(i / sx) - my)
         const mid = area.reduce((b, i) => (far(i) < far(b) ? i : b))
         id = pockets.length
-        const px = (mid % sx) * fx + (fx - 1) / 2
-        const py = Math.floor(mid / sx) * fy + (fy - 1) / 2
-        pockets.push({ up: id, volume: 0, at: [g.origin[0] + px * g.step[0], g.origin[1] + py * g.step[1], g.origin[2] + l * g.step[2]] })
+        pockets.push({ up: id, volume: 0, at: at(mid % sx, Math.floor(mid / sx), l) })
       } else {
         // Pockets meet here: the biggest goes on, the others were cups of their own until now.
         const ids = [...under].sort((a, b) => pockets[b]!.volume - pockets[a]!.volume)

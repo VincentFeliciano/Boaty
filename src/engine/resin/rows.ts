@@ -70,7 +70,7 @@ export function offsetRows(src: LayerRows, rx: number, ry: number, width: number
   const out = new LayerRows(src.rows)
   const ky = Math.floor(Math.abs(ry))
   const reach: number[] = []
-  for (let dy = -ky; dy <= ky; dy++) reach.push(Math.abs(rx) * Math.sqrt(Math.max(0, 1 - (dy / Math.max(Math.abs(ry), 1e-9)) ** 2)))
+  for (let dy = -ky; dy <= ky; dy++) reach.push(Math.abs(rx) * Math.sqrt(Math.max(0, 1 - (dy / Math.max(Math.abs(ry), 1e-9)) * (dy / Math.max(Math.abs(ry), 1e-9)))))
   const lo = -Math.abs(rx) - 4
   const hi = width + Math.abs(rx) + 4
   const row: number[] = []

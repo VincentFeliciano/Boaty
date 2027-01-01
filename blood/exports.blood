@@ -1,4 +1,4 @@
-/// The calls the app makes: thin exports over `geo.blood`, `layers.blood`, `mesh.blood`, `turn.blood` and `clear.blood`. Made by gen.py.
+/// The calls the app makes: thin exports over `geo.blood`, `layers.blood`, `mesh.blood`, `turn.blood`, `clear.blood` and `hollow.blood`. Made by gen.py.
 namespace geo
 
 @export("geo_weld")
@@ -105,3 +105,45 @@ pub fn geo_curve(tri: [i32], v: [f64], n: u32, mut key: [f64]) { curve(tri, v, n
 
 @export("geo_pack")
 pub fn geo_pack(tri: [i32], v: [f64], order: [u32], normal: [f32], mut first: [i32], mut next: [i32], mut position: [f32], mut normals: [f32], mut index: [u32]) -> u32 { pack(tri, v, order, normal, mut first, mut next, mut position, mut normals, mut index).to_u32() }
+
+@export("geo_cells")
+pub fn geo_cells(spans: [f64], at: [i32], n: u32, g: [i32], mut count: [i32]) -> u32 { cells(spans, at, n.to_u64(), g, mut count).to_u32() }
+
+@export("geo_shrink")
+pub fn geo_shrink(count: [i32], need: u32, nx: u32, ny: u32, rx: u32, ry: u32, mut ok: [u8], mut tmp: [u8], mut bad: [i32], mut full: [u32], mut whole: [u32], mut core: [u32]) { shrink(count, need, nx, ny, rx, ry, mut ok, mut tmp, mut bad, mut full, mut whole, mut core) }
+
+@export("geo_inside_of")
+pub fn geo_inside_of(core: [u32], reach: [i32], words: u32, mut inner: [u32]) -> u32 { inside_of(core, reach, words, mut inner).to_u32() }
+
+@export("geo_lattice")
+pub fn geo_lattice(mut inner: [u32], f: [f64], nx: u32, ny: u32, words: u32) { lattice(mut inner, f, nx, ny, words) }
+
+@export("geo_posts")
+pub fn geo_posts(mut inner: [u32], f: [f64], holes: [f64], nx: u32, ny: u32, words: u32) { posts(mut inner, f, holes, nx, ny, words) }
+
+@export("geo_row_starts")
+pub fn geo_row_starts(at: [i32], n: u32, mut first: [i32]) { row_starts(at, n.to_u64(), mut first) }
+
+@export("geo_carve")
+pub fn geo_carve(spans: [f64], at: [i32], n: u32, inner: [u32], g: [i32], holes: [f64], mut cut: [f64], mut out: [f64], mut oat: [i32]) -> u32 { carve(spans, at, n.to_u64(), inner, g, holes, mut cut, mut out, mut oat).to_u32() }
+
+@export("geo_offset")
+pub fn geo_offset(spans: [f64], first: [i32], rx: f64, ry: f64, width: f64, grow: u32, mut acc: [f64], mut out: [f64], mut oat: [i32]) -> u32 { offset(spans, first, rx, ry, width, grow, mut acc, mut out, mut oat).to_u32() }
+
+@export("geo_both")
+pub fn geo_both(a: [f64], aat: [i32], an: u32, b: [f64], bat: [i32], bn: u32, mut out: [f64], mut oat: [i32]) -> u32 { both(a, aat, an.to_u64(), b, bat, bn.to_u64(), mut out, mut oat).to_u32() }
+
+@export("geo_soften")
+pub fn geo_soften(spans: [f64], first: [i32], f: [f64], mut zone: [f64], mut look: [i32], mut out: [u8], mut lit: [f64]) -> u32 { soften(spans, first, f, mut zone, mut look, mut out, mut lit).to_u32() }
+
+@export("geo_gather")
+pub fn geo_gather(inner: [u32], nx: u32, words: u32, f: [i32], s: [i32], mut field: [f32]) { gather(inner, nx, words, f, s, mut field) }
+
+@export("geo_skin")
+pub fn geo_skin(field: [f32], s: [i32], m: [f64], flip: u32, mut vert: [i32], mut pos: [f32], mut idx: [i32], mut num: [i32]) { skin(field, s, m, flip, mut vert, mut pos, mut idx, mut num) }
+
+@export("geo_pools")
+pub fn geo_pools(inner: [u32], d: [i32], mm3: f64, least: f64, mut open: [u8], mut below: [i32], mut here: [i32], mut stack: [i32], mut area: [i32], mut under: [i32], mut pk: [f64], mut found: [i32]) -> i32 { pools(inner, d, mm3, least, mut open, mut below, mut here, mut stack, mut area, mut under, mut pk, mut found) }
+
+@export("geo_pierce")
+pub fn geo_pierce(p: [f32], ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64, mut t: [f64], mut w: [i32]) -> u32 { pierce(p, ox, oy, oz, dx, dy, dz, mut t, mut w).to_u32() }

@@ -1,8 +1,8 @@
 # Writes exports.blood: a thin export for each function the app calls.
 import re
-out=['/// The calls the app makes: thin exports over `geo.blood`, `layers.blood`, `mesh.blood`, `turn.blood` and `clear.blood`. Made by gen.py.\nnamespace geo\n']
-src=open('geo.blood').read()+open('layers.blood').read()+open('mesh.blood').read()+open('turn.blood').read()+open('clear.blood').read()
-for n in 'weld normals links ridges grid hits inside column_clear bar_clear gap_clear strand_fits sort_order activate cut count_rows sweep encode pixels islands gaps meets weld_at weld_near distinct edges sides tree crossings cast starts spread cubes rod curve pack'.split():
+out=['/// The calls the app makes: thin exports over `geo.blood`, `layers.blood`, `mesh.blood`, `turn.blood`, `clear.blood` and `hollow.blood`. Made by gen.py.\nnamespace geo\n']
+src=open('geo.blood').read()+open('layers.blood').read()+open('mesh.blood').read()+open('turn.blood').read()+open('clear.blood').read()+open('hollow.blood').read()
+for n in 'weld normals links ridges grid hits inside column_clear bar_clear gap_clear strand_fits sort_order activate cut count_rows sweep encode pixels islands gaps meets weld_at weld_near distinct edges sides tree crossings cast starts spread cubes rod curve pack cells shrink inside_of lattice posts row_starts carve offset both soften gather skin pools pierce'.split():
     m=re.search(r'pub fn '+n+r'\((.*?)\)( -> \w+)? \{',src)
     sig=[];args=[]
     for q in [q.strip() for q in re.split(r', (?![^\[]*\])',m[1])]:

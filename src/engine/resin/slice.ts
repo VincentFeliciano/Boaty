@@ -340,15 +340,29 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
     const ny = Math.ceil((r1 - r0) / ky)
     const n = nx * ny
     const words = Math.ceil(n / 32)
-    const full = new Uint32Array(words * layers)
-    const eroded = new Uint32Array(words * layers)
-    const whole = job.hollowOnly ? new Uint32Array(words * layers) : null
+    let full: Uint32Array = new Uint32Array(cutter ? 0 : words * layers)
+    const eroded = new Uint32Array(cutter ? 0 : words * layers)
+    let whole: Uint32Array | null = job.hollowOnly && !cutter ? new Uint32Array(words * layers) : null
     const count = new Uint32Array(n)
     const need = kx * ky
     const ok = new Uint8Array(n)
     const tmp = new Uint8Array(n)
     let rawLit = 0
-    for (let l = 0; l < layers; l++) {
+    /** How many layers up and down the wall reaches from layer l; 0 where nothing is left empty. */
+    const reach = (l: number) => {
+      const rz = Math.max(1, Math.round(wallAt(l) / h))
+      if (l < 1 || l >= layers - 1 || l < rz || l >= layers - rz) return 0
+      return opt.solidBase && l < foot + opt.solidBase / h ? 0 : rz
+    }
+    const blood = cutter?.hollow(h, layers, { c0, c1, r0, r1, kx, ky, nx, ny }, (l) => ({ rx: Math.max(1, Math.round(wallAt(l) / (kx * pxW))), ry: Math.max(1, Math.round(wallAt(l) / (ky * pxH))), rz: reach(l) }), !!job.hollowOnly, (l) => {
+      if (progress && progress(((l + 1) / layers) * 0.3) === false) throw new Error('canceled')
+    }) ?? null
+    if (blood) {
+      rawLit = blood.rawLit
+      full = blood.full
+      whole = blood.whole
+    }
+    for (let l = 0; l < layers && !blood; l++) {
       const rx = Math.max(1, Math.round(wallAt(l) / (kx * pxW)))
       const ry = Math.max(1, Math.round(wallAt(l) / (ky * pxH)))
       count.fill(0)
@@ -399,12 +413,11 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
       if (progress && progress(((l + 1) / layers) * 0.3) === false) throw new Error('canceled')
     }
     // Shrink in z: inside only when the cells rz layers above and below are inside too.
-    const inner = new Uint32Array(words * layers)
-    let any = false
-    for (let l = 1; l < layers - 1; l++) {
-      const rz = Math.max(1, Math.round(wallAt(l) / h))
-      if (l < rz || l >= layers - rz) continue
-      if (opt.solidBase && l < foot + opt.solidBase / h) continue
+    let inner: Uint32Array = blood ? blood.inner() : new Uint32Array(words * layers)
+    let any = !!blood?.any
+    for (let l = 1; l < layers - 1 && !blood; l++) {
+      const rz = reach(l)
+      if (!rz) continue
       for (let w = 0; w < words; w++) {
         let v = 0xffffffff
         for (let j = l - rz; j <= l + rz && v; j++) v &= eroded[j * words + w]!
@@ -479,7 +492,14 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
         drills.push({ c: pc, r: pRow, rx: rr / pxW, ry: rr / pxH, from: open, to: top })
       }
     }
-    if (opt.infill === 'posts') {
+    const size = [kx * pxW, ky * pxH, h, Math.max(opt.infill === 'posts' ? 2 : 3, Math.min(30, opt.infillCell ?? 6))]
+    if (blood && (opt.infill === 'posts' || opt.infill === 'lattice')) {
+      const a = size[3]!
+      const half = Math.max(0.4, Math.min(3, opt.infillBar ?? 1)) / 2 / a
+      const clear = opt.diameter / 2 / a + half
+      blood.infill(opt.infill, [...size, opt.infill === 'posts' ? half * half : half * half * 1.6, clear * clear], drills.flatMap((d) => [((d.c - c0) * pxW) / a, ((d.r - r0) * pxH) / a]))
+      inner = blood.inner()
+    } else if (opt.infill === 'posts') {
       // Upright posts on a square grid, standing on the floor of the hollow.
       const a = Math.max(2, Math.min(30, opt.infillCell ?? 6))
       const half = Math.max(0.4, Math.min(3, opt.infillBar ?? 1)) / 2 / a
@@ -489,15 +509,14 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
         const py = (y * ky * pxH) / a
         for (let x = 0; x < nx; x++) {
           const px = (x * kx * pxW) / a
-          if (Math.hypot(off(px), off(py)) >= half) continue
+          if (off(px) * off(px) + off(py) * off(py) >= half * half) continue
           // Never over a drain hole.
-          if (drills.some((d) => Math.hypot(Math.round(px) - ((d.c - c0) * pxW) / a, Math.round(py) - ((d.r - r0) * pxH) / a) < clear)) continue
+          if (drills.some((d) => (Math.round(px) - ((d.c - c0) * pxW) / a) * (Math.round(px) - ((d.c - c0) * pxW) / a) + (Math.round(py) - ((d.r - r0) * pxH) / a) * (Math.round(py) - ((d.r - r0) * pxH) / a) < clear * clear)) continue
           const i = y * nx + x
           for (let l = 0; l < layers; l++) inner[l * words + (i >> 5)]! &= ~(1 << (i & 31))
         }
       }
-    }
-    if (opt.infill === 'lattice') {
+    } else if (opt.infill === 'lattice') {
       // Four families of diagonal struts through a cubic grid: every strut climbs at about 55°, so
       // none starts in mid-air, and the spaces between stay connected for draining.
       const a = Math.max(3, Math.min(30, opt.infillCell ?? 6))
@@ -582,8 +601,22 @@ export function sliceResin(job: ResinJob, progress?: (done: number) => boolean |
   const zPast = Array.from({ length: zLayers }, () => new LayerRows(pr.resY))
   const zRows = new LayerRows(pr.resY)
 
-  // Nothing done to the layers after cutting them: Blood does the whole layer in one go.
-  const whole = cutter && !hollow && !balls.length && !blur && !zLayers && Math.abs(compNormal) < 1e-4 && Math.abs(compBottom) < 1e-4 ? cutter.whole(h, minIslandPx, !!cupFinder, s.antialias, s.aaLevel ?? 0) : null
+  // Blood does the whole layer in one go.
+  const whole = cutter
+    ? cutter.whole(h, minIslandPx, !!cupFinder, s.antialias, s.aaLevel ?? 0, {
+        grow: (l) => {
+          const comp = l < s.bottomLayers ? compBottom : compNormal
+          return Math.abs(comp) >= 1e-4 ? { rx: Math.abs(comp / pxW), ry: Math.abs(comp / pxH), out: comp > 0 } : null
+        },
+        holes: (l) => [
+          ...(hollow?.drills ?? []).filter((d) => l >= d.from && l <= d.to).flatMap((d) => [d.c, d.r, d.rx, d.ry]),
+          ...(balls.length ? ventsAt(l).flatMap((d) => [d.c, d.r, d.rx, d.ry]) : []),
+        ],
+        past: zLayers,
+        blur,
+        blurLevels: levels,
+      })
+    : null
   const keepIslands = (l: number, found: SpanGroup[]) => {
     for (const g of found) {
       if (g.pixels < minIslandPx) continue

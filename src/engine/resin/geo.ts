@@ -3,6 +3,7 @@
 // caller falls back to the original engine.
 import { AIR, cubesOf, type Clear } from './clear.ts'
 import { GEO_WASM } from './geoWasm.ts'
+import { insideGrid, MIN_POCKET, pocketGrid, type InsideGrid, type InsideMesh } from './inside.ts'
 
 interface Exports {
   memory: WebAssembly.Memory
@@ -13,8 +14,8 @@ interface Exports {
 }
 
 /** The calls this app needs from an engine file. A file answers the same number from `geo_api`. */
-export const API = 4
-const CALLS = ['api', 'grid', 'hits', 'inside', 'column_clear', 'bar_clear', 'gap_clear', 'strand_fits', 'weld', 'normals', 'links', 'ridges', 'sort_order', 'activate', 'cut', 'count_rows', 'sweep', 'encode', 'pixels', 'islands', 'gaps', 'meets', 'weld_at', 'weld_near', 'distinct', 'edges', 'sides', 'tree', 'crossings', 'cast', 'starts', 'spread', 'cubes', 'rod', 'curve', 'pack']
+export const API = 5
+const CALLS = ['api', 'grid', 'hits', 'inside', 'column_clear', 'bar_clear', 'gap_clear', 'strand_fits', 'weld', 'normals', 'links', 'ridges', 'sort_order', 'activate', 'cut', 'count_rows', 'sweep', 'encode', 'pixels', 'islands', 'gaps', 'meets', 'weld_at', 'weld_near', 'distinct', 'edges', 'sides', 'tree', 'crossings', 'cast', 'starts', 'spread', 'cubes', 'rod', 'curve', 'pack', 'cells', 'shrink', 'inside_of', 'lattice', 'posts', 'row_starts', 'carve', 'offset', 'both', 'soften', 'gather', 'skin', 'pools', 'pierce']
 
 let module: WebAssembly.Module | null = null
 /** Uses an engine file from the Engines folder from now on, or the built-in one. */
@@ -335,11 +336,53 @@ export class LayerCutter {
       return { spans, out, at }
     }
   }
+  /** The hollowing plan: which coarse cells of each layer are solid, and which are left empty. */
+  hollow(layerHeight: number, layers: number, g: { c0: number; c1: number; r0: number; r1: number; kx: number; ky: number; nx: number; ny: number }, wall: (l: number) => { rx: number; ry: number; rz: number }, withWhole: boolean, progress: (l: number) => void) {
+    const { x } = this
+    const sweep = this.sweeper(layerHeight)
+    const n = g.nx * g.ny, words = Math.ceil(n / 32)
+    const G = copy(x, 'i32', [g.c0, g.c1, g.r0, g.r1, g.kx, g.ky, g.nx])
+    const count = new Block(x, 'i32', n), ok = new Block(x, 'u8', n), tmp = new Block(x, 'u8', n), bad = new Block(x, 'i32', g.nx)
+    const full = new Block(x, 'u32', words * layers), core = new Block(x, 'u32', words * layers), whole = new Block(x, 'u32', withWhole ? words * layers : 0)
+    const reach = new Block(x, 'i32', layers)
+    let rawLit = 0
+    for (let l = 0; l < layers; l++) {
+      const { spans, out, at } = sweep(l)
+      rawLit += x.geo_cells!(out.at, out.n, at.at, at.n, spans, G.at, G.n, count.at, count.n) >>> 0
+      const { rx, ry, rz } = wall(l)
+      reach.v[l] = rz
+      const o = l * words * 4
+      x.geo_shrink!(count.at, count.n, g.kx * g.ky, g.nx, g.ny, rx, ry, ok.at, ok.n, tmp.at, tmp.n, bad.at, bad.n, full.at + o, words, whole.at + (withWhole ? o : 0), withWhole ? words : 0, core.at + o, words)
+      progress(l)
+    }
+    for (const b of [count, ok, tmp, bad]) b.free()
+    const inner = new Block(x, 'u32', words * layers)
+    const any = x.geo_inside_of!(core.at, core.n, reach.at, reach.n, words, inner.at, inner.n) > 0
+    core.free()
+    const res = {
+      rawLit,
+      any,
+      full: take<Uint32Array>(full),
+      whole: withWhole ? take<Uint32Array>(whole) : null,
+      inner: () => take<Uint32Array>(inner),
+      /** Leaves struts or posts standing in it: `f` is a cell's width, depth and height, the infill's own cell, then what hollow.blood asks for. */
+      infill: (kind: 'lattice' | 'posts', f: number[], holes: number[]) => {
+        const F = copy(x, 'f64', f), h = copy(x, 'f64', holes)
+        if (kind === 'lattice') x.geo_lattice!(inner.at, inner.n, F.at, F.n, g.nx, g.ny, words)
+        else x.geo_posts!(inner.at, inner.n, F.at, F.n, h.at, h.n, g.nx, g.ny, words)
+      },
+    }
+    full.free()
+    whole.free()
+    if (any) this.carved = { inner, words, g: copy(x, 'i32', [g.c0, g.r0, g.kx, g.ky, g.nx, g.ny]), most: Math.ceil(g.nx / 2) + 1 }
+    return res
+  }
+  private carved: { inner: Block; words: number; g: Block; most: number } | null = null
   /**
    * Whole layers done in Blood: the printer's image, islands of at least `least` pixels, and with
-   * `cups` the gaps for CupFinder. For layers printed as cut, without hollowing, holes or blur.
+   * `cups` the gaps for CupFinder. `shape` is what happens to each layer after it is cut.
    */
-  whole(layerHeight: number, least: number, cups: boolean, soft: boolean, levels: number) {
+  whole(layerHeight: number, least: number, cups: boolean, soft: boolean, levels: number, shape: LayerShape) {
     const { x, rows, width } = this
     const sweep = this.sweeper(layerHeight)
     const f = copy(x, 'f64', [width, rows, soft ? 1 : 0, levels])
@@ -352,6 +395,65 @@ export class LayerCutter {
     }
     let image: Block | null = null, up: Block | null = null, table: Block | null = null, met: Block | null = null, info: Block | null = null
     let found = new Block(x, 'f64', 8 * 1024)
+    const first = new Block(x, 'i32', rows + 1), look = new Block(x, 'i32', 2 * shape.blur + 1), softF = copy(x, 'f64', [width, rows, shape.blur, shape.blurLevels])
+    let zone: Block | null = null, cut: Block | null = null, acc: Block | null = null
+    /** A layer's spans: `n` of them, their ends and their rows. */
+    interface Spans { n: number; s: Block; r: Block }
+    const made = (n: number): Spans => ({ n: 0, s: new Block(x, 'f64', n * 2), r: new Block(x, 'i32', n) })
+    /** Runs `go` into `into`, again with more room when it says it needs more. */
+    const into = (to: Spans, go: (s: Block, r: Block) => number) => {
+      let n = go(to.s, to.r)
+      if (n > to.r.n) {
+        to.s.free()
+        to.r.free()
+        Object.assign(to, made(Math.ceil(n * 1.5)))
+        n = go(to.s, to.r)
+      }
+      to.n = n
+      return to
+    }
+    const sized = made(4096), hollowed = made(4096), met1 = made(4096), met2 = made(4096)
+    const past: Spans[] = []
+    const shaped = (l: number): Spans & { print: Spans } => {
+      const raw = sweep(l)
+      let now: Spans = { n: raw.spans, s: raw.out, r: raw.at }
+      const grow = shape.grow(l)
+      if (grow) {
+        x.geo_row_starts!(now.r.at, now.r.n, now.n, first.at, first.n)
+        acc = fit(acc, 'f64', (now.n + 2 * Math.floor(grow.ry) + 3) * 2)
+        const a = now, A = acc
+        now = into(sized, (s, r) => x.geo_offset!(a.s.at, a.s.n, first.at, first.n, grow.rx, grow.ry, width, grow.out ? 1 : 0, A.at, A.n, s.at, s.n, r.at, r.n) >>> 0)
+      }
+      const circles = shape.holes(l)
+      const c = this.carved
+      if (c || circles.length) {
+        const h = copy(x, 'f64', circles), g = c?.g ?? copy(x, 'i32', [0, 0, 1, 1, 0, 0])
+        cut = fit(cut, 'f64', ((c?.most ?? 0) + circles.length / 4 + 1) * 2)
+        const a = now, C = cut
+        now = into(hollowed, (s, r) => x.geo_carve!(a.s.at, a.s.n, a.r.at, a.r.n, a.n, c ? c.inner.at + l * c.words * 4 : 0, c ? c.words : 0, g.at, g.n, h.at, h.n, C.at, C.n, s.at, s.n, r.at, r.n) >>> 0)
+        h.free()
+        if (!c) g.free()
+      }
+      let print = now
+      if (shape.past) {
+        for (const q of past) {
+          const a = print
+          print = into(a === met1 ? met2 : met1, (s, r) => x.geo_both!(a.s.at, a.s.n, a.r.at, a.r.n, a.n, q.s.at, q.s.n, q.r.at, q.r.n, q.n, s.at, s.n, r.at, r.n) >>> 0)
+        }
+        // This layer as designed, for the ones above it.
+        const keep = past.length < shape.past ? made(now.n + 1024) : past.pop()!
+        if (keep.r.n < now.n) {
+          keep.s.free()
+          keep.r.free()
+          Object.assign(keep, made(Math.ceil(now.n * 1.5)))
+        }
+        keep.s.v.set(now.s.v.subarray(0, now.n * 2))
+        keep.r.v.set(now.r.v.subarray(0, now.n))
+        keep.n = now.n
+        past.unshift(keep)
+      }
+      return { ...now, print }
+    }
     type Rows = { a: Block | null; b: Block | null; id: Block | null; rows: Block; n: number }
     const empty = (): Rows => {
       const r = new Block(x, 'i32', rows + 1)
@@ -360,9 +462,18 @@ export class LayerCutter {
     }
     let cur = empty(), prev = empty(), gap = empty(), gapPrev = empty()
     return (l: number): WholeLayer => {
-      const { spans, out, at } = sweep(l)
-      image = fit(image, 'u8', 5 * (6 * spans + rows + 8))
-      const size = x.geo_encode!(out.at, out.n, at.at, at.n, spans, f.at, f.n, image.at, image.n, lit.at, 1)
+      const { n: spans, s: out, r: at, print } = shaped(l)
+      let size: number
+      if (shape.blur) {
+        x.geo_row_starts!(print.r.at, print.r.n, print.n, first.at, first.n)
+        const b = shape.blur
+        zone = fit(zone, 'f64', (print.n * 2 + 2) * 2)
+        image = fit(image, 'u8', 3 * (Math.min(print.n * 2 * (2 * b + 3) * (2 * b + 1), rows * width) + 4 * print.n + 4 * rows + 8))
+        size = x.geo_soften!(print.s.at, print.s.n, first.at, first.n, softF.at, 4, zone.at, zone.n, look.at, look.n, image.at, image.n, lit.at, 1)
+      } else {
+        image = fit(image, 'u8', 5 * (6 * print.n + rows + 8))
+        size = x.geo_encode!(print.s.at, print.s.n, print.r.at, print.r.n, print.n, f.at, f.n, image.at, image.n, lit.at, 1)
+      }
       const res: WholeLayer = { image: (image.v as Uint8Array).slice(0, size), lit: lit.v[0]!, islands: [], gaps: null }
       cur.a = fit(cur.a, 'i32', spans + 1)
       cur.b = fit(cur.b, 'i32', spans + 1)
@@ -413,6 +524,73 @@ export class LayerCutter {
       ;[cur, prev] = [prev, cur]
       return res
     }
+  }
+}
+
+/** What is done to a layer between cutting and printing it, as `slice.ts` does. */
+export interface LayerShape {
+  /** Size compensation: how far outlines grow (or shrink), in pixels and rows. */
+  grow: (l: number) => { rx: number; ry: number; out: boolean } | null
+  /** Round holes through it, 4 numbers each: middle (column, row), half width and half height. */
+  holes: (l: number) => number[]
+  /** How many layers below must be solid too (Z compensation). */
+  past: number
+  blur: number
+  blurLevels: number
+}
+
+/** `insideMesh` in Blood. */
+export function bloodInsideMesh(g: InsideGrid): InsideMesh {
+  const x = load()
+  const { f, s } = insideGrid(g)
+  const inner = copy(x, 'u32', g.inner), F = copy(x, 'i32', f), S = copy(x, 'i32', s)
+  const field = new Block(x, 'f32', s[0] * s[1] * s[2])
+  x.geo_gather!(inner.at, inner.n, g.nx, g.words, F.at, 3, S.at, 3, field.at, field.n)
+  inner.free()
+  const m = copy(x, 'f64', [...g.origin, ...g.step, ...f]), vert = new Block(x, 'i32', field.n), num = new Block(x, 'i32', 2)
+  const flip = g.step[0] * g.step[1] * g.step[2] < 0 ? 1 : 0
+  const go = (pos: Block, idx: Block) => x.geo_skin!(field.at, field.n, S.at, 3, m.at, m.n, flip, vert.at, vert.n, pos.at, pos.n, idx.at, idx.n, num.at, 2)
+  const none = new Block(x, 'f32', 0)
+  go(none, none)
+  const pos = new Block(x, 'f32', num.v[0]! * 3), idx = new Block(x, 'i32', num.v[1]!)
+  if (pos.n) go(pos, idx)
+  return { position: take<Float32Array>(pos), index: new Uint32Array(take<Int32Array>(idx).buffer) }
+}
+
+/** `lowSpots` in Blood. */
+export function bloodLowSpots(g: InsideGrid): [number, number, number][] {
+  const x = load()
+  const { fx, fy, sx, sy, mm3, at } = pocketGrid(g)
+  const n = sx * sy
+  const inner = copy(x, 'u32', g.inner), d = copy(x, 'i32', [g.nx, g.words, fx, fy, sx, sy]), open = new Block(x, 'u8', n)
+  const scratch = Array.from({ length: 5 }, () => new Block(x, 'i32', n))
+  for (let room = 4096; ; room *= 4) {
+    const pk = new Block(x, 'f64', room * 6), found = new Block(x, 'i32', room)
+    const k = x.geo_pools!(inner.at, inner.n, d.at, d.n, mm3, MIN_POCKET, open.at, open.n, ...scratch.flatMap((b) => [b.at, b.n]), pk.at, pk.n, found.at, found.n)
+    if (k >= 0) {
+      const v = pk.v
+      return [...found.v.subarray(0, k)].sort((a, b) => v[b * 6 + 1]! - v[a * 6 + 1]!).map((i) => at(v[i * 6 + 2]!, v[i * 6 + 3]!, v[i * 6 + 4]!))
+    }
+    pk.free()
+    found.free()
+  }
+}
+
+/** Shoots rays through a mesh, as `crossings` in vents.ts does. */
+export function bloodPiercer(p: Float32Array) {
+  const x = load()
+  const P = copy(x, 'f32', p)
+  let t = new Block(x, 'f64', 256), w = new Block(x, 'i32', 256)
+  return (o: [number, number, number], d: [number, number, number]) => {
+    const go = () => x.geo_pierce!(P.at, P.n, ...o, ...d, t.at, t.n, w.at, w.n) >>> 0
+    let n = go()
+    if (n > t.n) {
+      t = new Block(x, 'f64', n)
+      w = new Block(x, 'i32', n)
+      n = go()
+    }
+    const T = t.v, W = w.v
+    return Array.from({ length: n }, (_, i) => ({ t: T[i]!, w: W[i]! })).sort((a, b) => a.t - b.t)
   }
 }
 

@@ -513,6 +513,7 @@ export async function drainCups() {
           settings: $state.snapshot(resin.settings),
           softwareVersion: '',
           drain: { at: r.cups.map((c) => $state.snapshot(c.at) as [number, number, number]), r: Math.max(0.5, resin.hollow.diameter / 2), lift: r.support?.lift },
+          ...engineJob(),
         },
         () => {},
       )

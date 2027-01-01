@@ -1,0 +1,795 @@
+/// Hollowing and drain holes, and what is done to a layer after it is cut: size compensation, the
+/// hollow and holes taken out, blur. Same answers as `slice.ts`, `rows.ts`, `inside.ts`, `vents.ts`.
+namespace geo
+
+/// Counts the lit pixels of each coarse cell of a layer. `g`: first and last column and row of the
+/// plan, then pixels per cell each way and cells across. Returns the lit pixels of the whole layer.
+pub fn cells(spans: [f64], at: [i32], n: u64, g: [i32], mut count: [i32]) -> u64 {
+    for i in 0..count.len() { count[i] = 0 }
+    let c0 = g[0].to_f64()
+    let c1 = g[1].to_f64()
+    let kx = g[4].to_i64()
+    let base0 = g[0].to_i64()
+    let raw: u64 = 0
+    for i in 0..n {
+        let fa = std.num.max(c0, (spans[i * 2] - 0.5).ceil())
+        let fb = std.num.min(c1, (spans[i * 2 + 1] - 0.5).ceil())
+        if fb > fa {
+            let a = fa.to_i64() - base0
+            let b = fb.to_i64() - base0
+            raw += (b - a).to_u64()
+            let r = at[i]
+            if r >= g[2] && r < g[3] {
+                let row = ((r - g[2]) / g[5]).to_i64() * g[6].to_i64()
+                let x = a / kx
+                while x * kx < b {
+                    let lo = std.num.max(a, x * kx)
+                    let hi = std.num.min(b, (x + 1) * kx)
+                    if hi > lo { count[(row + x).to_u64()] += (hi - lo).to_i32() }
+                    x += 1
+                }
+            }
+        }
+    }
+    raw
+}
+
+/// From the counts of a layer, one bit per cell: `full` = solid all over, `whole` (may be empty) =
+/// at least half, `core` = solid and `rx`, `ry` cells away from anything that isn't.
+pub fn shrink(count: [i32], need: u32, nx: u32, ny: u32, rx: u32, ry: u32, mut ok: [u8], mut tmp: [u8], mut bad: [i32], mut full: [u32], mut whole: [u32], mut core: [u32]) {
+    let n = count.len()
+    let want = need.to_i32()
+    for w in 0..full.len() {
+        let v: u64 = 0
+        let half: u64 = 0
+        let i = w * 32
+        let bit: u64 = 1
+        while bit < 0x100000000 && i < n {
+            if count[i] == want {
+                ok[i] = 1
+                v |= bit
+            } else {
+                ok[i] = 0
+            }
+            if count[i] * 2 >= want { half |= bit }
+            bit = bit << 1
+            i += 1
+        }
+        full[w] = v.to_u32()
+        if whole.len() > 0 { whole[w] = half.to_u32() }
+        core[w] = 0
+    }
+    let w = nx.to_i64()
+    let h = ny.to_i64()
+    let dx = rx.to_i64()
+    let dy = ry.to_i64()
+    let y: i64 = 0
+    while y < h {
+        let row = y * w
+        let hole: i32 = 0
+        let x = -dx
+        while x < w {
+            let enter = x + dx
+            if enter >= w || ok[(row + enter).to_u64()] == 0 { hole += 1 }
+            let leave = x - dx - 1
+            if leave >= 0 && ok[(row + leave).to_u64()] == 0 { hole -= 1 }
+            if x >= 0 { tmp[(row + x).to_u64()] = if x < dx || hole > 0 { 0 } else { 1 } }
+            x += 1
+        }
+        y += 1
+    }
+    // Down the columns, a whole row of them at a time.
+    let cols = nx.to_u64()
+    for c in 0..cols { bad[c] = 0 }
+    y = -dy
+    while y < h {
+        let enter = y + dy
+        if enter >= h {
+            for c in 0..cols { bad[c] += 1 }
+        } else {
+            let o = enter.to_u64() * cols
+            for c in 0..cols { if tmp[o + c] == 0 { bad[c] += 1 } }
+        }
+        let leave = y - dy - 1
+        if leave >= 0 {
+            let o = leave.to_u64() * cols
+            for c in 0..cols { if tmp[o + c] == 0 { bad[c] -= 1 } }
+        }
+        if y >= dy {
+            let o = y.to_u64() * cols
+            for c in 0..cols {
+                if bad[c] == 0 {
+                    let i = o + c
+                    core[i >> 5] = (core[i >> 5].to_u64() | (1 << (i & 31))).to_u32()
+                }
+            }
+        }
+        y += 1
+    }
+}
+
+/// The inside: cells that are core in the `reach[l]` layers above and below too. Layers whose reach
+/// is 0 stay solid. Returns how many words have any.
+pub fn inside_of(core: [u32], reach: [i32], words: u32, mut inner: [u32]) -> u64 {
+    let k = words.to_u64()
+    let any: u64 = 0
+    for l in 0..reach.len() {
+        let o = l * k
+        if reach[l] <= 0 {
+            for w in 0..k { inner[o + w] = 0 }
+        } else {
+            let rz = reach[l].to_u64()
+            for w in 0..k { inner[o + w] = core[o + w] }
+            for j in (l - rz)..(l + rz + 1) {
+                let q = j * k
+                for w in 0..k { inner[o + w] = (inner[o + w].to_u64() & core[q + w].to_u64()).to_u32() }
+            }
+            for w in 0..k { if inner[o + w] != 0 { any += 1 } }
+        }
+    }
+    any
+}
+
+@inline
+fn off_grid(v: f64) -> f64 { v - (v + 0.5).floor() }
+
+/// Leaves a lattice of diagonal struts standing in the hollow. `f`: cell width, depth and layer
+/// height as shares of the lattice's own cell, and half a strut's width squared, widened.
+pub fn lattice(mut inner: [u32], f: [f64], nx: u32, ny: u32, words: u32) {
+    let k = words.to_u64()
+    let w = nx.to_u64()
+    for l in 0..(inner.len() / k) {
+        let z = (l.to_f64() + 0.5) * f[2] / f[3]
+        for y in 0..ny.to_u64() {
+            let py = y.to_f64() * f[1] / f[3]
+            let y1 = off_grid(py - z)
+            let y2 = off_grid(py + z)
+            let yy = std.num.min(y1 * y1, y2 * y2)
+            for x in 0..w {
+                let i = y * w + x
+                let at = l * k + (i >> 5)
+                let v = inner[at].to_u64()
+                let bit: u64 = 1 << (i & 31)
+                if (v & bit) != 0 {
+                    let px = x.to_f64() * f[0] / f[3]
+                    let x1 = off_grid(px - z)
+                    let x2 = off_grid(px + z)
+                    if std.num.min(x1 * x1, x2 * x2) + yy < f[4] { inner[at] = (v - bit).to_u32() }
+                }
+            }
+        }
+    }
+}
+
+/// Leaves upright posts standing. `holes` are the middles of drain holes, in post cells, which
+/// stay clear. `f`: as for `lattice`, with half a post's width and the room a hole needs, squared.
+pub fn posts(mut inner: [u32], f: [f64], holes: [f64], nx: u32, ny: u32, words: u32) {
+    let k = words.to_u64()
+    let w = nx.to_u64()
+    for y in 0..ny.to_u64() {
+        let py = y.to_f64() * f[1] / f[3]
+        for x in 0..w {
+            let px = x.to_f64() * f[0] / f[3]
+            let dx = off_grid(px)
+            let dy = off_grid(py)
+            if dx * dx + dy * dy < f[4] {
+                let cx = (px + 0.5).floor()
+                let cy = (py + 0.5).floor()
+                let free = true
+                for q in 0..(holes.len() / 2) {
+                    let hx = cx - holes[q * 2]
+                    let hy = cy - holes[q * 2 + 1]
+                    if hx * hx + hy * hy < f[5] { free = false }
+                }
+                if free {
+                    let i = y * w + x
+                    let bit: u64 = 1 << (i & 31)
+                    let at = i >> 5
+                    while at < inner.len() {
+                        let v = inner[at].to_u64()
+                        if (v & bit) != 0 { inner[at] = (v - bit).to_u32() }
+                        at += k
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where each row's spans start.
+pub fn row_starts(at: [i32], n: u64, mut first: [i32]) {
+    let i: u64 = 0
+    for r in 0..first.len() {
+        while i < n && at[i].to_u64() < r { i += 1 }
+        first[r] = i.to_i32()
+    }
+}
+
+/// Sorts pairs by where they start, equal ones as they came, and joins those that touch.
+fn join_pairs(mut v: [f64], n: u64) -> u64 {
+    let i: u64 = 1
+    while i < n {
+        let a = v[i * 2]
+        let b = v[i * 2 + 1]
+        let j = i
+        while j > 0 && v[j * 2 - 2] > a {
+            v[j * 2] = v[j * 2 - 2]
+            v[j * 2 + 1] = v[j * 2 - 1]
+            j -= 1
+        }
+        v[j * 2] = a
+        v[j * 2 + 1] = b
+        i += 1
+    }
+    let m: u64 = 0
+    for q in 0..n {
+        if m > 0 && v[q * 2] <= v[m * 2 - 1] {
+            if v[q * 2 + 1] > v[m * 2 - 1] { v[m * 2 - 1] = v[q * 2 + 1] }
+        } else {
+            v[m * 2] = v[q * 2]
+            v[m * 2 + 1] = v[q * 2 + 1]
+            m += 1
+        }
+    }
+    m
+}
+
+/// Adds a span when it has any length. Counts on past the room there is, so the caller can make more.
+@inline
+fn add_span(mut out: [f64], mut oat: [i32], m: u64, r: i32, a: f64, b: f64) -> u64 {
+    if !(b > a) { return m }
+    if m < oat.len() {
+        out[m * 2] = a
+        out[m * 2 + 1] = b
+        oat[m] = r
+    }
+    m + 1
+}
+
+/// Takes the hollow and the holes out of a layer. `inner` is the layer's bits (may be empty), `g`
+/// the plan: first column and row, pixels per cell each way, cells across and down. `holes` are
+/// circles in pixels: middle, then half width and height.
+pub fn carve(spans: [f64], at: [i32], n: u64, inner: [u32], g: [i32], holes: [f64], mut cut: [f64], mut out: [f64], mut oat: [i32]) -> u64 {
+    let m: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let r = at[i]
+        let c: u64 = 0
+        if inner.len() > 0 && r >= g[1] && r < g[1] + g[5] * g[3] {
+            let base = ((r - g[1]) / g[3]).to_u64() * g[4].to_u64()
+            let from: i32 = -1
+            for x in 0..g[4].to_u64() {
+                let q = base + x
+                let on = (inner[q >> 5].to_u64() & (1 << (q & 31))) != 0
+                if on {
+                    if from < 0 { from = x.to_i32() }
+                } else if from >= 0 {
+                    cut[c * 2] = (g[0] + from * g[2]).to_f64()
+                    cut[c * 2 + 1] = (g[0] + x.to_i32() * g[2]).to_f64()
+                    c += 1
+                    from = -1
+                }
+            }
+            if from >= 0 {
+                cut[c * 2] = (g[0] + from * g[2]).to_f64()
+                cut[c * 2 + 1] = (g[0] + g[4] * g[2]).to_f64()
+                c += 1
+            }
+        }
+        let round = false
+        for h in 0..(holes.len() / 4) {
+            let dy = (r.to_f64() + 0.5 - holes[h * 4 + 1]) / holes[h * 4 + 3]
+            if dy > -1.0 && dy < 1.0 {
+                let hw = holes[h * 4 + 2] * (1.0 - dy * dy).sqrt()
+                cut[c * 2] = holes[h * 4] - hw
+                cut[c * 2 + 1] = holes[h * 4] + hw
+                c += 1
+                round = true
+            }
+        }
+        if round { c = join_pairs(mut cut, c) }
+        let k: u64 = 0
+        while i < n && at[i] == r {
+            let a = spans[i * 2]
+            let b = spans[i * 2 + 1]
+            i += 1
+            while k < c && cut[k * 2 + 1] <= a { k += 1 }
+            let j = k
+            while a < b {
+                if j >= c || cut[j * 2] >= b {
+                    m = add_span(mut out, mut oat, m, r, a, b)
+                    break
+                }
+                m = add_span(mut out, mut oat, m, r, a, cut[j * 2])
+                a = std.num.max(a, cut[j * 2 + 1])
+                j += 1
+            }
+        }
+    }
+    m
+}
+
+/// Grows (`grow` 1) or shrinks every outline with a round brush `rx` pixels across and `ry` rows
+/// down. `first` holds where rows start, `acc` is scratch.
+pub fn offset(spans: [f64], first: [i32], rx: f64, ry: f64, width: f64, grow: u32, mut acc: [f64], mut out: [f64], mut oat: [i32]) -> u64 {
+    let rows = first.len().to_i64() - 1
+    let ky = ry.floor().to_i64()
+    let lo = -rx - 4.0
+    let hi = width + rx + 4.0
+    let m: u64 = 0
+    let r: i64 = 0
+    while r < rows {
+        let c: u64 = 0
+        let dy = -ky
+        while dy <= ky {
+            let q = dy.to_f64() / std.num.max(ry, 0.000000001)
+            let w = rx * std.num.max(0.0, 1.0 - q * q).sqrt()
+            let from: u64 = 0
+            let to: u64 = 0
+            if r + dy >= 0 && r + dy < rows {
+                from = first[(r + dy).to_u64()].to_u64()
+                to = first[(r + dy + 1).to_u64()].to_u64()
+            }
+            let x = lo
+            for i in from..to {
+                let a = spans[i * 2]
+                let b = spans[i * 2 + 1]
+                if b > a {
+                    if grow == 1 {
+                        acc[c * 2] = a - w
+                        acc[c * 2 + 1] = b + w
+                        c += 1
+                    } else {
+                        if a > x {
+                            acc[c * 2] = x - w
+                            acc[c * 2 + 1] = a + w
+                            c += 1
+                        }
+                        x = std.num.max(x, b)
+                    }
+                }
+            }
+            if grow != 1 && x < hi {
+                acc[c * 2] = x - w
+                acc[c * 2 + 1] = hi + w
+                c += 1
+            }
+            dy += 1
+        }
+        c = join_pairs(mut acc, c)
+        let at = r.to_i32()
+        if grow == 1 {
+            for i in 0..c { m = add_span(mut out, mut oat, m, at, std.num.max(0.0, acc[i * 2]), std.num.min(width, acc[i * 2 + 1])) }
+        } else {
+            let x = 0.0
+            for i in 0..c {
+                if acc[i * 2] > x { m = add_span(mut out, mut oat, m, at, x, std.num.min(width, acc[i * 2])) }
+                x = std.num.max(x, acc[i * 2 + 1])
+                if x >= width { break }
+            }
+            if x < width { m = add_span(mut out, mut oat, m, at, x, width) }
+        }
+        r += 1
+    }
+    m
+}
+
+/// Where two layers are both solid. `out` needs room for the spans of both.
+pub fn both(a: [f64], aat: [i32], an: u64, b: [f64], bat: [i32], bn: u64, mut out: [f64], mut oat: [i32]) -> u64 {
+    let m: u64 = 0
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < an && j < bn {
+        if aat[i] < bat[j] {
+            i += 1
+        } else if bat[j] < aat[i] {
+            j += 1
+        } else {
+            m = add_span(mut out, mut oat, m, aat[i], std.num.max(a[i * 2], b[j * 2]), std.num.min(a[i * 2 + 1], b[j * 2 + 1]))
+            if a[i * 2 + 1] < b[j * 2 + 1] { i += 1 } else { j += 1 }
+        }
+    }
+    m
+}
+
+/// The grey of pixel `x`: how much of the box round it is lit. `look` keeps each row's place.
+fn soft_pixel(spans: [f64], first: [i32], mut look: [i32], r: i64, b: i64, x: f64, f: [f64]) -> i32 {
+    let rows = first.len().to_i64() - 1
+    let x0 = x - f[2]
+    let x1 = x + f[2] + 1.0
+    let c = 0.0
+    let q = std.num.max(0, r - b)
+    while q <= r + b && q < rows {
+        let k = (q - r + b).to_u64()
+        let end = first[(q + 1).to_u64()]
+        while look[k] < end && spans[look[k].to_u64() * 2 + 1] <= x0 { look[k] += 1 }
+        let i = look[k]
+        let part = 0.0
+        while i < end && spans[i.to_u64() * 2] < x1 {
+            let o = i.to_u64() * 2
+            part += std.num.max(0.0, std.num.min(x1, spans[o + 1]) - std.num.max(x0, spans[o]))
+            i += 1
+        }
+        c += part
+        q += 1
+    }
+    let side = 2.0 * f[2] + 1.0
+    let v = std.num.min(1.0, c * (1.0 / (side * side)))
+    (if f[3] > 1.0 { round_up(round_up(v * f[3]) * 255.0 / f[3]) } else { round_up(v * 255.0) }).to_i32()
+}
+
+/// Encodes a layer with its edges blurred. `f`: width, rows, blur in pixels, grey levels. `zone` and
+/// `look` are scratch. The lit pixels go to `lit`. Returns the size.
+pub fn soften(spans: [f64], first: [i32], f: [f64], mut zone: [f64], mut look: [i32], mut out: [u8], mut lit: [f64]) -> u64 {
+    let rows = f[1].to_i64()
+    let width = f[0]
+    let b = f[2].to_i64()
+    let k = Ink { value: -1, length: 0, lit: 0.0, at: 0, pos: 0, held: -1, cover: 0.0 }
+    let r: i64 = 0
+    while r < rows {
+        let c: u64 = 0
+        let q = std.num.max(0, r - b)
+        while q <= r + b && q < rows {
+            look[(q - r + b).to_u64()] = first[q.to_u64()]
+            for i in (first[q.to_u64()].to_u64() * 2)..(first[(q + 1).to_u64()].to_u64() * 2) {
+                let e = spans[i].floor()
+                zone[c * 2] = e - f[2] - 1.0
+                zone[c * 2 + 1] = e + f[2] + 2.0
+                c += 1
+            }
+            q += 1
+        }
+        c = join_pairs(mut zone, c)
+        let x = 0.0
+        let was: i32 = -1
+        let len: u64 = 0
+        let z: u64 = 0
+        while z <= c && x < width {
+            let za = if z < c { std.num.max(0.0, zone[z * 2]) } else { width }
+            let zb = if z < c { std.num.min(width, zone[z * 2 + 1]) } else { width }
+            if za > x {
+                let v = soft_pixel(spans, first, mut look, r, b, x, f)
+                if v != was {
+                    run(mut out, mut k, len, was)
+                    was = v
+                    len = 0
+                }
+                len += (za - x).to_u64()
+                x = za
+            }
+            while x < zb {
+                let v = soft_pixel(spans, first, mut look, r, b, x, f)
+                if v != was {
+                    run(mut out, mut k, len, was)
+                    was = v
+                    len = 0
+                }
+                len += 1
+                x += 1.0
+            }
+            z += 1
+        }
+        run(mut out, mut k, len, was)
+        r += 1
+    }
+    flush_run(mut out, mut k)
+    lit[0] = k.lit
+    k.at
+}
+
+/// Adds the empty cells up in a coarser grid `s` wide each way, `f` cells each way to one.
+pub fn gather(inner: [u32], nx: u32, words: u32, f: [i32], s: [i32], mut field: [f32]) {
+    for i in 0..field.len() { field[i] = 0.0 }
+    let part = 1.0 / (f[0].to_f64() * f[1].to_f64() * f[2].to_f64())
+    let k = words.to_u64()
+    let w = nx.to_u64()
+    let sx = s[0].to_u64()
+    let sy = s[1].to_u64()
+    let fx = f[0].to_u64()
+    let fy = f[1].to_u64()
+    for l in 0..(inner.len() / k) {
+        let oz = (l / f[2].to_u64() + 1) * sx * sy
+        for q in 0..k {
+            let v = inner[l * k + q].to_u64()
+            let i = q * 32
+            while v != 0 {
+                if (v & 1) != 0 {
+                    let y = i / w
+                    let at = oz + (y / fy + 1) * sx + (i - y * w) / fx + 1
+                    field[at] = (field[at].to_f64() + part).to_f32()
+                }
+                v = v >> 1
+                i += 1
+            }
+        }
+    }
+}
+
+/// Wraps the gathered grid in a smooth closed surface. `m`: where cell 0 is, its step, and the cells
+/// gathered into one, each three long. With no room in `pos` it only counts. `num` gets the points
+/// and the corners.
+pub fn skin(field: [f32], s: [i32], m: [f64], flip: u32, mut vert: [i32], mut pos: [f32], mut idx: [i32], mut num: [i32]) {
+    let sx = s[0].to_u64()
+    let sy = s[1].to_u64()
+    let sz = s[2].to_u64()
+    let off: [u64; 3] = [1, sx, sx * sy]
+    let write = pos.len() > 0
+    let n: u64 = 0
+    for z in 0..(sz - 1) {
+        for y in 0..(sy - 1) {
+            for x in 0..(sx - 1) {
+                let o = x + y * sx + z * sx * sy
+                let mask: u64 = 0
+                for c in 0..8u64 {
+                    let q = o + (c & 1) + ((c >> 1) & 1) * sx + (c >> 2) * off[2]
+                    if field[q].to_f64() >= 0.5 { mask |= 1 << c }
+                }
+                vert[o] = -1
+                if mask != 0 && mask != 255 {
+                    if write {
+                        let p = [0.0f64, 0.0, 0.0]
+                        let hits: f64 = 0.0
+                        for c in 0..8u64 {
+                            for k in 0..3u64 {
+                                let d = c | (1 << k)
+                                if d != c && ((mask >> c) & 1) != ((mask >> d) & 1) {
+                                    let a = field[o + (c & 1) + ((c >> 1) & 1) * sx + (c >> 2) * off[2]].to_f64()
+                                    let b = field[o + (d & 1) + ((d >> 1) & 1) * sx + (d >> 2) * off[2]].to_f64()
+                                    let t = (0.5 - a) / (b - a)
+                                    p[0] += (c & 1).to_f64() + (if k == 0 { t } else { 0.0 })
+                                    p[1] += ((c >> 1) & 1).to_f64() + (if k == 1 { t } else { 0.0 })
+                                    p[2] += (c >> 2).to_f64() + (if k == 2 { t } else { 0.0 })
+                                    hits += 1.0
+                                }
+                            }
+                        }
+                        let w: [f64; 3] = [x.to_f64() + p[0] / hits, y.to_f64() + p[1] / hits, z.to_f64() + p[2] / hits]
+                        for k in 0..3u64 { pos[n * 3 + k] = (m[k] + ((w[k] - 1.0) * m[6 + k] + (m[6 + k] - 1.0) / 2.0) * m[3 + k]).to_f32() }
+                    }
+                    vert[o] = n.to_i32()
+                    n += 1
+                }
+            }
+        }
+    }
+    let c: u64 = 0
+    for z in 1..(sz - 1) {
+        for y in 1..(sy - 1) {
+            for x in 1..(sx - 1) {
+                let o = x + y * sx + z * sx * sy
+                let here = field[o].to_f64() >= 0.5
+                for k in 0..3u64 {
+                    if (field[o + off[k]].to_f64() >= 0.5) != here {
+                        if write {
+                            let u = off[(k + 1) % 3]
+                            let v = off[(k + 2) % 3]
+                            let pa = vert[o - u - v]
+                            let pb = vert[o - v]
+                            let pc = vert[o]
+                            let pd = vert[o - u]
+                            let turn = here != (flip == 1)
+                            idx[c] = pa
+                            idx[c + 1] = if turn { pc } else { pb }
+                            idx[c + 2] = if turn { pb } else { pc }
+                            idx[c + 3] = pa
+                            idx[c + 4] = if turn { pd } else { pc }
+                            idx[c + 5] = if turn { pc } else { pd }
+                        }
+                        c += 6
+                    }
+                }
+            }
+        }
+    }
+    num[0] = n.to_i32()
+    num[1] = c.to_i32()
+}
+
+fn pocket_of(pk: [f64], i0: u64) -> u64 {
+    let i = i0
+    while pk[i * 6].to_u64() != i { i = pk[i * 6].to_u64() }
+    i
+}
+
+/// Every pocket of a hollow, by where it starts while printing. `d`: cells across, words a layer,
+/// cells to a step each way, steps across and down. `pk` gets 6 numbers a pocket: the one it went up
+/// into, its volume (`mm3` a step), its lowest middle (steps) and layer, and scratch. `found` gets
+/// those of at least `least` as they end. Returns how many were found, or -1 with too little room.
+pub fn pools(inner: [u32], d: [i32], mm3: f64, least: f64, mut open: [u8], mut below: [i32], mut here: [i32], mut stack: [i32], mut area: [i32], mut under: [i32], mut pk: [f64], mut found: [i32]) -> i32 {
+    let w = d[0].to_u64()
+    let k = d[1].to_u64()
+    let sx = d[4].to_u64()
+    let n = sx * d[5].to_u64()
+    let count: u64 = 0
+    let done: u64 = 0
+    let stamp: f64 = 0.0
+    for i in 0..n { below[i] = -1 }
+    for l in 0..(inner.len() / k) {
+        for i in 0..n {
+            open[i] = 0
+            here[i] = -1
+        }
+        for q in 0..k {
+            let v = inner[l * k + q].to_u64()
+            let i = q * 32
+            while v != 0 {
+                if (v & 1) != 0 {
+                    let y = i / w
+                    open[y / d[3].to_u64() * sx + (i - y * w) / d[2].to_u64()] = 1
+                }
+                v = v >> 1
+                i += 1
+            }
+        }
+        for s in 0..n {
+            if open[s] == 1 && here[s] == -1 {
+                stamp += 1.0
+                let top: u64 = 1
+                let size: u64 = 0
+                let ids: u64 = 0
+                stack[0] = s.to_i32()
+                here[s] = -2
+                while top > 0 {
+                    top -= 1
+                    let i = stack[top].to_u64()
+                    area[size] = i.to_i32()
+                    size += 1
+                    if below[i] >= 0 {
+                        let u = pocket_of(pk, below[i].to_u64())
+                        if pk[u * 6 + 5] != stamp {
+                            pk[u * 6 + 5] = stamp
+                            under[ids] = u.to_i32()
+                            ids += 1
+                        }
+                    }
+                    let x = i % sx
+                    if x > 0 && open[i - 1] == 1 && here[i - 1] == -1 {
+                        here[i - 1] = -2
+                        stack[top] = (i - 1).to_i32()
+                        top += 1
+                    }
+                    if x + 1 < sx && open[i + 1] == 1 && here[i + 1] == -1 {
+                        here[i + 1] = -2
+                        stack[top] = (i + 1).to_i32()
+                        top += 1
+                    }
+                    if i >= sx && open[i - sx] == 1 && here[i - sx] == -1 {
+                        here[i - sx] = -2
+                        stack[top] = (i - sx).to_i32()
+                        top += 1
+                    }
+                    if i + sx < n && open[i + sx] == 1 && here[i + sx] == -1 {
+                        here[i + sx] = -2
+                        stack[top] = (i + sx).to_i32()
+                        top += 1
+                    }
+                }
+                let id: u64 = 0
+                if ids == 0 {
+                    if count == found.len() { return -1 }
+                    let mx = 0.0
+                    let my = 0.0
+                    for q in 0..size {
+                        mx += (area[q].to_u64() % sx).to_f64()
+                        my += (area[q].to_u64() / sx).to_f64()
+                    }
+                    mx = mx / size.to_f64()
+                    my = my / size.to_f64()
+                    let mid = area[0].to_u64()
+                    let best = 1.0e300
+                    for q in 0..size {
+                        let i = area[q].to_u64()
+                        let dx = (i % sx).to_f64() - mx
+                        let dy = (i / sx).to_f64() - my
+                        if dx * dx + dy * dy < best {
+                            best = dx * dx + dy * dy
+                            mid = i
+                        }
+                    }
+                    id = count
+                    let o = id * 6
+                    pk[o] = id.to_f64()
+                    pk[o + 1] = 0.0
+                    pk[o + 2] = (mid % sx).to_f64()
+                    pk[o + 3] = (mid / sx).to_f64()
+                    pk[o + 4] = l.to_f64()
+                    pk[o + 5] = 0.0
+                    count += 1
+                } else {
+                    // Biggest first, equal ones as they were met.
+                    let i: u64 = 1
+                    while i < ids {
+                        let u = under[i]
+                        let vol = pk[u.to_u64() * 6 + 1]
+                        let j = i
+                        while j > 0 && pk[under[j - 1].to_u64() * 6 + 1] < vol {
+                            under[j] = under[j - 1]
+                            j -= 1
+                        }
+                        under[j] = u
+                        i += 1
+                    }
+                    id = under[0].to_u64()
+                    for q in 1..ids {
+                        let u = under[q].to_u64()
+                        if pk[u * 6 + 1] >= least {
+                            found[done] = u.to_i32()
+                            done += 1
+                        }
+                        pk[u * 6] = id.to_f64()
+                    }
+                }
+                pk[id * 6 + 1] += size.to_f64() * mm3
+                for q in 0..size { here[area[q].to_u64()] = id.to_i32() }
+            }
+        }
+        for i in 0..n { below[i] = here[i] }
+    }
+    for i in 0..count {
+        if pk[i * 6].to_u64() == i && pk[i * 6 + 1] >= least {
+            found[done] = i.to_i32()
+            done += 1
+        }
+    }
+    done.to_i32()
+}
+
+/// Where a ray from `o` along `d` goes through the mesh: how far along, and 1 going in or -1 coming
+/// out, in the order of the triangles. Counts on past the room in `t`.
+pub fn pierce(p: [f32], ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64, mut t: [f64], mut w: [i32]) -> u64 {
+    // Most triangles are wholly to one side of the upright sheet the ray lies in.
+    let up = dx * dx + dy * dy < 0.000001
+    let ex = if up { 1.0 } else { -dy }
+    let ey = if up { 0.0 } else { dx }
+    let mid = ox * ex + oy * ey
+    let n: u64 = 0
+    for q in 0..(p.len() / 9) {
+        let i = q * 9
+        let ax = p[i].to_f64()
+        let ay = p[i + 1].to_f64()
+        let bx = p[i + 3].to_f64()
+        let by = p[i + 4].to_f64()
+        let cx = p[i + 6].to_f64()
+        let cy = p[i + 7].to_f64()
+        let sa = ax * ex + ay * ey - mid
+        let sb = bx * ex + by * ey - mid
+        let sc = cx * ex + cy * ey - mid
+        if !((sa > 0.000001 && sb > 0.000001 && sc > 0.000001) || (sa < -0.000001 && sb < -0.000001 && sc < -0.000001)) {
+            let az = p[i + 2].to_f64()
+            let ux = bx - ax
+            let uy = by - ay
+            let uz = p[i + 5].to_f64() - az
+            let vx = cx - ax
+            let vy = cy - ay
+            let vz = p[i + 8].to_f64() - az
+            let hx = dy * vz - dz * vy
+            let hy = dz * vx - dx * vz
+            let hz = dx * vy - dy * vx
+            let det = ux * hx + uy * hy + uz * hz
+            if !(det.abs() < 0.000000000001) {
+                let f = 1.0 / det
+                let sx = ox - ax
+                let sy = oy - ay
+                let sz = oz - az
+                let u = f * (sx * hx + sy * hy + sz * hz)
+                if !(u < 0.0 || u > 1.0) {
+                    let qx = sy * uz - sz * uy
+                    let qy = sz * ux - sx * uz
+                    let qz = sx * uy - sy * ux
+                    let v = f * (dx * qx + dy * qy + dz * qz)
+                    if !(v < 0.0 || u + v > 1.0) {
+                        let far = f * (vx * qx + vy * qy + vz * qz)
+                        if far > 0.0001 {
+                            if n < t.len() {
+                                t[n] = far
+                                w[n] = if det > 0.0 { 1 } else { -1 }
+                            }
+                            n += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    n
+}
