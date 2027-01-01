@@ -1,0 +1,326 @@
+/// The last look at finished supports: how close bars come to the model's own triangles. Same
+/// answers as `Clearance` in `clear.ts`. And packing a mesh for drawing, as in `packMesh.ts`.
+namespace geo
+
+@inline
+fn low3(a: f64, b: f64, c: f64) -> f64 { std.num.min(a, std.num.min(b, c)) }
+@inline
+fn high3(a: f64, b: f64, c: f64) -> f64 { std.num.max(a, std.num.max(b, c)) }
+
+/// Which cube along axis `k` holds `v`, the nearest one when it is outside. `g` is the low corner
+/// (x, y, z), the size of a cube, and how many there are each way.
+@inline
+fn cube(g: [f64], v: f64, k: u64) -> i64 {
+    std.num.max(0.0, std.num.min(((v - g[k]) / g[3]).floor(), g[4 + k] - 1.0)).to_i64()
+}
+
+/// Sorts triangles into cubes: counts into `start` when `items` is empty, else fills `items`.
+/// Returns how many entries.
+pub fn cubes(p: [f32], g: [f64], mut start: [i32], mut items: [i32]) -> u64 {
+    let nx = g[4].to_i64()
+    let ny = g[5].to_i64()
+    let fill = items.len() > 0
+    if !fill { for i in 0..start.len() { start[i] = 0 } }
+    for t in 0..(p.len() / 9) {
+        let o = t * 9
+        let xa = p[o].to_f64()
+        let ya = p[o + 1].to_f64()
+        let za = p[o + 2].to_f64()
+        let xb = p[o + 3].to_f64()
+        let yb = p[o + 4].to_f64()
+        let zb = p[o + 5].to_f64()
+        let xc = p[o + 6].to_f64()
+        let yc = p[o + 7].to_f64()
+        let zc = p[o + 8].to_f64()
+        let sum = xa + ya + za + xb + yb + zb + xc + yc + zc
+        // Corners that aren't numbers are in no cube.
+        if sum - sum == 0.0 {
+            let x0 = cube(g, low3(xa, xb, xc), 0)
+            let x1 = cube(g, high3(xa, xb, xc), 0)
+            let y0 = cube(g, low3(ya, yb, yc), 1)
+            let y1 = cube(g, high3(ya, yb, yc), 1)
+            let z = cube(g, low3(za, zb, zc), 2)
+            let z1 = cube(g, high3(za, zb, zc), 2)
+            while z <= z1 {
+                let y = y0
+                while y <= y1 {
+                    let x = x0
+                    while x <= x1 {
+                        let k = ((z * ny + y) * nx + x).to_u64()
+                        if fill { items[start[k].to_u64()] = t.to_i32() }
+                        start[k] += 1
+                        x += 1
+                    }
+                    y += 1
+                }
+                z += 1
+            }
+        }
+    }
+    if fill {
+        let k = start.len() - 1
+        while k > 0 {
+            start[k] = start[k - 1]
+            k -= 1
+        }
+        start[0] = 0
+        return items.len()
+    }
+    let sum: i32 = 0
+    for k in 0..start.len() {
+        let c = start[k]
+        start[k] = sum
+        sum += c
+    }
+    sum.to_u64()
+}
+
+@inline
+fn unit(v: f64) -> f64 { std.num.max(0.0, std.num.min(1.0, v)) }
+
+/// Squared distance between the segments a-b and c-d.
+@inline
+fn seg_seg(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, cx: f64, cy: f64, cz: f64, dx: f64, dy: f64, dz: f64) -> f64 {
+    let ux = bx - ax
+    let uy = by - ay
+    let uz = bz - az
+    let vx = dx - cx
+    let vy = dy - cy
+    let vz = dz - cz
+    let wx = ax - cx
+    let wy = ay - cy
+    let wz = az - cz
+    let a = ux * ux + uy * uy + uz * uz
+    let e = vx * vx + vy * vy + vz * vz
+    let f = vx * wx + vy * wy + vz * wz
+    let s = 0.0
+    let t = 0.0
+    if a < 0.00000000000001 {
+        t = if e < 0.00000000000001 { 0.0 } else { unit(f / e) }
+    } else {
+        let c = ux * wx + uy * wy + uz * wz
+        if e < 0.00000000000001 {
+            s = unit(-c / a)
+        } else {
+            let b = ux * vx + uy * vy + uz * vz
+            let den = a * e - b * b
+            s = if den > 0.00000000000001 { unit((b * f - c * e) / den) } else { 0.0 }
+            t = (b * s + f) / e
+            if t < 0.0 {
+                t = 0.0
+                s = unit(-c / a)
+            } else if t > 1.0 {
+                t = 1.0
+                s = unit((b - c) / a)
+            }
+        }
+    }
+    let x = wx + ux * s - vx * t
+    let y = wy + uy * s - vy * t
+    let z = wz + uz * s - vz * t
+    x * x + y * y + z * z
+}
+
+/// Whether the segment a-b comes within the root of `r2` of the triangle at `o`.
+fn bar_to_tri(p: [f32], o: u64, ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, r2: f64) -> bool {
+    let x1 = p[o].to_f64()
+    let y1 = p[o + 1].to_f64()
+    let z1 = p[o + 2].to_f64()
+    let x2 = p[o + 3].to_f64()
+    let y2 = p[o + 4].to_f64()
+    let z2 = p[o + 5].to_f64()
+    let x3 = p[o + 6].to_f64()
+    let y3 = p[o + 7].to_f64()
+    let z3 = p[o + 8].to_f64()
+    if seg_seg(ax, ay, az, bx, by, bz, x1, y1, z1, x2, y2, z2) < r2 { return true }
+    if seg_seg(ax, ay, az, bx, by, bz, x2, y2, z2, x3, y3, z3) < r2 { return true }
+    if seg_seg(ax, ay, az, bx, by, bz, x3, y3, z3, x1, y1, z1) < r2 { return true }
+    let ux = x2 - x1
+    let uy = y2 - y1
+    let uz = z2 - z1
+    let vx = x3 - x1
+    let vy = y3 - y1
+    let vz = z3 - z1
+    let nx = uy * vz - uz * vy
+    let ny = uz * vx - ux * vz
+    let nz = ux * vy - uy * vx
+    let nn = nx * nx + ny * ny + nz * nz
+    if nn < 0.000000000000000001 { return false }
+    let da = (ax - x1) * nx + (ay - y1) * ny + (az - z1) * nz
+    let db = (bx - x1) * nx + (by - y1) * ny + (bz - z1) * nz
+    if da * da / nn < r2 && over(ax - x1, ay - y1, az - z1, ux, uy, uz, vx, vy, vz, nx, ny, nz, nn) { return true }
+    if db * db / nn < r2 && over(bx - x1, by - y1, bz - z1, ux, uy, uz, vx, vy, vz, nx, ny, nz, nn) { return true }
+    if da * db < 0.0 {
+        let k = da / (da - db)
+        return over(ax + (bx - ax) * k - x1, ay + (by - ay) * k - y1, az + (bz - az) * k - z1, ux, uy, uz, vx, vy, vz, nx, ny, nz, nn)
+    }
+    false
+}
+
+/// Whether w, from a triangle's first corner, is straight over the triangle with sides u and v.
+@inline
+fn over(wx: f64, wy: f64, wz: f64, ux: f64, uy: f64, uz: f64, vx: f64, vy: f64, vz: f64, nx: f64, ny: f64, nz: f64, nn: f64) -> bool {
+    let g = ((uy * wz - uz * wy) * nx + (uz * wx - ux * wz) * ny + (ux * wy - uy * wx) * nz) / nn
+    let b = ((wy * vz - wz * vy) * nx + (wz * vx - wx * vz) * ny + (wx * vy - wy * vx) * nz) / nn
+    g >= 0.0 && b >= 0.0 && g + b <= 1.0
+}
+
+/// Whether the bar a-b, `r` thick, touches a triangle. The last place of `seen` counts the looks.
+fn near_tri(p: [f32], g: [f64], start: [i32], items: [i32], mut seen: [i32], ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, r: f64) -> bool {
+    let x0 = std.num.min(ax, bx) - r
+    let x1 = std.num.max(ax, bx) + r
+    let y0 = std.num.min(ay, by) - r
+    let y1 = std.num.max(ay, by) + r
+    let z0 = std.num.min(az, bz) - r
+    let z1 = std.num.max(az, bz) + r
+    if x1 < g[0] || y1 < g[1] || z1 < g[2] || x0 > g[0] + g[4] * g[3] || y0 > g[1] + g[5] * g[3] || z0 > g[2] + g[6] * g[3] { return false }
+    let count = seen.len() - 1
+    seen[count] += 1
+    let turn = seen[count]
+    let nx = g[4].to_i64()
+    let ny = g[5].to_i64()
+    let i0 = cube(g, x0, 0)
+    let i1 = cube(g, x1, 0)
+    let j0 = cube(g, y0, 1)
+    let j1 = cube(g, y1, 1)
+    let z = cube(g, z0, 2)
+    let ze = cube(g, z1, 2)
+    let r2 = r * r
+    while z <= ze {
+        let y = j0
+        while y <= j1 {
+            let row = (z * ny + y) * nx
+            for q in start[(row + i0).to_u64()].to_u64()..start[(row + i1 + 1).to_u64()].to_u64() {
+                let t = items[q].to_u64()
+                if seen[t] != turn {
+                    seen[t] = turn
+                    let o = t * 9
+                    let xa = p[o].to_f64()
+                    let xb = p[o + 3].to_f64()
+                    let xc = p[o + 6].to_f64()
+                    if low3(xa, xb, xc) <= x1 && high3(xa, xb, xc) >= x0 {
+                        let ya = p[o + 1].to_f64()
+                        let yb = p[o + 4].to_f64()
+                        let yc = p[o + 7].to_f64()
+                        if low3(ya, yb, yc) <= y1 && high3(ya, yb, yc) >= y0 {
+                            let za = p[o + 2].to_f64()
+                            let zb = p[o + 5].to_f64()
+                            let zc = p[o + 8].to_f64()
+                            if low3(za, zb, zc) <= z1 && high3(za, zb, zc) >= z0 && bar_to_tri(p, o, ax, ay, az, bx, by, bz, r2) { return true }
+                        }
+                    }
+                }
+            }
+            y += 1
+        }
+        z += 1
+    }
+    false
+}
+
+/// Whether the round bar from (ax, ay, az), `ra` thick, to (bx, by, bz), `rb` thick, comes within
+/// `air` of the model.
+pub fn rod(p: [f32], g: [f64], start: [i32], items: [i32], mut seen: [i32], ax: f64, ay: f64, az: f64, ra: f64, bx: f64, by: f64, bz: f64, rb: f64, air: f64) -> bool {
+    let dx = bx - ax
+    let dy = by - ay
+    let dz = bz - az
+    let len = (dx * dx + dy * dy + dz * dz).sqrt()
+    let piece = if ra == rb { 1.0 } else { 0.4 }
+    let parts = std.num.max(1.0, (len / piece).ceil())
+    let i = 0.0
+    while i < parts {
+        let k = i / parts
+        let m = (i + 1.0) / parts
+        let r = std.num.max(ra + (rb - ra) * k, ra + (rb - ra) * m) + air
+        if near_tri(p, g, start, items, mut seen, ax + dx * k, ay + dy * k, az + dz * k, ax + dx * m, ay + dy * m, az + dz * m, r) { return true }
+        i += 1.0
+    }
+    false
+}
+
+/// Spreads 10 bits out to every third one.
+@inline
+fn third(a: u64) -> u64 {
+    let out: u64 = 0
+    let bit: u64 = 1
+    let place: u64 = 1
+    for i in 0..10 {
+        if (a / bit) % 2 == 1 { out += place }
+        bit *= 2
+        place *= 8
+    }
+    out
+}
+
+/// Where each triangle's first corner lies on a curve that winds through space, so triangles that
+/// are close together get numbers that are close together.
+pub fn curve(tri: [i32], v: [f64], n: u64, mut key: [f64]) {
+    let low = [v[0], v[1], v[2]]
+    let high = [v[0], v[1], v[2]]
+    for i in 0..n {
+        for k in 0..3 {
+            let a = v[i * 3 + k]
+            if a < low[k] { low[k] = a }
+            if a > high[k] { high[k] = a }
+        }
+    }
+    let size = std.num.max(high3(high[0] - low[0], high[1] - low[1], high[2] - low[2]), 0.000001)
+    for t in 0..key.len() {
+        let a = tri[t * 3]
+        if a < 0 {
+            key[t] = 0.0
+        } else {
+            let o = a.to_u64() * 3
+            let x = ((v[o] - low[0]) / size * 1023.0).floor().to_u64()
+            let y = ((v[o + 1] - low[1]) / size * 1023.0).floor().to_u64()
+            let z = ((v[o + 2] - low[2]) / size * 1023.0).floor().to_u64()
+            key[t] = (third(x) + third(y) * 2 + third(z) * 4).to_f64()
+        }
+    }
+}
+
+/// Numbers points in the order the triangles use them. With `normal` (one per corner) a point is
+/// split where its normals differ. Returns how many corners `index` got, and leaves the number of
+/// points in `next[0]`; or the full count plus one when `position` is too small.
+pub fn pack(tri: [i32], v: [f64], order: [u32], normal: [f32], mut first: [i32], mut next: [i32], mut position: [f32], mut normals: [f32], mut index: [u32]) -> u64 {
+    for i in 0..first.len() { first[i] = -1 }
+    let smooth = normal.len() > 0
+    let room = position.len() / 3
+    let used: u64 = 0
+    let m: u64 = 0
+    for i in 0..order.len() {
+        let t = order[i].to_u64() * 3
+        let a = tri[t]
+        let b = tri[t + 1]
+        let c = tri[t + 2]
+        if a >= 0 && b >= 0 && c >= 0 && a != b && b != c && a != c {
+            for k in 0..3 {
+                let id = tri[t + k].to_u64()
+                let q = (t + k) * 3
+                let at = first[id]
+                if smooth {
+                    while at >= 0 {
+                        let w = at.to_u64() * 3
+                        if normals[w].to_f64() * normal[q].to_f64() + normals[w + 1].to_f64() * normal[q + 1].to_f64() + normals[w + 2].to_f64() * normal[q + 2].to_f64() >= 0.9995 { break }
+                        at = next[at.to_u64() + 1]
+                    }
+                }
+                if at < 0 {
+                    if m == room { return index.len() + 1 }
+                    at = m.to_i32()
+                    for j in 0..3 { position[m * 3 + j] = v[id * 3 + j].to_f32() }
+                    if smooth {
+                        for j in 0..3 { normals[m * 3 + j] = normal[q + j] }
+                        next[m + 1] = first[id]
+                    }
+                    first[id] = at
+                    m += 1
+                }
+                index[used] = at.to_u32()
+                used += 1
+            }
+        }
+    }
+    next[0] = m.to_i32()
+    used
+}

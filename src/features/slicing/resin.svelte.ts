@@ -64,7 +64,7 @@ export interface ResinResult {
   islandCount: number
   /** For the exposure test print: each piece's exposure, left to right. */
   test?: number[]
-  support?: { count: number; onModel: number; missed: number; lift: number; fixes: number; spots: Float32Array; tip: number; load: number; starter: boolean; kept: number; ledges: number; longRuns: number; narrow: boolean }
+  support?: { count: number; onModel: number; missed: number; cut: number; lift: number; fixes: number; spots: Float32Array; tip: number; load: number; starter: boolean; kept: number; ledges: number; longRuns: number; narrow: boolean }
   /** Middle of the print and its bottom, in the model's coordinates. */
   origin: { cx: number; cy: number; minZ: number }
   mirror: boolean
@@ -87,6 +87,8 @@ export interface BuiltSupports {
   count: number
   onModel: number
   missed: number
+  /** Taken out because every way to them ran through the model. */
+  cut: number
   lift: number
   fixes: number
   spots: Float32Array
@@ -651,7 +653,7 @@ export async function addSupports(keep = false) {
     base = { modelId, key, model, place, moved: false, engine, ready: engine !== 'original' ? out.ready : null }
     time('supports', engine, started, out.took, model)
     const g = out.support
-    resin.built = { modelId, count: g.count, onModel: g.onModel, missed: g.missed, lift: g.lift, fixes: out.islandFixes, spots: g.spots, load: g.load, starter: g.starter, kept: g.kept, ledges: g.ledges, longRuns: g.longRuns, narrow: g.narrow }
+    resin.built = { modelId, count: g.count, onModel: g.onModel, missed: g.missed, cut: g.cut, lift: g.lift, fixes: out.islandFixes, spots: g.spots, load: g.load, starter: g.starter, kept: g.kept, ledges: g.ledges, longRuns: g.longRuns, narrow: g.narrow }
     resin.outdated = false
     resin.showSupports = true
     supportPreview = { triangles: g.preview, lift: g.lift, model }
@@ -959,7 +961,7 @@ export async function sliceResinModel() {
       name: model.name.replace(/\.[^.]+$/, ''),
       islands: out.islands,
       islandCount: out.islandCount,
-      support: out.support ? { count: out.support.count, onModel: out.support.onModel, missed: out.support.missed, lift: out.support.lift, fixes: out.islandFixes ?? 0, spots: out.support.spots, tip: resin.supports.tip, load: out.support.load, starter: out.support.starter, kept: out.support.kept, ledges: out.support.ledges, longRuns: out.support.longRuns, narrow: out.support.narrow } : undefined,
+      support: out.support ? { count: out.support.count, onModel: out.support.onModel, missed: out.support.missed, cut: out.support.cut, lift: out.support.lift, fixes: out.islandFixes ?? 0, spots: out.support.spots, tip: resin.supports.tip, load: out.support.load, starter: out.support.starter, kept: out.support.kept, ledges: out.support.ledges, longRuns: out.support.longRuns, narrow: out.support.narrow } : undefined,
       origin: out.origin,
       mirror: settings.mirror,
       layerHeight: settings.layerHeight,
@@ -969,7 +971,7 @@ export async function sliceResinModel() {
       hollow: out.hollow ? { ...out.hollow, drain: resin.hollow.drain } : undefined,
     }
     const g = out.support
-    resin.built = g ? { modelId: ws.activeId, count: g.count, onModel: g.onModel, missed: g.missed, lift: g.lift, fixes: out.islandFixes ?? 0, spots: g.spots, load: g.load, starter: g.starter, kept: g.kept, ledges: g.ledges, longRuns: g.longRuns, narrow: g.narrow } : null
+    resin.built = g ? { modelId: ws.activeId, count: g.count, onModel: g.onModel, missed: g.missed, cut: g.cut, lift: g.lift, fixes: out.islandFixes ?? 0, spots: g.spots, load: g.load, starter: g.starter, kept: g.kept, ledges: g.ledges, longRuns: g.longRuns, narrow: g.narrow } : null
     // Drain holes push supports aside, so those are not the ones to start the next slice from.
     base = g ? { modelId: ws.activeId, key, model: placed, place, moved: false, engine, ready: engine !== 'original' && !venting && !resin.hollow.enabled ? (out.ready ?? null) : (ready ?? null) } : null
     recheckSupports()

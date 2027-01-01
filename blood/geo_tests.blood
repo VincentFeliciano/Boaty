@@ -97,3 +97,19 @@ test "a face and its reverse both go" {
     distinct(tri, v, mut keep, mut table, mut st)
     assert keep[0] == 0 && keep[1] == 0 && keep[2] == 1 && st[1] == 2
 }
+
+test "a bar is measured against the sheet, not its shadow" {
+    let p: Vec<f32> = []
+    square(mut p, 2.0, true)
+    let g: Vec<f64> = [0.0, 0.0, 2.0, 5.0, 3.0, 3.0, 1.0]
+    let start: Vec<i32> = Vec.filled(10, 0)
+    let none: Vec<i32> = []
+    let n = cubes(p, g, mut start, mut none)
+    let items: Vec<i32> = Vec.filled(n, 0)
+    let _ = cubes(p, g, mut start, mut items)
+    let seen: Vec<i32> = Vec.filled(3, 0)
+    assert rod(p, g, start, items, mut seen, 4.0, 5.0, 0.0, 0.2, 4.0, 5.0, 4.0, 0.2, 0.0)
+    assert !rod(p, g, start, items, mut seen, 4.0, 5.0, 0.0, 0.2, 4.0, 5.0, 1.7, 0.2, 0.0)
+    assert rod(p, g, start, items, mut seen, 4.0, 5.0, 0.0, 0.2, 4.0, 5.0, 1.7, 0.2, 0.15)
+    assert !rod(p, g, start, items, mut seen, 10.5, 5.0, 0.0, 0.2, 10.5, 5.0, 4.0, 0.2, 0.1)
+}

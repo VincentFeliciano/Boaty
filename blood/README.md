@@ -13,4 +13,4 @@ The `*Fast.ts` files are copies of the original steps that call the engine. The 
 
 Engine files put in Boaty's `Engines` folder are tried against the original (`src/engine/engineCheck.ts`) before they can be picked.
 
-Not in Blood: filament slicing (OrcaSlicer). Resin layers that are hollowed, drilled, blurred or size-compensated use it only for the cutting.
+Not in Blood: filament slicing (OrcaSlicer), the shapes of trees, webs and woven posts, hollowing and drain holes, the cutting and sculpting tools, and the light copy for slow PCs. Resin layers that are hollowed, drilled, blurred or size-compensated use it only for the cutting.

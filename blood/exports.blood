@@ -1,4 +1,4 @@
-/// The calls the app makes: thin exports over `geo.blood`, `layers.blood` `mesh.blood` and `turn.blood`. Made by gen.py.
+/// The calls the app makes: thin exports over `geo.blood`, `layers.blood`, `mesh.blood`, `turn.blood` and `clear.blood`. Made by gen.py.
 namespace geo
 
 @export("geo_weld")
@@ -93,3 +93,15 @@ pub fn geo_starts(v: [f32], first: [i32], next: [i32], dx: f64, dy: f64, dz: f64
 
 @export("geo_spread")
 pub fn geo_spread(v: [f32], d: [f64], mut out: [f64]) { spread(v, d, mut out) }
+
+@export("geo_cubes")
+pub fn geo_cubes(p: [f32], g: [f64], mut start: [i32], mut items: [i32]) -> u32 { cubes(p, g, mut start, mut items).to_u32() }
+
+@export("geo_rod")
+pub fn geo_rod(p: [f32], g: [f64], start: [i32], items: [i32], mut seen: [i32], ax: f64, ay: f64, az: f64, ra: f64, bx: f64, by: f64, bz: f64, rb: f64, air: f64) -> u32 { if rod(p, g, start, items, mut seen, ax, ay, az, ra, bx, by, bz, rb, air) { 1 } else { 0 } }
+
+@export("geo_curve")
+pub fn geo_curve(tri: [i32], v: [f64], n: u32, mut key: [f64]) { curve(tri, v, n.to_u64(), mut key) }
+
+@export("geo_pack")
+pub fn geo_pack(tri: [i32], v: [f64], order: [u32], normal: [f32], mut first: [i32], mut next: [i32], mut position: [f32], mut normals: [f32], mut index: [u32]) -> u32 { pack(tri, v, order, normal, mut first, mut next, mut position, mut normals, mut index).to_u32() }

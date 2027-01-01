@@ -1,6 +1,7 @@
 // The Blood geometry (blood/geo.blood, compiled to WebAssembly) for the fast engine. Each call
 // answers exactly what the TypeScript it stands in for would. Anything unexpected throws, and the
 // caller falls back to the original engine.
+import { AIR, cubesOf, type Clear } from './clear.ts'
 import { GEO_WASM } from './geoWasm.ts'
 
 interface Exports {
@@ -12,8 +13,8 @@ interface Exports {
 }
 
 /** The calls this app needs from an engine file. A file answers the same number from `geo_api`. */
-export const API = 3
-const CALLS = ['api', 'grid', 'hits', 'inside', 'column_clear', 'bar_clear', 'gap_clear', 'strand_fits', 'weld', 'normals', 'links', 'ridges', 'sort_order', 'activate', 'cut', 'count_rows', 'sweep', 'encode', 'pixels', 'islands', 'gaps', 'meets', 'weld_at', 'weld_near', 'distinct', 'edges', 'sides', 'tree', 'crossings', 'cast', 'starts', 'spread']
+export const API = 4
+const CALLS = ['api', 'grid', 'hits', 'inside', 'column_clear', 'bar_clear', 'gap_clear', 'strand_fits', 'weld', 'normals', 'links', 'ridges', 'sort_order', 'activate', 'cut', 'count_rows', 'sweep', 'encode', 'pixels', 'islands', 'gaps', 'meets', 'weld_at', 'weld_near', 'distinct', 'edges', 'sides', 'tree', 'crossings', 'cast', 'starts', 'spread', 'cubes', 'rod', 'curve', 'pack']
 
 let module: WebAssembly.Module | null = null
 /** Uses an engine file from the Engines folder from now on, or the built-in one. */
@@ -211,6 +212,31 @@ export class Geo {
   }
 }
 export type Shape = ReturnType<Geo['shape']>
+
+/** `Clearance` (clear.ts) in Blood: how close bars come to the model. */
+export class BloodClearance implements Clear {
+  private x = load()
+  private p: Block
+  private g: Block
+  private start: Block
+  private items: Block
+  private seen: Block
+  constructor(p: Float32Array) {
+    const x = this.x
+    const { lo, cell, n } = cubesOf(p)
+    const P = (this.p = copy(x, 'f32', p)), g = (this.g = copy(x, 'f64', [...lo, cell, ...n]))
+    const start = (this.start = new Block(x, 'i32', n[0] * n[1] * n[2] + 1))
+    const count = x.geo_cubes!(P.at, P.n, g.at, g.n, start.at, start.n, 0, 0) >>> 0
+    this.items = new Block(x, 'i32', count)
+    if (count) x.geo_cubes!(P.at, P.n, g.at, g.n, start.at, start.n, this.items.at, count)
+    this.seen = new Block(x, 'i32', p.length / 9 + 1)
+    this.seen.v.fill(0)
+  }
+  touches(a: P, ra: number, b: P, rb: number, air = AIR): boolean {
+    const { p, g, start, items, seen } = this
+    return this.x.geo_rod!(p.at, p.n, g.at, g.n, start.at, start.n, items.at, items.n, seen.at, seen.n, a.x, a.y, a.z, ra, b.x, b.y, b.z, rb, air) === 1
+  }
+}
 
 /** Where the plate sits in pixels, for `LayerCutter`. */
 export interface PixelMap {
@@ -410,6 +436,36 @@ const take = <T extends View>(b: Block, n = b.n) => b.v.slice(0, n) as T
 
 /** Scanning and repair (mesh.blood). */
 export const mesh = {
+  /**
+   * Packs a mesh for drawing: each point once, in the order the triangles use them, and triangles
+   * that lie together next to each other. `normal` (one per corner) is for smooth shading.
+   */
+  pack(p: Float32Array, normal: Float32Array | null): { position: Float32Array; normal: Float32Array | null; index: Uint32Array } {
+    const x = load()
+    const tris = Math.floor(p.length / 9)
+    const P = copy(x, 'f32', p), tri = new Block(x, 'i32', tris * 3)
+    const v = new Block(x, 'f64', tris * 3 * 3)
+    const table = new Block(x, 'i32', power(tris * 4.5))
+    const n = x.geo_weld_at!(P.at, P.n, 1e5, tri.at, tri.n, v.at, v.n, table.at, table.n) >>> 0
+    table.free()
+    P.free()
+    const key = new Block(x, 'f64', tris), order = new Block(x, 'u32', tris), spare = new Block(x, 'u32', tris)
+    x.geo_curve!(tri.at, tri.n, v.at, v.n, n, key.at, key.n)
+    x.geo_sort_order!(key.at, key.n, order.at, order.n, spare.at, spare.n)
+    spare.free()
+    key.free()
+    const N = copy(x, 'f32', normal ?? [])
+    const first = new Block(x, 'i32', Math.max(1, n)), index = new Block(x, 'u32', tris * 3)
+    for (let room = Math.max(1, n); ; room *= 2) {
+      const next = new Block(x, 'i32', normal ? room + 1 : 1), position = new Block(x, 'f32', room * 3), normals = new Block(x, 'f32', normal ? room * 3 : 0)
+      const used = x.geo_pack!(tri.at, tri.n, v.at, v.n, order.at, order.n, N.at, N.n, first.at, first.n, next.at, next.n, position.at, position.n, normals.at, normals.n, index.at, index.n) >>> 0
+      if (used <= tris * 3) {
+        const m = next.v[0]! * 3
+        return { position: (position.v as Float32Array).slice(0, m), normal: normal && (normals.v as Float32Array).slice(0, m), index: (index.v as Uint32Array).slice(0, used) }
+      }
+      for (const b of [next, position, normals]) b.free()
+    }
+  },
   /** Points at `scale` steps per mm: the point of each corner (-1: not a number), and x, y, z of each. */
   weld(p: Float32Array, scale: number) {
     const x = load()

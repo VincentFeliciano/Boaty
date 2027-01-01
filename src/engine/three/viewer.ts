@@ -1,4 +1,5 @@
 import { lightMesh } from './lightMesh'
+import type { PackedMesh } from './packMesh'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js'
@@ -127,10 +128,25 @@ function getRingTexture() {
   return ringTexture
 }
 
+/** Whether all three corners of each triangle (of a good sample) have the same normal. */
+function isFlat(n: THREE.BufferAttribute): boolean {
+  const tris = Math.floor(n.count / 3)
+  const step = Math.max(1, Math.floor(tris / 2000))
+  for (let t = 0; t < tris; t += step)
+    for (let k = 1; k < 3; k++) if (Math.abs(n.getX(t * 3) - n.getX(t * 3 + k)) + Math.abs(n.getY(t * 3) - n.getY(t * 3 + k)) + Math.abs(n.getZ(t * 3) - n.getZ(t * 3 + k)) > 1e-3) return false
+  return true
+}
+
 /** How sharp the view is drawn while it moves, full first. */
-const MOVE_SCALE = [1, 0.75, 0.55]
-/** Triangles on show from which light copies are drawn while the view moves, and the smallest mesh to get one. */
-const HEAVY = 600_000
+const MOVE_SCALE = [1, 0.75]
+/** Triangles on show from which a plate counts as heavy, and the smallest mesh to be packed for drawing. */
+const HEAVY = 1_500_000
+/** Packing takes some memory while it runs; beyond this many triangles in one mesh it is left out. */
+const MOST = 12_000_000
+/** Frames slower than this (ms) while moving, even packed: the light copy takes over until it stops. */
+const TOO_SLOW = 45
+/** Triangles in a light copy: close to the full picture at the size of a screen. */
+const LIGHT = 1_200_000
 const LIGHT_FROM = 60_000
 const HOLDS = ['pointerdown', 'pointerup', 'pointercancel'] as const
 const WAKERS = ['pointerdown', 'pointerup', 'click', 'wheel', 'keydown', 'keyup', 'input', 'change', 'drop'] as const
@@ -184,6 +200,10 @@ export class Viewer {
   private heavy = false
   private lights = new Map<THREE.BufferGeometry, { of: THREE.BufferAttribute; version: number; geo: THREE.BufferGeometry }>()
   private lightJob = 0
+  private packed = new Map<THREE.BufferGeometry, { of: THREE.BufferAttribute; version: number; geo: THREE.BufferGeometry | null; flat: boolean }>()
+  private packing: Worker | null = null
+  /** This PC can't turn what is on show smoothly in full, even packed. */
+  private slow = false
   private disposed = false
   /** A mouse button is down. */
   private held = false
@@ -409,7 +429,7 @@ export class Viewer {
     this.ro = new ResizeObserver(() => {
       this.resize()
       // Resizing clears the picture; draw it again before it is shown.
-      this.composer.render()
+      this.draw()
     })
     this.ro.observe(container)
     this.resize()
@@ -522,6 +542,7 @@ export class Viewer {
     this.wake()
     this.moveStep = 0
     this.stepLocked = false
+    this.slow = false
     this.movedFrames = 0
   }
 
@@ -571,9 +592,8 @@ export class Viewer {
     this.updateMarks()
     this.updateIslands()
     this.stepPlayback()
-    if (light && this.heavy) return this.drawLight()
-    this.prepareLight()
-    this.composer.render()
+    this.prepare()
+    this.draw(light && this.heavy && this.slow)
   }
 
   /** Meshes on show that are worth a light copy. */
@@ -601,9 +621,68 @@ export class Viewer {
     return l && l.of === g.getAttribute('position') && l.version === l.of.version ? l.geo : null
   }
 
-  /** Makes the light copies a heavy plate still lacks, a little at a time. */
-  private prepareLight() {
+  /** The packed form of `g`: the full model, for a fraction of the drawing work. Null until it is made. */
+  private packedOf(g: THREE.BufferGeometry) {
+    const l = this.packed.get(g)
+    return l && l.of === g.getAttribute('position') && l.version === l.of.version ? l : null
+  }
+
+  /** Packs the big meshes on show one by one, in the background; on slow graphics makes light copies too. */
+  private prepare() {
     const big = this.bigMeshes()
+    const shown = new Set(big.map((m) => m.geometry))
+    for (const [g, l] of this.packed) {
+      if (shown.has(g)) continue
+      l.geo?.dispose()
+      this.packed.delete(g)
+    }
+    if (!this.packing && !this.surfDrag) {
+      const g = big.find((m) => !this.packedOf(m.geometry))?.geometry
+      if (g) this.pack(g)
+    }
+    if (this.slow) this.prepareLight(big)
+  }
+
+  private pack(g: THREE.BufferGeometry) {
+    const of = g.getAttribute('position') as THREE.BufferAttribute
+    const version = of.version
+    const done = (geo: THREE.BufferGeometry | null, flat: boolean) => {
+      this.packing?.terminate()
+      this.packing = null
+      if (this.disposed || g.getAttribute('position') !== of || of.version !== version) return geo?.dispose()
+      const old = this.packed.get(g)
+      if (old) old.geo?.dispose()
+      else
+        g.addEventListener('dispose', () => {
+          this.packed.get(g)?.geo?.dispose()
+          this.packed.delete(g)
+        })
+      this.packed.set(g, { of, version, geo, flat })
+      this.relearn()
+    }
+    // Already one point each, or too big to be worth the memory.
+    if (g.index || of.count / 3 > MOST) return done(null, false)
+    const n = g.getAttribute('normal') as THREE.BufferAttribute | undefined
+    const flat = !n || isFlat(n)
+    const w = new Worker(new URL('./packMesh.worker.ts', import.meta.url), { type: 'module' })
+    this.packing = w
+    w.onmessage = (m: MessageEvent<{ result?: PackedMesh }>) => {
+      const r = m.data.result
+      if (!r) return done(null, false)
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.BufferAttribute(r.position, 3))
+      if (r.normal) geo.setAttribute('normal', new THREE.BufferAttribute(r.normal, 3))
+      geo.setIndex(new THREE.BufferAttribute(r.index, 1))
+      done(geo, flat)
+    }
+    w.onerror = () => done(null, false)
+    const position = new Float32Array(of.array)
+    const normal = flat ? null : new Float32Array(n.array)
+    w.postMessage({ position, normal }, normal ? [position.buffer, normal.buffer] : [position.buffer])
+  }
+
+  /** Makes the light copies a heavy plate still lacks, a little at a time. */
+  private prepareLight(big: THREE.Mesh<THREE.BufferGeometry>[]) {
     if (this.lightJob) return
     const shown = new Set(big.map((m) => m.geometry))
     for (const [g, { geo }] of this.lights) {
@@ -616,7 +695,7 @@ export class Viewer {
     if (!g) return
     const of = g.getAttribute('position') as THREE.BufferAttribute
     const version = of.version
-    const job = lightMesh(of.array, g.index?.array ?? null)
+    const job = lightMesh(of.array, g.index?.array ?? null, LIGHT)
     const step = () => {
       if (this.disposed) return
       // Edited meanwhile: start again from its new shape.
@@ -636,17 +715,34 @@ export class Viewer {
           this.lights.delete(g)
         })
       this.lights.set(g, { of, version, geo })
-      this.relearn()
+      this.movedFrames = 0
+      this.wake()
     }
     this.lightJob = window.setTimeout(step, 0)
   }
 
-  /** Draws with the light copies in place of the big meshes, which nothing else ever sees. */
-  private drawLight() {
+  /** Draws the packed meshes (or light copies) in place of the real ones, which everything else keeps using. */
+  private draw(light = false) {
     const swapped: [THREE.Mesh, THREE.BufferGeometry][] = []
     for (const m of this.bigMeshes()) {
-      const geo = this.lightOf(m.geometry)
+      const pack = this.packedOf(m.geometry)
+      const geo = (light ? this.lightOf(m.geometry) : null) ?? pack?.geo
       if (!geo) continue
+      // Flat triangles are shaded from their own slope: the same picture as their stored normals.
+      if (pack?.flat && geo === pack.geo) {
+        const mat = m.material as THREE.MeshStandardMaterial
+        if (mat.flatShading === false) {
+          mat.flatShading = true
+          mat.userData.packedFlat = true
+          mat.needsUpdate = true
+        }
+      } else if (pack && !pack.flat && (m.material as THREE.Material).userData.packedFlat) {
+        // Its shape was changed for a smooth one since.
+        const mat = m.material as THREE.MeshStandardMaterial
+        mat.flatShading = false
+        delete mat.userData.packedFlat
+        mat.needsUpdate = true
+      }
       swapped.push([m, m.geometry])
       m.geometry = geo
     }
@@ -703,7 +799,12 @@ export class Viewer {
       // Less sharp was no faster, so the pixels aren't what is slow: go back.
       this.moveStep--
       this.stepLocked = true
-    } else if (this.frameMs > 21 && this.moveStep < MOVE_SCALE.length - 1) {
+    } else if (this.heavy && !this.slow && this.frameMs > TOO_SLOW && !this.packing) {
+      // All of it is too much for this PC: the light copy helps more than fewer pixels.
+      this.slow = true
+      this.movedFrames = 0
+      return
+    } else if (this.frameMs > 33 && this.moveStep < MOVE_SCALE.length - 1) {
       this.stepFrom = this.frameMs
       this.moveStep++
       this.movedFrames = 0
@@ -850,9 +951,10 @@ export class Viewer {
       } else {
         const mat = new THREE.PointsMaterial({
           color: color.clone().multiplyScalar(1.2),
-          size: 7,
+          // Hundreds of big dots would hide the whole model: they only show full size when asked for.
+          size: !focus && data.length > 600 ? 2.5 : 7,
           sizeAttenuation: false,
-          depthTest: false,
+          depthTest: !focus && data.length > 600,
           transparent: true,
           toneMapped: false,
         })
@@ -2132,6 +2234,9 @@ export class Viewer {
     this.stopPrinted()
     this.insideGeo?.dispose()
     clearTimeout(this.lightJob)
+    this.packing?.terminate()
+    for (const { geo } of this.packed.values()) geo?.dispose()
+    this.packed.clear()
     for (const { geo } of this.lights.values()) geo.dispose()
     this.lights.clear()
     for (const type of HOLDS) window.removeEventListener(type, this.holding, { capture: true })

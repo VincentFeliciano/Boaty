@@ -40,7 +40,7 @@ export interface ResinWorkerOutput extends ResinOutput {
   took: Took
   ready?: ReadySupports
   /** Supports Boaty added: how many, how many stand on the model, the lift, and their triangles for the 3D view. */
-  support?: { count: number; onModel: number; missed: number; lift: number; preview: Float32Array; spots: Float32Array; load: number; starter: boolean; kept: number; ledges: number; longRuns: number; narrow: boolean }
+  support?: { count: number; onModel: number; missed: number; moved: number; cut: number; lift: number; preview: Float32Array; spots: Float32Array; load: number; starter: boolean; kept: number; ledges: number; longRuns: number; narrow: boolean }
   islandFixes?: number
 }
 
@@ -154,7 +154,7 @@ function run(job: ResinWorkerJob) {
         if (done - last >= 0.01) self.postMessage({ progress: (last = done) })
       }, job.fast)
       const { positions: _, ...rest } = gen
-      const result: SupportsResult = { support: { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports, spots: gen.spots, load: gen.load, starter: !!gen.starter, kept: gen.keptClear.length / 3, ledges: gen.ledges, longRuns: gen.longRuns, narrow: gen.narrow }, islandFixes: fixes, ready: { gen: rest, extra, fixes }, took: { supports: (performance.now() - t0) / 1000, layers: 0, reused: false } }
+      const result: SupportsResult = { support: { count: gen.count, onModel: gen.onModel, missed: gen.missed, moved: gen.moved, cut: gen.cut, lift: gen.lift, preview: gen.supports, spots: gen.spots, load: gen.load, starter: !!gen.starter, kept: gen.keptClear.length / 3, ledges: gen.ledges, longRuns: gen.longRuns, narrow: gen.narrow }, islandFixes: fixes, ready: { gen: rest, extra, fixes }, took: { supports: (performance.now() - t0) / 1000, layers: 0, reused: false } }
       self.postMessage({ result }, { transfer: [gen.supports.buffer as ArrayBuffer] })
       return
     }
@@ -164,7 +164,7 @@ function run(job: ResinWorkerJob) {
         self.postMessage({ progress: done })
       }
     }, job.ready)
-    const support = gen ? { count: gen.count, onModel: gen.onModel, missed: gen.missed, lift: gen.lift, preview: gen.supports, spots: gen.spots, load: gen.load, starter: !!gen.starter, kept: gen.keptClear.length / 3, ledges: gen.ledges, longRuns: gen.longRuns, narrow: gen.narrow } : undefined
+    const support = gen ? { count: gen.count, onModel: gen.onModel, missed: gen.missed, moved: gen.moved, cut: gen.cut, lift: gen.lift, preview: gen.supports, spots: gen.spots, load: gen.load, starter: !!gen.starter, kept: gen.keptClear.length / 3, ledges: gen.ledges, longRuns: gen.longRuns, narrow: gen.narrow } : undefined
     const result: ResinWorkerOutput = { ...sliced, support }
     const transfer = result.parts.map((p) => p.buffer as ArrayBuffer)
     if (support) transfer.push(support.preview.buffer as ArrayBuffer)

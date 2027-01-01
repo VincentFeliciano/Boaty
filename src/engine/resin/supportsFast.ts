@@ -9,10 +9,11 @@
 
 import { meltStrands, postStrand, weaveStrands, type Strand } from './organic.ts'
 import { buckleRadius, SAFETY, sections, tipHolds, tipLoads } from './loads.ts'
-import { Geo, type Shape } from './geo.ts'
+import { BloodClearance, Geo, type Shape } from './geo.ts'
 import { spacingOf, type DrainHole, type SupportResult, type SupportSettings } from './supports.ts'
 import { voronoiWeb } from './web.ts'
 import { slimeStrands } from './slime.ts'
+import { AIR, footOf, settlePins, settleStrands } from './clear.ts'
 import { buildRaft } from './rafts.ts'
 
 const SIDES = 16
@@ -119,6 +120,8 @@ interface Pin {
   e: V3
   f: V3
   base: number
+  /** Standing on the model at a slant: where its foot touches. */
+  g?: V3
   /** Tip and post radius. */
   tr: number
   sr: number
@@ -141,7 +144,7 @@ const AROUND: V3[] = ([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], 
 })
 
 /** The model of the last call: passes over the same one don't work it out again. */
-let last: { model: Float32Array; lift: number; cell: number; loose: number; p: Float32Array; geo: Geo; shape: Shape; slabs: ReturnType<typeof sections> | null } | null = null
+let last: { model: Float32Array; lift: number; cell: number; loose: number; p: Float32Array; geo: Geo; shape: Shape; slabs: ReturnType<typeof sections> | null; clear: BloodClearance | null } | null = null
 /** Lets go of the kept model. */
 export const forgetModel = () => {
   last = null
@@ -185,7 +188,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
       p[i + 2] = model[i + 2]! - minZ + lift
     }
     const geo = new Geo(p, minX, minY, cell, AROUND)
-    last = { model, lift, cell, loose: cosLoose, p, geo, shape: geo.shape(-cosLoose), slabs: null }
+    last = { model, lift, cell, loose: cosLoose, p, geo, shape: geo.shape(-cosLoose), slabs: null, clear: null }
   }
   const kept0 = last
   const p = last.p
@@ -732,24 +735,66 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     for (const q of pins) if (q.base === 0) q.sr = Math.min(1.6, Math.max(q.sr, buckleRadius(q.pull, q.e.z - RAFT)))
   }
 
-  // Spots without room for a support, once each, unless one close by holds them.
-  const gaps: V3[] = []
-  for (const m of noRoom)
-    if (!taken(m.x, m.y, m.z) && !gaps.some((g) => Math.hypot(g.x - m.x, g.y - m.y) < spacing * MERGE && Math.abs(g.z - m.z) < spacing)) gaps.push(m)
-  const missed = gaps.length
+  // 7. The last look: only tips may touch the model. Supports that run into it are led another way,
+  //    else taken out.
+  const clearance = (kept0.clear ??= new BloodClearance(p))
+  const footR = (r: number) => (s.foot > 0 ? Math.max(r, clamp(s.foot, 0.5, 12) / 2) : r * 2.2)
+  let moved = 0
+  const cut: V3[] = []
+  /** Leaves `keep` as the supports; the rest are spots without one. */
+  const only = (keep: Pin[], out: V3[]) => {
+    if (!out.length) return
+    cut.push(...out)
+    noRoom.push(...out)
+    pins.splice(0, pins.length, ...keep)
+    near.clear()
+    pins.forEach((q, i) => {
+      const k = key(q.c.x, q.c.y)
+      const a = near.get(k)
+      if (a) a.push(i)
+      else near.set(k, [i])
+    })
+  }
+  {
+    const settled = settlePins(clearance, pins, {
+      raft: RAFT,
+      foot: footR,
+      tipLength,
+      lean: s.avoid,
+      onModel: s.onModel,
+      slimmest: (q, top) => Math.max(0.3, q.tr * 1.05, flat ? 0 : buckleRadius(q.pull, top - RAFT)),
+    })
+    moved = settled.moved
+    only(settled.kept, settled.cut)
+  }
 
   // ---- Geometry ----
   const t = new Tris()
   const posts: Post[] = []
   const grounded = pins.filter((q) => q.base === 0)
-  const tree = s.style === 'tree' ? growTrees(grounded, spacing, RAFT, columnClear, barClear) : null
+  const tree = s.style === 'tree' ? growTrees(
+    grounded,
+    spacing,
+    RAFT,
+    (x, y, z, r) => columnClear(x, y, z, r) && !clearance.touches({ x, y, z: RAFT }, r, { x, y, z }, r, AIR + 0.08),
+    (a, b, r, upTo = 1) => barClear(a, b, r, upTo) && !clearance.touches(a, Math.max(r, (a as V3 & { r?: number }).r ?? r), { x: a.x + (b.x - a.x) * upTo, y: a.y + (b.y - a.y) * upTo, z: a.z + (b.z - a.z) * upTo }, r, AIR + 0.08),
+  ) : null
   let left = tree ? tree.left : grounded
   const strands: Strand[] = []
-  const footR = (r: number) => (s.foot > 0 ? Math.max(r, clamp(s.foot, 0.5, 12) / 2) : r * 2.2)
+  /** Tips of the supports that melt together, drawn once it is known which still hang on something. */
+  const hanging: Pin[] = []
+  const melt = (blend: number) => {
+    const all = clearOfModel(strands, pins.filter((q) => q.base === 0).map((q) => q.e), blend)
+    const got = settleStrands(clearance, all, hanging.map((q) => q.e), RAFT, blend)
+    const lost = new Set(hanging.filter((_, i) => !got.held[i]))
+    for (const q of hanging) if (!lost.has(q)) tip(t, q, depth, s.tipShape)
+    only(pins.filter((q) => !lost.has(q)), [...lost].map((q) => q.c))
+    meltStrands(got.strands, RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v), blend)
+  }
   if (tree) {
     // One smooth tree: branches melt into limbs and limbs into trunks, with soft forks and flared feet.
     for (const q of tree.held) {
-      tip(t, q, depth, s.tipShape)
+      hanging.push(q)
       // On into the lower half of the tip, so it grows out of its branch without a ridge.
       strands.push([{ ...q.e, r: q.sr }, along(q, 0.25), along(q, 0.5)])
     }
@@ -760,13 +805,13 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     }
     for (const q of left) {
       posts.push({ x: q.f.x, y: q.f.y, top: q.f.z, r: q.sr })
-      tip(t, q, depth, s.tipShape)
+      hanging.push(q)
       const post = postStrand(q.f, q.e, RAFT, q.sr, footR(q.sr))
       post.push(along(q, 0.25), along(q, 0.5))
       strands.push(post)
     }
     left = []
-    meltStrands(clearOfModel(strands, pins.filter((q) => q.base === 0).map((q) => q.e), 0.16), RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v), 0.16)
+    melt(0.16)
   } else if (s.style === 'organic') {
     const web = s.pattern !== 'woven'
     const slime = s.pattern === 'slime'
@@ -792,7 +837,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
       for (const q of hung) {
         q.base = 0
         q.sr = slim(q)
-        tip(t, q, depth, s.tipShape)
+        hanging.push(q)
         strands.push([{ ...q.e, r: q.sr }, along(q, 0.25), along(q, 0.5)])
       }
       left = left.filter((q) => !hung.has(q))
@@ -801,7 +846,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
       // Woven together they hold each other up, so each can be slimmer.
       q.sr = Math.max(q.tr, q.sr * 0.8, Math.min(1.6, buckleRadius(q.pull, q.f.z - RAFT)))
       posts.push({ x: q.f.x, y: q.f.y, top: q.f.z, r: q.sr })
-      tip(t, q, depth, s.tipShape)
+      hanging.push(q)
       const post = postStrand(q.f, q.e, RAFT, q.sr, footR(q.sr))
       // On into the lower half of the tip, so it grows out of the post without a ridge.
       post.push(along(q, 0.25), along(q, 0.5))
@@ -809,7 +854,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     }
     if (!web) strands.push(...weaveStrands(posts, RAFT, s.weave ?? 'medium', barClear))
     const blend = web ? (slime ? 0.2 : 0.1) + 0.24 * clamp(s.webBlend ?? 0.5, 0, 1) : 0.22
-    meltStrands(clearOfModel(strands, pins.filter((q) => q.base === 0).map((q) => q.e), blend), RAFT - Math.min(0.1, RAFT / 2), (...v) => t.push(...v), blend)
+    melt(blend)
   } else for (const q of left) {
     posts.push({ x: q.f.x, y: q.f.y, top: q.f.z, r: q.sr })
     tip(t, q, depth, s.tipShape)
@@ -820,20 +865,24 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     }
   }
   let onModel = 0
+  const feet: number[] = []
   for (const q of pins) {
     if (q.base === 0) continue
     onModel++
     tip(t, q, depth, s.tipShape)
-    const foot = q.base + Math.min(1.5, (q.e.z - q.base) * 0.4)
-    cone(t, { x: q.c.x, y: q.c.y, z: foot - 0.02 }, q.sr, { x: q.c.x, y: q.c.y, z: q.e.z + 0.02 }, q.sr)
-    cone(t, { x: q.c.x, y: q.c.y, z: q.base - Math.max(0.1, depth) }, q.tr, { x: q.c.x, y: q.c.y, z: foot }, q.sr)
+    const { g, foot } = footOf(q)
+    const len = Math.hypot(q.e.x - g.x, q.e.y - g.y, q.e.z - g.z) || 1
+    const on = (o: V3, by: number): V3 => ({ x: o.x + ((q.e.x - g.x) / len) * by, y: o.y + ((q.e.y - g.y) / len) * by, z: o.z + ((q.e.z - g.z) / len) * by })
+    feet.push(g.x, g.y, g.z)
+    cone(t, on(foot, -0.02), q.sr, on(q.e, 0.02), q.sr)
+    cone(t, on(g, -Math.max(0.1, depth)), q.tr, foot, q.sr)
   }
   if (s.style !== 'organic') for (const q of posts) {
     const foot = Math.min(RAFT + 1.5, RAFT + (q.top - RAFT) * 0.5)
     cone(t, { x: q.x, y: q.y, z: foot - 0.02 }, q.r, { x: q.x, y: q.y, z: q.top + 0.02 }, q.r)
     cone(t, { x: q.x, y: q.y, z: RAFT - Math.min(0.1, RAFT / 2) }, footR(q.r), { x: q.x, y: q.y, z: foot }, q.r)
   }
-  if (s.brace && s.style === 'pins') braces(t, posts, RAFT, barClear)
+  if (s.brace && s.style === 'pins') braces(t, posts, RAFT, (a, b, r) => barClear(a, b, r) && !clearance.touches(a, r, b, r))
   // With the model itself on the plate a full raft would run under it, so each support gets its own foot.
   const type = flat ? 'pads' : s.raftType
   buildRaft((...v) => t.push(...v), posts.map((q) => ({ x: q.x, y: q.y, r: Math.max(footR(q.r), type === 'pads' ? 1.5 : 1) })), {
@@ -846,6 +895,17 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
   })
   // Wide and flat underneath for the tip, narrower where it runs up into the model.
   if (starter) cone(t, starter, bumpR, { ...starter, z: starter.z + BUMP + 0.4 }, bumpR * 0.7)
+  // Spots without room for a support, once each, unless one close by holds them.
+  const gaps: V3[] = []
+  for (const m of noRoom)
+    if (!taken(m.x, m.y, m.z) && !gaps.some((g) => Math.hypot(g.x - m.x, g.y - m.y) < spacing * MERGE && Math.abs(g.z - m.z) < spacing)) gaps.push(m)
+  const missed = gaps.length
+  // With some taken out, the others pull harder.
+  if (cut.length && !flat) {
+    const held = pins.filter((q) => q.base === 0)
+    const { most } = tipLoads(held.map((q) => ({ ...q.c, tr: q.tr })), (kept0.slabs ??= sections(p)))
+    load = held.reduce((u, q, i) => Math.max(u, most[i]! / tipHolds(q.tr)), 0)
+  }
   const supports = t.out()
   const positions = new Float32Array(p.length + supports.length)
   positions.set(p)
@@ -871,7 +931,7 @@ export function generateSupports(model: Float32Array, s: SupportSettings, holes:
     // Along either way across: a wedge standing on its edge is wide one way only.
     narrow = (maxX - minX > 20 && x1 - x0 + spacing < (maxX - minX) * 0.35) || (maxY - minY > 20 && y1 - y0 + spacing < (maxY - minY) * 0.35)
   }
-  return { positions, supports, count: pins.length, onModel, missed, lift, contacts, spots, load, ledges, longRuns, narrow, keptClear: new Float32Array(kept.flatMap((k) => [k.x, k.y, k.z + minZ - lift])), starter: starter && { x: starter.x, y: starter.y, z: starter.z + minZ - lift } }
+  return { positions, supports, count: pins.length, onModel, missed, moved, cut: cut.length, feet: new Float32Array(feet), lift, contacts, spots, load, ledges, longRuns, narrow, keptClear: new Float32Array(kept.flatMap((k) => [k.x, k.y, k.z + minZ - lift])), starter: starter && { x: starter.x, y: starter.y, z: starter.z + minZ - lift } }
 }
 
 /** A bead partway up a tip. */
