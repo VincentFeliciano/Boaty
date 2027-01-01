@@ -459,9 +459,6 @@ function showMarks(zoom: boolean) {
   viewer?.setMarks(marks, doc?.marks?.at ?? null, ws.markFocus, zoom)
 }
 
-/** The marks' colours changed. */
-export const redrawMarks = () => showMarks(false)
-
 /** Show button on an issue: highlight just that problem and zoom to it; again to go back. */
 export function focusMark(key: MarkKey | null) {
   ws.markFocus = ws.markFocus === key ? null : key

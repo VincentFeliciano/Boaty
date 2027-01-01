@@ -111,10 +111,6 @@
 
       <div class="pane">
         {#if section === 'appearance'}
-          {#if theme.blood}
-            <h3 class="hud-label">Neon colour</h3>
-            <p class="hint">Blood red. Turn the Blood engine off to choose another colour.</p>
-          {:else}
           <h3 class="hud-label">Neon colour</h3>
           <div class="accent">
             <Logo size={34} glow={1.4} />
@@ -137,7 +133,6 @@
               <input type="color" value={theme.accent.hex.toLowerCase()} aria-label="Custom neon colour" oninput={(e) => applyCustomAccent(e.currentTarget.value)} />
             </label>
           </div>
-          {/if}
           <h3 class="hud-label">Help</h3>
           <label class="guide-row">
             <input type="checkbox" checked={guide.on} onchange={(e) => setGuide(e.currentTarget.checked)} />
@@ -150,7 +145,7 @@
         {:else if section === 'slicing'}
           <h3 class="hud-label">Blood engine</h3>
           <BloodSwitch />
-          <p class="hint">Faster scanning, repair, auto-orient, resin supports and resin slicing, with the same results. Everything turns red while it is on.</p>
+          <p class="hint">Faster scanning, repair, auto-orient, resin supports and resin slicing, with the same results. A drop of blood beside Boaty's name shows it is on.</p>
 
           <h3 class="hud-label">Where G-code is saved</h3>
           <div class="row">
@@ -205,7 +200,7 @@
         {:else if section === 'updates'}
           <h3 class="hud-label">Version</h3>
           <div class="row">
-            <span class="mono">{theme.app} {version}</span>
+            <span class="mono">Boaty {version}</span>
             <span class="hint">{updateLine}</span>
           </div>
           <div class="btns">
@@ -219,7 +214,7 @@
           <div class="aboutapp">
             <Logo size={48} glow={1.6} />
             <div>
-              <div class="appname">{theme.app} <span class="mono">{version}</span></div>
+              <div class="appname">Boaty <span class="mono">{version}</span></div>
               <div class="hint">A browser that turns into a 3D-printing workspace. Free software under the GNU AGPL v3.0.</div>
             </div>
           </div>
@@ -234,7 +229,7 @@
     <footer class="made">
       <button class="ybl" title="Yellow Brick" aria-label="Yellow Brick website" onclick={() => openSite(YB_URL)}><img src={ybLogo} alt="Yellow Brick" /></button>
       <p>
-        <b>{theme.app}{version ? ` ${version}` : ''}</b><br />
+        <b>Boaty{version ? ` ${version}` : ''}</b><br />
         Made by <button class="link" onclick={() => openSite(YB_URL)}>Yellow Brick</button> · Vincent Feliciano. AI-assisted code.
       </p>
     </footer>

@@ -57,8 +57,8 @@
   .race { flex: none; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
   summary { cursor: pointer; margin: 4px 0 6px; color: var(--muted); }
   .pickrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 6px; }
-  .pickrow button { min-height: 30px; padding: 5px; border: 1px solid #b3202e80; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
-  .pickrow button.on { background: #b3202e; border-color: #b3202e; color: #fff; }
+  .pickrow button { min-height: 30px; padding: 5px; border: 1px solid var(--border-strong); border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+  .pickrow button.on { background: rgba(var(--accent-rgb), 0.15); border-color: var(--accent); }
   .pickrow button:disabled:not(.on) { opacity: 0.6; cursor: default; }
   small { display: block; font-size: 11px; opacity: 0.8; }
   table { width: 100%; margin-top: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums; }

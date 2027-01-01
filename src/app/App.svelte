@@ -21,8 +21,8 @@
   import AllSettings from '../features/slicing/AllSettings.svelte'
   import { sl } from '../features/slicing/store.svelte'
   import { installDemo } from './demo.svelte'
-  import { setBlood, theme } from './theme.svelte'
-  import { engines, loadEngines } from './engines.svelte'
+  import { startTheme, theme } from './theme.svelte'
+  import { loadEngines } from './engines.svelte'
   import ThemePanel from './ThemePanel.svelte'
   import ModelsPanel from '../features/models/ModelsPanel.svelte'
   import { addModelToPlate, initModels, models, openModel } from '../features/models/store.svelte'
@@ -118,7 +118,7 @@
       }
     })
     installDemo()
-    setBlood(engines.id !== 'original')
+    startTheme()
     void loadEngines()
     void initUpdates()
     const offModels = initModels()
@@ -213,7 +213,7 @@
         <div class="dropzone" aria-hidden="true">
           <div class="dz-inner">
             <Icon name="download" size={34} />
-            <span class="dz-t">Drop to open in {theme.app}</span>
+            <span class="dz-t">Drop to open in Boaty</span>
             <span class="dz-d mono">STL · 3MF · OBJ · GLB · glTF · PLY</span>
           </div>
         </div>

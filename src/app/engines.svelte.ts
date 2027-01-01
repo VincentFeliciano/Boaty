@@ -2,7 +2,6 @@
 // the Engines folder. A file is tried against the original first and can only be picked if it agrees.
 import { runResin } from '../engine/resin/runResin'
 import { useEngine } from '../engine/choice'
-import { setBlood } from './theme.svelte'
 import type { Took } from '../engine/resin/pipeline'
 
 export interface Engine {
@@ -32,14 +31,17 @@ const BUILT_IN: Engine[] = [
 const cores = new Map<string, Uint8Array>()
 
 export const engines = $state({
-  // Off unless it was switched on. A file from the Engines folder waits until it has been tried again.
-  id: ['original', null].includes(localStorage.getItem('boaty.engine')) ? 'original' : 'blood',
+  // Blood unless it was switched off. A file from the Engines folder waits until it has been tried again.
+  id: localStorage.getItem('boaty.engine') === 'original' ? 'original' : 'blood',
   list: BUILT_IN as Engine[],
   timings: [] as Timing[],
   checking: false,
   error: null as string | null,
 })
 useEngine({ id: engines.id })
+
+/** Whether a Blood engine does the math now. */
+export const bloodOn = () => engines.id !== 'original'
 
 /** Chooses the engine for everything from now on. What is on show stays. */
 export function setEngine(id: string) {
@@ -49,7 +51,6 @@ export function setEngine(id: string) {
   localStorage.setItem('boaty.engine', id)
   useEngine({ id, core: cores.get(id) })
   if (id !== 'original') localStorage.setItem('boaty.bloodEngine', id)
-  setBlood(id !== 'original')
 }
 
 /** The Blood engine switch: on with the engine used last, or the built-in one. */

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { theme } from '../../app/theme.svelte'
+  import { bloodOn } from '../../app/engines.svelte'
+  import BloodDrop from '../../components/BloodDrop.svelte'
   import Icon from '../../components/Icon.svelte'
   import Logo from '../../components/Logo.svelte'
   import { browser } from '../../stores/browser.svelte'
@@ -10,7 +11,8 @@
 <header class="topbar">
   <div class="brand">
     <Logo />
-    <span class="word mono">{theme.app.toUpperCase()}</span>
+    <span class="word mono">BOATY</span>
+    {#if bloodOn()}<span class="drop" role="img" aria-label="Blood engine on" title="Blood engine on: faster math. Switch it in Settings, Slicing & printers."><BloodDrop size={13} /></span>{/if}
   </div>
   <div class="tabs" role="tablist" aria-label="Website tabs">
     {#each browser.tabs as t (t.id)}
@@ -62,7 +64,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    width: 92px;
+    min-width: 92px;
     flex: none;
   }
   .word {
@@ -71,6 +73,10 @@
     letter-spacing: 0.2em;
     color: var(--accent);
     text-shadow: var(--glow-text);
+  }
+  .drop {
+    margin-left: -6px;
+    -webkit-app-region: no-drag;
   }
   .tabs {
     flex: 1;

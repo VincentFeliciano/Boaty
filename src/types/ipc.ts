@@ -376,8 +376,6 @@ export interface Api {
   theme: {
     /** Restyles the new-tab page with the neon colour (#RRGGBB). */
     setAccent(hex: string): void
-    /** Red window icon while the Blood engine is on. */
-    setBlood(on: boolean): void
   }
   history: {
     list(): Promise<HistoryEntry[]>

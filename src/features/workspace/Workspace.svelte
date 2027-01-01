@@ -11,7 +11,7 @@
   import { Viewer, type Tool, type ViewPreset } from '../../engine/three/viewer'
   import { fmtInt, fmtNum } from '../../app/format'
   import { openSample } from '../../app/demo.svelte'
-  import { onAccent, theme } from '../../app/theme.svelte'
+  import { onAccent } from '../../app/theme.svelte'
   import { onSculptSurface } from './sculpt.svelte'
   import { drawPaint, onPaintSurface } from './paint.svelte'
   import { openProject, project, saveProject } from '../../app/project.svelte'
@@ -37,7 +37,6 @@
     setView,
     toggle,
     ws,
-    redrawMarks,
   } from './store.svelte'
 
   let host: HTMLDivElement
@@ -99,9 +98,6 @@
     setThumbnailer(() => v.snapshot())
     const offAccent = onAccent((hex) => {
       v.setAccent(hex)
-      if (v.redMarks === theme.blood) return
-      v.redMarks = theme.blood
-      redrawMarks()
     })
     const offSlicing = initSlicing()
     return () => {

@@ -1,5 +1,5 @@
 // Everything the command palette can do, and the keyboard shortcuts overlay.
-import { switchBlood } from './engines.svelte'
+import { bloodOn, switchBlood } from './engines.svelte'
 import { engineBusy } from '../features/slicing/resin.svelte'
 import { ACCENTS, applyAccent, cycleAccent, theme } from './theme.svelte'
 import { checkNow as checkForUpdates } from './updates.svelte'
@@ -187,9 +187,9 @@ export function commands(): Command[] {
     { id: 'presupport-stl', title: 'Pre-support and save STL', group: 'Slice', words: 'resin supports presupported export stl raft', when: hasModel, run: () => { setSliceMode('resin'); sidebar('slice'); void presupportAndSave() } },
 
     { id: 'settings', title: 'Settings', group: 'Boaty', keys: 'Ctrl+,', words: 'preferences options gcode folder prices printers folders', run: () => (ui.settings = true) },
-    { id: 'blood', title: theme.blood ? 'Turn off the Blood engine' : 'Turn on the Blood engine', group: 'Boaty', words: 'fast speed engine switch red original slice supports', when: () => !engineBusy(), run: () => switchBlood(!theme.blood) },
-    { id: 'theme', title: 'Change the accent colour…', group: 'Boaty', words: 'theme colour color neon', when: () => !theme.blood, run: () => (theme.panelOpen = true) },
-    { id: 'accent-next', title: 'Next accent colour', group: 'Boaty', words: 'theme cycle', when: () => !theme.blood, run: cycleAccent },
+    { id: 'blood', title: bloodOn() ? 'Turn off the Blood engine' : 'Turn on the Blood engine', group: 'Boaty', words: 'fast speed engine switch original slice supports', when: () => !engineBusy(), run: () => switchBlood(!bloodOn()) },
+    { id: 'theme', title: 'Change the accent colour…', group: 'Boaty', words: 'theme colour color neon', run: () => (theme.panelOpen = true) },
+    { id: 'accent-next', title: 'Next accent colour', group: 'Boaty', words: 'theme cycle', run: cycleAccent },
     { id: 'updates', title: 'Check for updates', group: 'Boaty', words: 'version upgrade', run: checkForUpdates },
     { id: 'tour', title: 'Take the tour', group: 'Boaty', words: 'help welcome intro guide', run: startTour },
     { id: 'shortcuts', title: 'Keyboard shortcuts', group: 'Boaty', keys: '?', words: 'help keys', run: () => (ui.shortcuts = true) },
@@ -204,7 +204,7 @@ export function commands(): Command[] {
       },
     },
   ]
-  for (const a of ACCENTS) list.push({ id: `accent-${a.id}`, title: `Accent: ${a.name}`, group: 'Boaty', words: 'theme colour color', when: () => !theme.blood, run: () => applyAccent(a) })
+  for (const a of ACCENTS) list.push({ id: `accent-${a.id}`, title: `Accent: ${a.name}`, group: 'Boaty', words: 'theme colour color', run: () => applyAccent(a) })
   return list.filter((c) => !c.when || c.when())
 }
 

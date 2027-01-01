@@ -349,7 +349,6 @@ function registerIpc(exportsDir: string) {
   handle('update:check', async () => checkForUpdates())
   handle('update:download', async () => downloadUpdate())
   on('update:install', () => installUpdate())
-  on('theme:blood', (on) => win?.setIcon(join(app.getAppPath(), 'resources', on ? 'icon-blood.png' : 'icon.png')))
   on('theme:accent', (hex) => typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) && browser?.setStartPageAccent(hex))
   on('slicer:set-default', (id) => isShortString(id, 100) && setDefaultSlicer(id))
   handle('slicer:open', async (req) => openInSlicer(req as SlicerHandoff, exportsDir))

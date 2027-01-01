@@ -83,7 +83,6 @@ const api: Api = {
   },
   theme: {
     setAccent: (hex) => ipcRenderer.send('theme:accent', hex),
-    setBlood: (on) => ipcRenderer.send('theme:blood', on),
   },
   history: {
     list: () => ipcRenderer.invoke('history:list'),

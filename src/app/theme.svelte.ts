@@ -26,10 +26,7 @@ function initial(): Accent {
   return ACCENTS.find((a) => a.id === savedId) ?? ACCENTS[0]
 }
 
-/** The look while the Blood engine is on: red, and only red. The colour chosen before comes back after. */
-const BLOOD: Accent = { id: 'blood', name: 'Blood red', hex: '#FF3B3B' }
-
-export const theme = $state({ accent: initial() as Accent, panelOpen: false, blood: false, app: 'Boaty' })
+export const theme = $state({ accent: initial() as Accent, panelOpen: false })
 
 const listeners = new Set<(hex: string) => void>()
 export function onAccent(fn: (hex: string) => void) {
@@ -44,7 +41,7 @@ function rgb(hex: string) {
 }
 
 export function applyAccent(a: Accent) {
-  if (!HEX.test(a.hex) || theme.blood) return
+  if (!HEX.test(a.hex)) return
   localStorage.setItem('boaty.accent', a.id)
   if (a.id === 'custom') localStorage.setItem('boaty.accentCustom', a.hex)
   show(a)
@@ -70,12 +67,5 @@ export function cycleAccent() {
   applyAccent(ACCENTS[(i + 1) % ACCENTS.length]!)
 }
 
-/** Turns the Blood look on or off: everything red, and the app called Boaty Blood. */
-export function setBlood(on: boolean) {
-  if (on || theme.blood) window.api?.theme?.setBlood(on)
-  theme.blood = on
-  theme.app = on ? 'Boaty Blood' : 'Boaty'
-  if (on) theme.panelOpen = false
-  document.title = theme.app
-  show(on ? BLOOD : initial())
-}
+/** Puts the chosen colour on everything when the app starts. */
+export const startTheme = () => show(initial())
